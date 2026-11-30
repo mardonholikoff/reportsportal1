@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Client, DailyPlanItem, PlanActionType } from '../types';
-import { formatMoney, formatDate, formatShortDate, formatDateDMY } from '../utils/format';
+import { formatMoney, formatDateDMY } from '../utils/format';
 import { parseLegacyAddress } from '../utils/location';
 import {
   X,
@@ -16,8 +16,6 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Clock,
-  History,
-  Lock,
   Phone,
   DollarSign,
 } from 'lucide-react';
@@ -152,6 +150,7 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
       if (search.trim()) {
         const q = search.toLowerCase().trim();
         const matchesName = c.name.toLowerCase().includes(q);
+        const matchesContactName = (c.contactName || '').toLowerCase().includes(q);
         const matchesPhone = c.phone.toLowerCase().includes(q);
         const matchesAddress = (c.address || '').toLowerCase().includes(q);
         const matchesRegion = (c.region || '').toLowerCase().includes(q);
@@ -160,6 +159,7 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
         const matchesProduct = c.products.some((p) => p.name.toLowerCase().includes(q));
         if (
           !matchesName &&
+          !matchesContactName &&
           !matchesPhone &&
           !matchesAddress &&
           !matchesRegion &&
@@ -474,7 +474,7 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
               </div>
               <input
                 type="text"
-                placeholder="Mijoz ismi, telefon, manzil yoki tovar..."
+                placeholder="Mijoz ismi yoki tashkilot nomi..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full pl-9 pr-4 py-2 bg-white rounded-xl border border-neutral-200 focus:border-rose-500 focus:ring-1 focus:ring-rose-200 text-xs sm:text-sm text-neutral-900 outline-none"
@@ -808,10 +808,14 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
                 planNote: '',
               };
 
+              const hasDistinctContactName =
+                Boolean(client.contactName?.trim()) &&
+                client.contactName!.trim().toLowerCase() !== client.name.trim().toLowerCase();
+
               return (
                 <div
                   key={client.id}
-                  className={`p-3.5 rounded-2xl border transition-all ${
+                  className={`px-3 py-2.5 rounded-2xl border transition-all ${
                     isAlreadyInPlan
                       ? 'bg-neutral-50 border-neutral-200 opacity-80'
                       : isSelected
@@ -823,12 +827,12 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
                     onClick={() => {
                       if (!isAlreadyInPlan) toggleSelect(client.id);
                     }}
-                    className={`flex items-start justify-between gap-3 ${
+                    className={`flex items-center justify-between gap-2.5 ${
                       isAlreadyInPlan ? 'cursor-not-allowed' : 'cursor-pointer'
                     }`}
                   >
-                    <div className="flex items-start gap-3">
-                      <div className="text-rose-700 mt-0.5 shrink-0">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div className="text-rose-700 shrink-0">
                         {isAlreadyInPlan ? (
                           <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-emerald-100 text-emerald-700 border border-emerald-300">
                             <Check className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -839,8 +843,8 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
                           <Square className="w-5 h-5 text-neutral-400" />
                         )}
                       </div>
-                      <div>
-                        <div className="font-bold text-xs sm:text-sm text-neutral-900 flex items-center gap-2 flex-wrap">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-xs sm:text-sm text-neutral-900 leading-snug break-words flex items-center gap-2 flex-wrap">
                           <span>{client.name}</span>
                           {isAlreadyInPlan && (
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
@@ -848,110 +852,12 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-neutral-600 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-                          <span className="font-mono font-medium">{client.phone}</span>
-                          {([client.region, client.district].filter(Boolean).join(', ') || client.address) && (
-                            <>
-                              <span aria-hidden="true" className="text-neutral-300">·</span>
-                              <span className="flex items-center gap-0.5 text-neutral-700">
-                                <MapPin className="w-3 h-3 text-rose-600 shrink-0" />
-                                <span className="truncate max-w-[220px]">
-                                  {[client.region, client.district].filter(Boolean).join(', ') || client.address}
-                                  {client.landmark ? ` (${client.landmark})` : ''}
-                                </span>
-                              </span>
-                            </>
-                          )}
-                        </div>
-
-                        {/* Oxirgi reja yopilish sababi */}
-                        {client.lastPlanCloseReason && (
-                          <div className="mt-1 flex items-center gap-1.5 text-[10px] font-semibold text-rose-900 bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200">
-                            <Lock className="w-2.5 h-2.5 text-rose-700 shrink-0" />
-                            <span className="truncate">
-                              Oxirgi reja yopilgan: "{client.lastPlanCloseReason}"
-                            </span>
+                        {hasDistinctContactName && (
+                          <div className="text-[11px] text-neutral-600 font-medium leading-snug break-words mt-0.5">
+                            {client.contactName}
                           </div>
                         )}
-
-                        {/* Given Products with Delivery Dates */}
-                        {client.products && client.products.length > 0 ? (
-                          <div className="mt-2 p-2 rounded-xl bg-neutral-50 border border-neutral-200/80 text-[11px] space-y-1">
-                            <div className="flex items-center justify-between text-neutral-600 font-semibold text-[10px]">
-                              <span className="flex items-center gap-1">
-                                <Package className="w-3 h-3 text-rose-700" />
-                                <span>Berilgan mahsulotlar ({client.products.length} ta):</span>
-                              </span>
-                              <span className="text-neutral-500 font-normal">
-                                Berilgan sana: {formatShortDate(client.updatedAt || client.createdAt)}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {client.products.map((p) => (
-                                <span
-                                  key={p.id}
-                                  className="px-2 py-0.5 bg-white border border-neutral-200 text-neutral-800 rounded-md text-[10px] font-medium"
-                                >
-                                  <strong>{p.name}</strong>: {p.quantity} {p.unit}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="mt-1 text-[10px] text-neutral-400 italic">
-                            Hozircha berilgan mahsulotlar yo'q
-                          </div>
-                        )}
-
-                        {/* Oxirgi qilingan amal haqida ma'lumot */}
-                        {(() => {
-                          const lastLog = client.logs && client.logs.length > 0 ? client.logs[0] : null;
-                          if (!lastLog) {
-                            return (
-                              <div className="mt-1.5 flex items-center gap-1 text-[10px] text-neutral-400">
-                                <Clock className="w-3 h-3 text-neutral-400" />
-                                <span>Oxirgi amal: Hali amal bajarilmagan (yangi mijoz)</span>
-                              </div>
-                            );
-                          }
-                          return (
-                            <div className="mt-1.5 flex items-start gap-1.5 text-[11px] text-neutral-700 bg-rose-50/50 p-2 rounded-xl border border-rose-100/90">
-                              <History className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
-                              <div className="flex-1">
-                                <div className="flex items-center justify-between gap-1 flex-wrap">
-                                  <span className="font-bold text-neutral-900 text-[11px]">
-                                    Oxirgi amal: {lastLog.title}
-                                  </span>
-                                  <span className="text-[10px] text-neutral-500 font-mono">
-                                    {formatDate(lastLog.timestamp)} ({lastLog.author})
-                                  </span>
-                                </div>
-                                {lastLog.details && (
-                                  <div className="text-[10px] text-neutral-600 line-clamp-1 mt-0.5">
-                                    {lastLog.details}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })()}
                       </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      {client.currentDebt > 0 && (
-                        <div className="text-xs font-mono font-bold text-rose-800">
-                          Qarz: {formatMoney(client.currentDebt)}
-                        </div>
-                      )}
-                      {client.currentAdvance > 0 && (
-                        <div className="text-xs font-mono font-bold text-emerald-800">
-                          Avans: {formatMoney(client.currentAdvance)}
-                        </div>
-                      )}
-                      <span className="text-[10px] text-neutral-400 font-mono block mt-0.5">
-                        Qo'shgan: {client.createdBy || 'adminc'}
-                      </span>
                     </div>
                   </div>
 

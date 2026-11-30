@@ -1505,6 +1505,28 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                             </span>
                           )}
                         </div>
+                        {(() => {
+                          const soldData = getPlanSoldProductsData(item);
+                          if (soldData.productsDelivered.length === 0) return null;
+                          return (
+                            <div className="space-y-0.5 pt-1">
+                              {soldData.productsDelivered.map((p, pIdx) => (
+                                <div
+                                  key={p.id || pIdx}
+                                  className="text-[11px] leading-snug text-neutral-800 whitespace-normal break-words flex items-start justify-between gap-2 bg-white px-2 py-1 rounded border border-neutral-200/80"
+                                >
+                                  <span className="font-medium flex-1 min-w-0 break-words">
+                                    {p.name}
+                                  </span>
+                                  <span className="font-mono font-bold text-rose-900 shrink-0 whitespace-nowrap text-[10.5px]">
+                                    {p.quantity} {p.unit}
+                                    {p.totalPrice > 0 ? ` · ${formatMoney(p.totalPrice)}` : ''}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
                     ) : (
                       <div className="text-[11px] text-neutral-400 italic">
@@ -2303,14 +2325,17 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                             <span className="text-[11px] font-semibold text-neutral-600 block">
                               Topshirilgan tovarlar:
                             </span>
-                            <div className="flex flex-wrap gap-1.5">
+                            <div className="space-y-1">
                               {act.productsDelivered.map((p, pIdx) => (
-                                <span
+                                <div
                                   key={pIdx}
-                                  className="px-2 py-0.5 bg-neutral-100 rounded text-[11px] text-neutral-800"
+                                  className="px-2 py-1 bg-neutral-100 rounded text-[11px] text-neutral-800 leading-snug whitespace-normal break-words flex items-start justify-between gap-2"
                                 >
-                                  <strong>{p.name}</strong>: {p.quantity} {p.unit} ({formatMoney(p.totalPrice || p.quantity * p.unitPrice)})
-                                </span>
+                                  <strong className="flex-1 min-w-0 break-words">{p.name}</strong>
+                                  <span className="font-mono font-semibold shrink-0 whitespace-nowrap">
+                                    {p.quantity} {p.unit} ({formatMoney(p.totalPrice || p.quantity * p.unitPrice)})
+                                  </span>
+                                </div>
                               ))}
                             </div>
                           </div>
@@ -2322,14 +2347,17 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                             <span className="text-[11px] font-semibold text-amber-800 block">
                               Omborga qaytarilgan tovarlar:
                             </span>
-                            <div className="flex flex-wrap gap-1.5">
+                            <div className="space-y-1">
                               {act.productsReturned.map((r, rIdx) => (
-                                <span
+                                <div
                                   key={rIdx}
-                                  className="px-2 py-0.5 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-900"
+                                  className="px-2 py-1 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-900 leading-snug whitespace-normal break-words flex items-start justify-between gap-2"
                                 >
-                                  <strong>{r.name}</strong>: {r.quantity} {r.unit} ({formatMoney((r.quantity || 0) * (r.unitPrice || 0))})
-                                </span>
+                                  <strong className="flex-1 min-w-0 break-words">{r.name}</strong>
+                                  <span className="font-mono font-semibold shrink-0 whitespace-nowrap">
+                                    {r.quantity} {r.unit} ({formatMoney((r.quantity || 0) * (r.unitPrice || 0))})
+                                  </span>
+                                </div>
                               ))}
                             </div>
                           </div>

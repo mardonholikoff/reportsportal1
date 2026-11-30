@@ -1344,14 +1344,19 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                   if (soldData.productsDelivered.length === 0) return null;
                                   return (
                                     <div className="space-y-1">
-                                      <div
-                                        className="text-[11px] text-neutral-800 font-medium truncate flex items-center gap-1"
-                                        title={soldData.productsDelivered.map((p) => `${p.name}: ${p.quantity} ${p.unit}`).join(', ')}
-                                      >
-                                        <Package className="w-3 h-3 text-rose-700 shrink-0" />
-                                        <span className="truncate">
-                                          {soldData.productsDelivered.map((p) => `${p.quantity} ${p.unit} ${p.name}`).join(', ')}
-                                        </span>
+                                      <div className="space-y-0.5">
+                                        {soldData.productsDelivered.map((p, pIdx) => (
+                                          <div
+                                            key={p.id || pIdx}
+                                            className="text-[11px] text-neutral-800 font-medium leading-snug whitespace-normal break-words flex items-start gap-1"
+                                          >
+                                            <Package className="w-3 h-3 text-rose-700 shrink-0 mt-0.5" />
+                                            <span className="min-w-0">
+                                              <strong className="font-mono text-rose-900">{p.quantity} {p.unit}</strong>{' '}
+                                              {p.name}
+                                            </span>
+                                          </div>
+                                        ))}
                                       </div>
                                       <button
                                         type="button"
@@ -1371,14 +1376,18 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
 
                                 {/* Returned Products info */}
                                 {item.productsReturned && item.productsReturned.length > 0 && (
-                                  <div
-                                    className="text-[10px] text-amber-800 font-medium truncate flex items-center gap-1"
-                                    title={item.productsReturned.map((p) => `${p.name}: ${p.quantity} ${p.unit}`).join(', ')}
-                                  >
-                                    <RotateCcw className="w-2.5 h-2.5 text-amber-700 shrink-0" />
-                                    <span className="truncate">
-                                      Qaytdi: {item.productsReturned.map((p) => `${p.quantity} ${p.unit} ${p.name}`).join(', ')}
-                                    </span>
+                                  <div className="space-y-0.5">
+                                    {item.productsReturned.map((p, rIdx) => (
+                                      <div
+                                        key={p.productId || rIdx}
+                                        className="text-[10.5px] text-amber-800 font-medium leading-snug whitespace-normal break-words flex items-start gap-1"
+                                      >
+                                        <RotateCcw className="w-2.5 h-2.5 text-amber-700 shrink-0 mt-0.5" />
+                                        <span className="min-w-0">
+                                          Qaytdi: <strong className="font-mono">{p.quantity} {p.unit}</strong> {p.name}
+                                        </span>
+                                      </div>
+                                    ))}
                                   </div>
                                 )}
 
@@ -1651,6 +1660,70 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                         {item.planNote || "Izoh yo'q"}
                       </span>
                     </div>
+
+                    {/* Sold Products on Mobile (Compact, full product names) */}
+                    {(() => {
+                      const soldData = getPlanSoldProductsData(item);
+                      if (soldData.productsDelivered.length === 0) return null;
+                      return (
+                        <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-50/60 border border-indigo-100 space-y-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-[10px] font-bold text-indigo-900 flex items-center gap-1">
+                              <Package className="w-3 h-3 text-indigo-700 shrink-0" />
+                              <span>Sotilgan ({soldData.productsDelivered.length} ta):</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenExecuteModal(item, true);
+                              }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-700 hover:bg-rose-800 text-white text-[9.5px] font-bold cursor-pointer shrink-0"
+                            >
+                              <Edit3 className="w-2.5 h-2.5" />
+                              <span>O&apos;zgartirish</span>
+                            </button>
+                          </div>
+                          <div className="space-y-0.5">
+                            {soldData.productsDelivered.map((p, pIdx) => (
+                              <div
+                                key={p.id || pIdx}
+                                className="text-[11px] leading-snug text-neutral-900 whitespace-normal break-words flex items-start justify-between gap-2 bg-white/85 px-2 py-1 rounded border border-indigo-100/80"
+                              >
+                                <span className="font-medium flex-1 min-w-0 break-words">
+                                  {p.name}
+                                </span>
+                                <span className="font-mono font-bold text-rose-900 shrink-0 whitespace-nowrap text-[10.5px]">
+                                  {p.quantity} {p.unit}
+                                  {p.totalPrice > 0 ? ` · ${formatMoney(p.totalPrice)}` : ''}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Returned Products on Mobile (Compact, full product names) */}
+                    {item.productsReturned && item.productsReturned.length > 0 && (
+                      <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50/70 border border-amber-200/80 space-y-0.5">
+                        <div className="text-[10px] font-bold text-amber-900 flex items-center gap-1">
+                          <RotateCcw className="w-2.5 h-2.5 text-amber-700 shrink-0" />
+                          <span>Qaytarilgan ({item.productsReturned.length} ta):</span>
+                        </div>
+                        {item.productsReturned.map((p, rIdx) => (
+                          <div
+                            key={p.productId || rIdx}
+                            className="text-[10.5px] leading-snug text-amber-950 whitespace-normal break-words flex items-start justify-between gap-2"
+                          >
+                            <span className="flex-1 min-w-0 break-words">{p.name}</span>
+                            <span className="font-mono font-bold shrink-0 whitespace-nowrap">
+                              {p.quantity} {p.unit}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}

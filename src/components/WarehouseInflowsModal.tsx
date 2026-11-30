@@ -1,0 +1,1487 @@
+import React, { useState, useMemo, useDeferredValue } from 'react';
+import {
+  X,
+  PackageCheck,
+  PackagePlus,
+  RotateCcw,
+  Search,
+  Calendar,
+  Warehouse,
+  CheckCircle2,
+  AlertTriangle,
+  Layers,
+  User,
+  Filter,
+} from 'lucide-react';
+import { WarehouseProduct, DailyPlanItem, Client, ProductItem } from '../types';
+import { getPlanDateKey, getClosedDateKey } from '../services/storage';
+import { formatMoney, formatNumber } from '../utils/format';
+import {
+  buildWarehouseChronologyMap,
+  convertQuantityToPieces,
+  formatPiecesForWarehouseProduct,
+  isMatchingWarehouseProduct,
+  ProductChronologyResult,
+} from '../utils/warehouseChronology';
+import { StickyTableWrapper } from './StickyTableWrapper';
+import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
+
+interface Props {
+  isOpen: boolean;
+  onClose: () => void;
+  products: WarehouseProduct[];
+  dailyPlans: DailyPlanItem[];
+  clients: Client[];
+  onOpenWarehouseInventory?: () => void;
+  onOpenIntakeModal?: () => void;
+}
+
+type InflowCategory =
+  | 'initial'
+  | 'restock'
+  | 'return_in_warehouse'
+  | 'return_not_in_warehouse';
+
+type ActiveTab = 'all' | 'initial' | 'restock' | 'returns';
+type ReturnSplitFilter = 'both' | 'in_warehouse' | 'not_in_warehouse';
+
+interface InflowRecord {
+  id: string;
+  category: InflowCategory;
+  dateStr: string;
+  timestamp: string;
+  productName: string;
+  brand: string;
+  mark: string;
+  pieces: number;
+  quantityDisplay: string;
+  secondaryDisplay?: string;
+  beforePieces?: number;
+  afterPieces?: number;
+  clientName?: string;
+  author: string;
+  unitPrice?: number;
+  totalValue?: number;
+  note?: string;
+  returnSource?: 'given' | 'unlisted';
+  matchedWarehouseProduct?: WarehouseProduct;
+}
+
+const isAutoReturnedEntry = (w: WarehouseProduct): boolean => {
+  const b = (w.brand || '').toLowerCase().trim();
+  const m = (w.mark1 || '').toLowerCase().trim();
+  return b === 'mijozdan qaytgan' || m === 'qaytarilgan';
+};
+
+const formatYmdLocal = (d: Date): string => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const matchesMultiWordSearch = (haystack: string, query: string): boolean => {
+  const q = query.toLowerCase().trim();
+  if (!q) return true;
+  const hay = haystack.toLowerCase();
+  const tokens = q.split(/\s+/).filter(Boolean);
+  return tokens.every((t) => hay.includes(t));
+};
+
+export const WarehouseInflowsModal: React.FC<Props> = ({
+  isOpen,
+  onClose,
+  products,
+  dailyPlans,
+  clients,
+  onOpenWarehouseInventory,
+  onOpenIntakeModal,
+}) => {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('all');
+  const [returnSplitFilter, setReturnSplitFilter] = useState<ReturnSplitFilter>('both');
+  const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearch = useDeferredValue(searchQuery);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [allTabPageSize, setAllTabPageSize] = useState<number | 'all'>(100);
+  const [selectedProductForHistory, setSelectedProductForHistory] =
+    useState<WarehouseProduct | null>(null);
+
+  const todayYmd = useMemo(() => formatYmdLocal(new Date()), []);
+  const yesterdayYmd = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return formatYmdLocal(d);
+  }, []);
+  const last7DaysYmd = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 6);
+    return formatYmdLocal(d);
+  }, []);
+  const firstDayOfMonthYmd = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+  }, []);
+
+  // Build chronology map once when modal is open
+  const chronologyMap = useMemo<Map<string, ProductChronologyResult>>(() => {
+    if (!isOpen) return new Map();
+    return buildWarehouseChronologyMap(products, dailyPlans, clients);
+  }, [isOpen, products, dailyPlans, clients]);
+
+  // Extract all 4 inflow datasets
+  const {
+    initialItems,
+    restockItems,
+    returnsInWarehouse,
+    returnsNotInWarehouse,
+  } = useMemo(() => {
+    if (!isOpen) {
+      return {
+        initialItems: [] as InflowRecord[],
+        restockItems: [] as InflowRecord[],
+        returnsInWarehouse: [] as InflowRecord[],
+        returnsNotInWarehouse: [] as InflowRecord[],
+      };
+    }
+
+    const nowYmd = formatYmdLocal(new Date());
+    const realProducts = products.filter((p) => !isAutoReturnedEntry(p));
+    const autoReturnedProducts = products.filter((p) => isAutoReturnedEntry(p));
+    const realWhById = new Map<string, WarehouseProduct>();
+    realProducts.forEach((p) => realWhById.set(p.id, p));
+
+    const clientsById = new Map<string, Client>();
+    clients.forEach((c) => {
+      if (c && c.id) clientsById.set(c.id, c);
+    });
+
+    // 1. Initial stock entered into warehouse (Birinchi kiritilgan mahsulotlar soni)
+    const initialList: InflowRecord[] = [];
+    // 2. Subsequent restocks (Keyingi kirimlar)
+    const restockList: InflowRecord[] = [];
+
+    for (const p of realProducts) {
+      const chron = chronologyMap.get(p.id);
+      const initPieces = chron
+        ? chron.initialPieces
+        : Math.max(0, Number(p.initialTotalPieces ?? p.totalPieces) || 0);
+      const initDate =
+        chron?.initialDate ||
+        p.initialIntakeDate ||
+        p.intakeDate ||
+        (p.createdAt ? p.createdAt.slice(0, 10) : nowYmd);
+      const initFmt = formatPiecesForWarehouseProduct(p, initPieces);
+      const costPerPiece =
+        p.pricingUnitType === 'package' && (p.piecesPerPackage || 1) > 1
+          ? (p.price || 0) / (p.piecesPerPackage || 1)
+          : p.price || 0;
+
+      initialList.push({
+        id: `init_${p.id}`,
+        category: 'initial',
+        dateStr: initDate,
+        timestamp: p.createdAt || `${initDate}T08:00:00.000Z`,
+        productName: p.name,
+        brand: p.brand || 'Umumiy',
+        mark: p.mark1 || '',
+        pieces: initPieces,
+        quantityDisplay: initFmt.primary,
+        secondaryDisplay: initFmt.secondary,
+        author: p.createdBy || 'adminc',
+        unitPrice: Math.round(costPerPiece * 100) / 100,
+        totalValue: Math.round(initPieces * costPerPiece * 100) / 100,
+        note: p.notes || "Omborga dastlabki kiritilgan qoldiq",
+        matchedWarehouseProduct: p,
+      });
+
+      const history = Array.isArray(p.stockHistory) ? p.stockHistory : [];
+      for (const h of history) {
+        if (!h || h.changeType !== 'restock_intake') continue;
+        const delta = Math.round((Number(h.deltaPieces) || 0) * 100) / 100;
+        if (delta <= 0) continue;
+        const rDate = h.dateStr || (h.timestamp ? h.timestamp.slice(0, 10) : nowYmd);
+        const unitDisp =
+          h.quantityInUnit !== undefined && h.unit
+            ? `${formatNumber(h.quantityInUnit)} ${h.unit}`
+            : formatPiecesForWarehouseProduct(p, delta).primary;
+        restockList.push({
+          id: h.id || `restock_${p.id}_${rDate}_${delta}`,
+          category: 'restock',
+          dateStr: rDate,
+          timestamp: h.timestamp || `${rDate}T12:00:00.000Z`,
+          productName: p.name,
+          brand: p.brand || 'Umumiy',
+          mark: p.mark1 || '',
+          pieces: delta,
+          quantityDisplay: `+${unitDisp}`,
+          secondaryDisplay: `+${formatNumber(delta)} ${p.pieceUnitName || 'dona'}`,
+          beforePieces: h.previousPieces,
+          afterPieces: h.newPieces,
+          author: h.author || 'adminc',
+          unitPrice: Math.round(costPerPiece * 100) / 100,
+          totalValue: Math.round(delta * costPerPiece * 100) / 100,
+          note: h.note || 'Omborga yangi keldi (kirim)',
+          matchedWarehouseProduct: p,
+        });
+      }
+    }
+
+    // 3. Product returns — split into:
+    //    (a) Omborda bor mahsulotlar qaytishi
+    //    (b) Omborda yo'q mahsulotlar qaytishi
+    const inWhReturns: InflowRecord[] = [];
+    const notInWhReturns: InflowRecord[] = [];
+    const matchedAutoReturnNames = new Set<string>();
+
+    for (const dp of dailyPlans) {
+      if (!dp) continue;
+      const clientObj = clientsById.get(dp.clientId);
+      const clientName = dp.clientName || clientObj?.name || 'Mijoz';
+      const seenReturnKeys = new Set<string>();
+
+      const processReturnList = (
+        list:
+          | Array<{
+              productId: string;
+              name: string;
+              unit: string;
+              quantity: number;
+              unitPrice?: number;
+              warehouseId?: string;
+              returnedAt?: string;
+              author?: string;
+            }>
+          | undefined,
+        sourcePrefix: string,
+        fallbackAuthor: string,
+        fallbackTs?: string,
+        fallbackNote?: string
+      ) => {
+        if (!Array.isArray(list) || list.length === 0) return;
+        list.forEach((ret, rIdx) => {
+          const qty = Number(ret.quantity) || 0;
+          if (qty <= 0) return;
+          const dedupKey = `${ret.productId || rIdx}_${(ret.name || '').toLowerCase().trim()}_${qty}`;
+          if (seenReturnKeys.has(dedupKey)) return;
+          seenReturnKeys.add(dedupKey);
+
+          const retAsProd: ProductItem = {
+            id: ret.productId || '',
+            name: ret.name || 'Mahsulot',
+            unit: ret.unit || 'dona',
+            quantity: qty,
+            unitPrice: ret.unitPrice || 0,
+            totalPrice: 0,
+            warehouseId: ret.warehouseId,
+          };
+
+          // Check whether returned product exists in real warehouse inventory
+          let matchedWh: WarehouseProduct | undefined =
+            ret.warehouseId ? realWhById.get(ret.warehouseId) : undefined;
+          if (!matchedWh) {
+            matchedWh = realProducts.find((w) =>
+              isMatchingWarehouseProduct(w, retAsProd, realProducts)
+            );
+          }
+
+          const rawTs =
+            ret.returnedAt ||
+            fallbackTs ||
+            dp.completedAt ||
+            dp.closedAt ||
+            dp.createdAt ||
+            `${nowYmd}T12:00:00.000Z`;
+          const planDate = getClosedDateKey(dp) || getPlanDateKey(dp);
+          const dateStr =
+            (ret.returnedAt && ret.returnedAt.length >= 10
+              ? ret.returnedAt.slice(0, 10)
+              : '') ||
+            planDate ||
+            rawTs.slice(0, 10) ||
+            nowYmd;
+
+          const author = ret.author || fallbackAuthor || 'agentp1';
+          const unitPrice = Number(ret.unitPrice) || (matchedWh?.minSellingPrice ?? matchedWh?.price ?? 0);
+          const isUnlistedReturn = String(ret.productId || '').startsWith('ext_ret_');
+
+          if (matchedWh) {
+            const pieces = convertQuantityToPieces(matchedWh, qty, ret.unit);
+            const totalVal = Math.round(qty * unitPrice * 100) / 100;
+            inWhReturns.push({
+              id: `ret_in_${sourcePrefix}_${dp.id}_${rIdx}`,
+              category: 'return_in_warehouse',
+              dateStr,
+              timestamp: rawTs,
+              productName: matchedWh.name,
+              brand: matchedWh.brand || 'Umumiy',
+              mark: matchedWh.mark1 || '',
+              pieces,
+              quantityDisplay: `+${formatNumber(qty)} ${ret.unit || matchedWh.pieceUnitName || 'dona'}`,
+              secondaryDisplay:
+                pieces !== qty
+                  ? `+${formatNumber(pieces)} ${matchedWh.pieceUnitName || 'dona'}`
+                  : undefined,
+              clientName,
+              author,
+              unitPrice,
+              totalValue: totalVal,
+              note: fallbackNote || (ret.name !== matchedWh.name ? `Qaytish nomi: ${ret.name}` : undefined),
+              returnSource: isUnlistedReturn ? 'unlisted' : 'given',
+              matchedWarehouseProduct: matchedWh,
+            });
+          } else {
+            const pieces = Math.round(qty * 100) / 100;
+            const totalVal = Math.round(qty * unitPrice * 100) / 100;
+            matchedAutoReturnNames.add((ret.name || '').toLowerCase().trim());
+            notInWhReturns.push({
+              id: `ret_out_${sourcePrefix}_${dp.id}_${rIdx}`,
+              category: 'return_not_in_warehouse',
+              dateStr,
+              timestamp: rawTs,
+              productName: ret.name || 'Nomsiz mahsulot',
+              brand: "Omborda yo'q",
+              mark: '',
+              pieces,
+              quantityDisplay: `+${formatNumber(qty)} ${ret.unit || 'dona'}`,
+              clientName,
+              author,
+              unitPrice,
+              totalValue: totalVal,
+              note: fallbackNote || "Omborda mavjud bo'lmagan mahsulot qaytishi",
+              returnSource: isUnlistedReturn ? 'unlisted' : 'given',
+            });
+          }
+        });
+      };
+
+      if (Array.isArray(dp.actionsHistory) && dp.actionsHistory.length > 0) {
+        dp.actionsHistory.forEach((act, actIdx) => {
+          if (!act) return;
+          processReturnList(
+            act.productsReturned,
+            `act_${actIdx}`,
+            act.author || dp.lastExecutedBy || dp.agentUsername || 'agentp1',
+            act.timestamp,
+            act.reportNote || dp.reportNote
+          );
+        });
+      }
+
+      processReturnList(
+        dp.productsReturned,
+        'plan',
+        dp.lastExecutedBy || dp.agentUsername || 'agentp1',
+        dp.completedAt || dp.closedAt || dp.createdAt,
+        dp.reportNote
+      );
+    }
+
+    // Also include any standalone auto-created "Mijozdan qaytgan" warehouse entries
+    // not already represented in plan returns
+    for (const aw of autoReturnedProducts) {
+      const normName = (aw.name || '').toLowerCase().trim();
+      if (matchedAutoReturnNames.has(normName)) continue;
+      const pieces = Math.max(0, Number(aw.totalPieces) || Number(aw.intakeQuantity) || 0);
+      const dateStr =
+        aw.intakeDate || (aw.createdAt ? aw.createdAt.slice(0, 10) : nowYmd);
+      notInWhReturns.push({
+        id: `ret_out_wh_${aw.id}`,
+        category: 'return_not_in_warehouse',
+        dateStr,
+        timestamp: aw.createdAt || `${dateStr}T12:00:00.000Z`,
+        productName: aw.name,
+        brand: aw.brand || 'Mijozdan qaytgan',
+        mark: aw.mark1 || '',
+        pieces,
+        quantityDisplay: `+${formatNumber(pieces)} ${aw.pieceUnitName || 'dona'}`,
+        author: aw.createdBy || 'agentp1',
+        unitPrice: aw.price || 0,
+        totalValue: Math.round(pieces * (aw.price || 0) * 100) / 100,
+        note: aw.notes || "Omborda bo'lmagan holda mijozdan qaytgan mahsulot",
+      });
+    }
+
+    // Sort each category newest first
+    const byNewest = (a: InflowRecord, b: InflowRecord) => {
+      if (b.dateStr !== a.dateStr) return b.dateStr.localeCompare(a.dateStr);
+      return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
+    };
+    initialList.sort((a, b) => {
+      if (b.dateStr !== a.dateStr) return b.dateStr.localeCompare(a.dateStr);
+      return a.productName.localeCompare(b.productName);
+    });
+    restockList.sort(byNewest);
+    inWhReturns.sort(byNewest);
+    notInWhReturns.sort(byNewest);
+
+    return {
+      initialItems: initialList,
+      restockItems: restockList,
+      returnsInWarehouse: inWhReturns,
+      returnsNotInWarehouse: notInWhReturns,
+    };
+  }, [isOpen, products, dailyPlans, clients, chronologyMap]);
+
+  // Unified filter predicate (date range + product name search)
+  const applyFilters = (items: InflowRecord[]): InflowRecord[] => {
+    return items.filter((item) => {
+      if (startDate && item.dateStr < startDate) return false;
+      if (endDate && item.dateStr > endDate) return false;
+      if (deferredSearch.trim()) {
+        const hay = [
+          item.brand,
+          item.productName,
+          item.mark,
+          item.clientName || '',
+          item.author || '',
+          item.note || '',
+        ].join(' ');
+        if (!matchesMultiWordSearch(hay, deferredSearch)) return false;
+      }
+      return true;
+    });
+  };
+
+  const filteredInitial = useMemo(
+    () => applyFilters(initialItems),
+    [initialItems, startDate, endDate, deferredSearch]
+  );
+  const filteredRestocks = useMemo(
+    () => applyFilters(restockItems),
+    [restockItems, startDate, endDate, deferredSearch]
+  );
+  const filteredReturnsInWh = useMemo(
+    () => applyFilters(returnsInWarehouse),
+    [returnsInWarehouse, startDate, endDate, deferredSearch]
+  );
+  const filteredReturnsNotInWh = useMemo(
+    () => applyFilters(returnsNotInWarehouse),
+    [returnsNotInWarehouse, startDate, endDate, deferredSearch]
+  );
+
+  const filteredAll = useMemo(() => {
+    const combined = [
+      ...filteredRestocks,
+      ...filteredReturnsInWh,
+      ...filteredReturnsNotInWh,
+      ...filteredInitial,
+    ];
+    combined.sort((a, b) => {
+      if (b.dateStr !== a.dateStr) return b.dateStr.localeCompare(a.dateStr);
+      return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
+    });
+    return combined;
+  }, [filteredInitial, filteredRestocks, filteredReturnsInWh, filteredReturnsNotInWh]);
+
+  const stats = useMemo(() => {
+    const sumPieces = (arr: InflowRecord[]) =>
+      Math.round(arr.reduce((acc, r) => acc + (r.pieces || 0), 0) * 100) / 100;
+    const sumValue = (arr: InflowRecord[]) =>
+      Math.round(arr.reduce((acc, r) => acc + (r.totalValue || 0), 0) * 100) / 100;
+
+    const initPieces = sumPieces(filteredInitial);
+    const restockPieces = sumPieces(filteredRestocks);
+    const retInPieces = sumPieces(filteredReturnsInWh);
+    const retOutPieces = sumPieces(filteredReturnsNotInWh);
+
+    return {
+      initCount: filteredInitial.length,
+      initPieces,
+      restockCount: filteredRestocks.length,
+      restockPieces,
+      retInCount: filteredReturnsInWh.length,
+      retInPieces,
+      retInValue: sumValue(filteredReturnsInWh),
+      retOutCount: filteredReturnsNotInWh.length,
+      retOutPieces,
+      retOutValue: sumValue(filteredReturnsNotInWh),
+      totalPieces: Math.round((initPieces + restockPieces + retInPieces + retOutPieces) * 100) / 100,
+      totalRecords:
+        filteredInitial.length +
+        filteredRestocks.length +
+        filteredReturnsInWh.length +
+        filteredReturnsNotInWh.length,
+    };
+  }, [filteredInitial, filteredRestocks, filteredReturnsInWh, filteredReturnsNotInWh]);
+
+  const hasActiveFilters = Boolean(searchQuery.trim() || startDate || endDate);
+
+  const displayedAll = useMemo(() => {
+    if (allTabPageSize === 'all') return filteredAll;
+    return filteredAll.slice(0, allTabPageSize);
+  }, [filteredAll, allTabPageSize]);
+
+  if (!isOpen) return null;
+
+  const renderCategoryBadge = (cat: InflowCategory) => {
+    switch (cat) {
+      case 'initial':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 whitespace-nowrap">
+            <Layers className="w-3 h-3" />
+            Birinchi kirim
+          </span>
+        );
+      case 'restock':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+            <PackagePlus className="w-3 h-3" />
+            Keyingi kirim
+          </span>
+        );
+      case 'return_in_warehouse':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200 whitespace-nowrap">
+            <CheckCircle2 className="w-3 h-3" />
+            Qaytish (Omborda bor)
+          </span>
+        );
+      case 'return_not_in_warehouse':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-300 whitespace-nowrap">
+            <AlertTriangle className="w-3 h-3" />
+            Qaytish (Omborda yo&apos;q)
+          </span>
+        );
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-5 overflow-y-auto bg-neutral-900/60 backdrop-blur-xs animate-in fade-in duration-150"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-6xl bg-white rounded-3xl shadow-2xl border border-rose-100 overflow-hidden my-auto max-h-[94vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="px-5 sm:px-6 py-4 bg-gradient-to-r from-neutral-900 via-neutral-850 to-neutral-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 flex items-center justify-center text-emerald-300 border border-emerald-400/30 shadow-xs shrink-0">
+              <PackageCheck className="w-5 h-5 stroke-[2.2]" />
+            </div>
+            <div>
+              <h2 className="text-base sm:text-lg font-bold font-display tracking-tight text-white flex items-center gap-2 flex-wrap">
+                <span>Omborga kirimlar</span>
+                <span className="text-xs bg-white/15 text-emerald-200 px-2.5 py-0.5 rounded-full font-mono">
+                  Jami: +{formatNumber(stats.totalPieces)} dona ({stats.totalRecords} ta yozuv)
+                </span>
+              </h2>
+              <p className="text-xs text-neutral-300 mt-0.5">
+                Dastlabki kiritilgan mahsulotlar, keyingi kirimlar hamda omborda bor va yo&apos;q mahsulot qaytishlari
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            {onOpenWarehouseInventory && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenWarehouseInventory();
+                }}
+                className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition border border-white/15 cursor-pointer"
+              >
+                <Warehouse className="w-3.5 h-3.5" />
+                <span>Ombor zaxirasi</span>
+              </button>
+            )}
+            {onOpenIntakeModal && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenIntakeModal();
+                }}
+                className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+              >
+                <PackagePlus className="w-3.5 h-3.5" />
+                <span>Yangi kirim</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+              aria-label="Yopish"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* 4 KPI Summary Cards */}
+        <div className="px-4 sm:px-5 pt-4 pb-3 bg-neutral-50/90 border-b border-neutral-200 shrink-0 space-y-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {/* 1. Birinchi kiritilgan mahsulotlar */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('initial')}
+              className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                activeTab === 'initial'
+                  ? 'bg-indigo-50 border-indigo-400 ring-2 ring-indigo-200 shadow-xs'
+                  : 'bg-white border-neutral-200 hover:border-indigo-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <span className="text-[11px] font-bold text-indigo-800 uppercase tracking-wide">
+                  1. Birinchi kiritilgan
+                </span>
+                <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
+              </div>
+              <div className="text-base sm:text-lg font-extrabold font-mono text-indigo-950 tabular-nums">
+                +{formatNumber(stats.initPieces)} <span className="text-xs font-sans font-semibold text-indigo-700">dona</span>
+              </div>
+              <div className="text-[11px] text-neutral-500 mt-0.5">
+                {stats.initCount} xil mahsulot
+              </div>
+            </button>
+
+            {/* 2. Keyingi kirimlar */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('restock')}
+              className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                activeTab === 'restock'
+                  ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-200 shadow-xs'
+                  : 'bg-white border-neutral-200 hover:border-emerald-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wide">
+                  2. Keyingi kirimlar
+                </span>
+                <PackagePlus className="w-4 h-4 text-emerald-600 shrink-0" />
+              </div>
+              <div className="text-base sm:text-lg font-extrabold font-mono text-emerald-950 tabular-nums">
+                +{formatNumber(stats.restockPieces)} <span className="text-xs font-sans font-semibold text-emerald-700">dona</span>
+              </div>
+              <div className="text-[11px] text-neutral-500 mt-0.5">
+                {stats.restockCount} ta qo&apos;shimcha kirim
+              </div>
+            </button>
+
+            {/* 3a. Qaytish: Omborda bor */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('returns');
+                setReturnSplitFilter('in_warehouse');
+              }}
+              className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                activeTab === 'returns' && returnSplitFilter === 'in_warehouse'
+                  ? 'bg-teal-50 border-teal-400 ring-2 ring-teal-200 shadow-xs'
+                  : 'bg-white border-neutral-200 hover:border-teal-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <span className="text-[11px] font-bold text-teal-800 uppercase tracking-wide">
+                  3. Qaytish (Omborda bor)
+                </span>
+                <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
+              </div>
+              <div className="text-base sm:text-lg font-extrabold font-mono text-teal-950 tabular-nums">
+                +{formatNumber(stats.retInPieces)} <span className="text-xs font-sans font-semibold text-teal-700">dona</span>
+              </div>
+              <div className="text-[11px] text-neutral-500 mt-0.5">
+                {stats.retInCount} ta qaytish • {formatMoney(stats.retInValue)}
+              </div>
+            </button>
+
+            {/* 3b. Qaytish: Omborda yo'q */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('returns');
+                setReturnSplitFilter('not_in_warehouse');
+              }}
+              className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                activeTab === 'returns' && returnSplitFilter === 'not_in_warehouse'
+                  ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-200 shadow-xs'
+                  : 'bg-white border-neutral-200 hover:border-amber-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wide">
+                  4. Qaytish (Omborda yo&apos;q)
+                </span>
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              </div>
+              <div className="text-base sm:text-lg font-extrabold font-mono text-amber-950 tabular-nums">
+                +{formatNumber(stats.retOutPieces)} <span className="text-xs font-sans font-semibold text-amber-800">dona</span>
+              </div>
+              <div className="text-[11px] text-neutral-500 mt-0.5">
+                {stats.retOutCount} ta qaytish • {formatMoney(stats.retOutValue)}
+              </div>
+            </button>
+          </div>
+
+          {/* Filters Row: Product name search + Date range + Quick Date Presets */}
+          <div className="p-3 rounded-2xl bg-white border border-neutral-200/90 space-y-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+              {/* Product name search */}
+              <div className="md:col-span-5">
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                  Mahsulot nomi bo&apos;yicha filtrlash
+                </label>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Mahsulot nomi, brend, marka yoki mijoz..."
+                    className="w-full pl-9 pr-8 py-2 bg-neutral-50 focus:bg-white rounded-xl border border-neutral-300 focus:border-rose-500 text-xs sm:text-sm text-neutral-900 outline-none transition"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 cursor-pointer"
+                      aria-label="Qidiruvni tozalash"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Start Date */}
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1 flex items-center gap-1">
+                  <Calendar className="w-3.5 h-3.5 text-rose-600" />
+                  <span>Sanadan (boshlanish)</span>
+                </label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="w-full px-3 py-2 bg-neutral-50 focus:bg-white rounded-xl border border-neutral-300 focus:border-rose-500 text-xs font-mono font-semibold text-neutral-900 outline-none transition"
+                />
+              </div>
+
+              {/* End Date */}
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1 flex items-center gap-1">
+                  <Calendar className="w-3.5 h-3.5 text-rose-600" />
+                  <span>Sanagacha (tugash)</span>
+                </label>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="w-full px-3 py-2 bg-neutral-50 focus:bg-white rounded-xl border border-neutral-300 focus:border-rose-500 text-xs font-mono font-semibold text-neutral-900 outline-none transition"
+                />
+              </div>
+
+              {/* Reset Button */}
+              <div className="md:col-span-1 flex justify-end">
+                <button
+                  type="button"
+                  disabled={!hasActiveFilters}
+                  onClick={() => {
+                    setSearchQuery('');
+                    setStartDate('');
+                    setEndDate('');
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 disabled:opacity-40 transition cursor-pointer"
+                  title="Barcha filtrlarni tozalash"
+                >
+                  Tozalash
+                </button>
+              </div>
+            </div>
+
+            {/* Quick Date Presets + Section Tabs */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-neutral-100">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[11px] font-bold text-neutral-500 flex items-center gap-1 mr-0.5">
+                  <Filter className="w-3 h-3" />
+                  Tezkor sana:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartDate('');
+                    setEndDate('');
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                    !startDate && !endDate
+                      ? 'bg-neutral-900 text-white border-neutral-900'
+                      : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100'
+                  }`}
+                >
+                  Barcha sanalar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartDate(todayYmd);
+                    setEndDate(todayYmd);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                    startDate === todayYmd && endDate === todayYmd
+                      ? 'bg-rose-700 text-white border-rose-700'
+                      : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-rose-50'
+                  }`}
+                >
+                  Bugun
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartDate(yesterdayYmd);
+                    setEndDate(yesterdayYmd);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                    startDate === yesterdayYmd && endDate === yesterdayYmd
+                      ? 'bg-rose-700 text-white border-rose-700'
+                      : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-rose-50'
+                  }`}
+                >
+                  Kecha
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartDate(last7DaysYmd);
+                    setEndDate(todayYmd);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                    startDate === last7DaysYmd && endDate === todayYmd
+                      ? 'bg-rose-700 text-white border-rose-700'
+                      : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-rose-50'
+                  }`}
+                >
+                  Oxirgi 7 kun
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartDate(firstDayOfMonthYmd);
+                    setEndDate(todayYmd);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                    startDate === firstDayOfMonthYmd && endDate === todayYmd
+                      ? 'bg-rose-700 text-white border-rose-700'
+                      : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-rose-50'
+                  }`}
+                >
+                  Shu oy
+                </button>
+              </div>
+
+              {/* View Tabs */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('all')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    activeTab === 'all'
+                      ? 'bg-rose-700 text-white shadow-xs'
+                      : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200'
+                  }`}
+                >
+                  Barchasi ({stats.totalRecords})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('initial')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    activeTab === 'initial'
+                      ? 'bg-indigo-700 text-white shadow-xs'
+                      : 'bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                  }`}
+                >
+                  Birinchi kirim ({stats.initCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('restock')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    activeTab === 'restock'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  }`}
+                >
+                  Keyingi kirimlar ({stats.restockCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('returns');
+                    setReturnSplitFilter('both');
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                    activeTab === 'returns'
+                      ? 'bg-teal-700 text-white shadow-xs'
+                      : 'bg-teal-50 text-teal-800 hover:bg-teal-100'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>
+                    Mahsulot qaytishlari ({stats.retInCount + stats.retOutCount})
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Scrollable Content Body */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 bg-white">
+          {/* ========================================================= */}
+          {/* TAB 1: BARCHA KIRIMLAR (UNIFIED VIEW)                     */}
+          {/* ========================================================= */}
+          {activeTab === 'all' && (
+            <div className="rounded-2xl border border-neutral-200 overflow-hidden">
+              <StickyTableWrapper maxHeightClassName="max-h-[460px]">
+                <table className="w-full min-w-[820px] text-left text-xs">
+                  <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                    <tr>
+                      <th className="py-3 px-3 w-10 text-center">№</th>
+                      <th className="py-3 px-3 w-28">Sana</th>
+                      <th className="py-3 px-3 w-44">Kirim turi</th>
+                      <th className="py-3 px-3">Mahsulot nomi</th>
+                      <th className="py-3 px-3 text-right">Miqdor (dona)</th>
+                      <th className="py-3 px-3">Mijoz / Kim kiritdi</th>
+                      <th className="py-3 px-3">Izoh</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200 bg-white">
+                    {displayedAll.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-10 text-center text-neutral-500 text-xs">
+                          Tanlangan sana va qidiruv bo&apos;yicha omborga kirimlar topilmadi.
+                        </td>
+                      </tr>
+                    ) : (
+                      displayedAll.map((item, idx) => (
+                        <tr
+                          key={item.id}
+                          onClick={() => {
+                            if (item.matchedWarehouseProduct) {
+                              setSelectedProductForHistory(item.matchedWarehouseProduct);
+                            }
+                          }}
+                          className={`hover:bg-rose-50/40 transition ${
+                            item.matchedWarehouseProduct ? 'cursor-pointer' : ''
+                          }`}
+                        >
+                          <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                            {item.dateStr || '-'}
+                          </td>
+                          <td className="py-2.5 px-3">{renderCategoryBadge(item.category)}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-neutral-900">
+                              {item.brand && item.brand !== 'Umumiy' && item.brand !== "Omborda yo'q"
+                                ? `${item.brand} — `
+                                : ''}
+                              {item.productName}
+                            </div>
+                            {item.mark && (
+                              <div className="text-[10px] text-neutral-500 font-mono">
+                                Marka: {item.mark}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono">
+                            <span className="font-extrabold text-emerald-700">
+                              +{formatNumber(item.pieces)} dona
+                            </span>
+                            {item.quantityDisplay && (
+                              <div className="text-[10px] text-neutral-500">
+                                {item.quantityDisplay}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {item.clientName && (
+                              <div className="font-semibold text-neutral-800 text-[11px]">
+                                {item.clientName}
+                              </div>
+                            )}
+                            <div className="text-[10px] text-neutral-500 flex items-center gap-1">
+                              <User className="w-3 h-3" />
+                              <span>@{item.author}</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px] text-neutral-600 max-w-[240px] truncate" title={item.note}>
+                            {item.note || '-'}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </StickyTableWrapper>
+
+              {filteredAll.length > 100 && (
+                <div className="px-4 py-2.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-between text-xs">
+                  <span className="text-neutral-600">
+                    Ko&apos;rsatilmoqda: <strong>{displayedAll.length}</strong> /{' '}
+                    <strong>{filteredAll.length}</strong> ta yozuv
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAllTabPageSize((prev) => (prev === 'all' ? 100 : 'all'))
+                    }
+                    className="px-3 py-1 rounded-lg bg-white border border-neutral-300 hover:bg-neutral-100 font-bold text-neutral-800 cursor-pointer"
+                  >
+                    {allTabPageSize === 'all'
+                      ? 'Dastlabki 100 tasini ko\'rsatish'
+                      : `Barchasini ko'rsatish (${filteredAll.length} ta)`}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* TAB 2: BIRINCHI KIRITILGAN MAHSULOTLAR SONI               */}
+          {/* ========================================================= */}
+          {activeTab === 'initial' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-indigo-950 flex items-center gap-1.5">
+                    <Layers className="w-4 h-4 text-indigo-600" />
+                    <span>Omborga birinchi kiritilgan mahsulotlar soni (Dastlabki qoldiq)</span>
+                  </h3>
+                  <p className="text-[11px] text-neutral-500">
+                    Har bir mahsulot bazaga ilk bor kiritilgan sana va dastlabki qoldiq soni
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-mono font-extrabold text-indigo-900">
+                  Jami: +{formatNumber(stats.initPieces)} dona ({stats.initCount} xil)
+                </span>
+              </div>
+
+              <div className="rounded-2xl border border-indigo-200/80 overflow-hidden">
+                <StickyTableWrapper maxHeightClassName="max-h-[460px]">
+                  <table className="w-full min-w-[780px] text-left text-xs">
+                    <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                      <tr>
+                        <th className="py-3 px-3 w-10 text-center">№</th>
+                        <th className="py-3 px-3 w-28">Kiritilgan sana</th>
+                        <th className="py-3 px-3">Brend / Mahsulot nomi</th>
+                        <th className="py-3 px-3 text-right">Dastlabki soni (dona)</th>
+                        <th className="py-3 px-3 text-right">Qadoq / Birlik</th>
+                        <th className="py-3 px-3">Kiritdi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200 bg-white">
+                      {filteredInitial.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-10 text-center text-neutral-500 text-xs">
+                            Tanlangan filtr bo&apos;yicha dastlabki kiritilgan mahsulot topilmadi.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredInitial.map((item, idx) => (
+                          <tr
+                            key={item.id}
+                            onClick={() => {
+                              if (item.matchedWarehouseProduct) {
+                                setSelectedProductForHistory(item.matchedWarehouseProduct);
+                              }
+                            }}
+                            className="hover:bg-indigo-50/40 transition cursor-pointer"
+                          >
+                            <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                              {item.dateStr || '-'}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-neutral-900">
+                                <span className="text-indigo-800">{item.brand}</span> — {item.productName}
+                              </div>
+                              {item.mark && (
+                                <div className="text-[10px] text-neutral-500 font-mono">
+                                  Marka: {item.mark}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono font-extrabold text-indigo-900">
+                              {formatNumber(item.pieces)} dona
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-neutral-700">
+                              <div>{item.quantityDisplay}</div>
+                              {item.secondaryDisplay && (
+                                <div className="text-[10px] text-neutral-500">
+                                  {item.secondaryDisplay}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-[11px] text-neutral-600 font-mono">
+                              @{item.author}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </StickyTableWrapper>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* TAB 3: KEYINGI KIRIMLAR (YANGI KELGAN MAHSULOTLAR)        */}
+          {/* ========================================================= */}
+          {activeTab === 'restock' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-emerald-950 flex items-center gap-1.5">
+                    <PackagePlus className="w-4 h-4 text-emerald-600" />
+                    <span>Keyingi kirimlar (Omborga qo&apos;shimcha kelgan mahsulotlar)</span>
+                  </h3>
+                  <p className="text-[11px] text-neutral-500">
+                    Admin tomonidan &quot;Yangi keldi&quot; orqali qo&apos;shilgan barcha keyingi kirimlar ro&apos;yxati
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-mono font-extrabold text-emerald-900">
+                  Jami: +{formatNumber(stats.restockPieces)} dona ({stats.restockCount} ta kirim)
+                </span>
+              </div>
+
+              <div className="rounded-2xl border border-emerald-200/80 overflow-hidden">
+                <StickyTableWrapper maxHeightClassName="max-h-[460px]">
+                  <table className="w-full min-w-[780px] text-left text-xs">
+                    <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                      <tr>
+                        <th className="py-3 px-3 w-10 text-center">№</th>
+                        <th className="py-3 px-3 w-28">Kirim sanasi</th>
+                        <th className="py-3 px-3">Brend / Mahsulot nomi</th>
+                        <th className="py-3 px-3 text-right">Qo&apos;shilgan soni</th>
+                        <th className="py-3 px-3 text-right">Oldin → Keyin</th>
+                        <th className="py-3 px-3">Kim kiritdi</th>
+                        <th className="py-3 px-3">Izoh</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200 bg-white">
+                      {filteredRestocks.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="py-10 text-center text-neutral-500 text-xs">
+                            Tanlangan sana va qidiruv bo&apos;yicha keyingi kirimlar topilmadi.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredRestocks.map((item, idx) => (
+                          <tr
+                            key={item.id}
+                            onClick={() => {
+                              if (item.matchedWarehouseProduct) {
+                                setSelectedProductForHistory(item.matchedWarehouseProduct);
+                              }
+                            }}
+                            className="hover:bg-emerald-50/40 transition cursor-pointer"
+                          >
+                            <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                              {item.dateStr || '-'}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-neutral-900">
+                                <span className="text-emerald-800">{item.brand}</span> — {item.productName}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono font-extrabold text-emerald-700">
+                              +{formatNumber(item.pieces)} dona
+                              <div className="text-[10px] font-normal text-neutral-500">
+                                {item.quantityDisplay}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-[11px] text-neutral-700 whitespace-nowrap">
+                              {item.beforePieces !== undefined && item.afterPieces !== undefined
+                                ? `${formatNumber(item.beforePieces)} → ${formatNumber(item.afterPieces)} dona`
+                                : '-'}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-700">
+                              @{item.author}
+                            </td>
+                            <td className="py-2.5 px-3 text-[11px] text-neutral-600 max-w-[260px] truncate" title={item.note}>
+                              {item.note || '-'}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </StickyTableWrapper>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* TAB 4: MAHSULOT QAYTISHLARI — IKKIGA AJRATILGAN HOLDA     */}
+          {/* (1. Omborda bor mahsulotlar | 2. Omborda yo'q mahsulotlar)*/}
+          {/* ========================================================= */}
+          {activeTab === 'returns' && (
+            <div className="space-y-5">
+              {/* Sub-filter switcher for Returns */}
+              <div className="flex items-center justify-between flex-wrap gap-2 bg-neutral-50 p-3 rounded-2xl border border-neutral-200">
+                <div className="text-xs font-bold text-neutral-800 flex items-center gap-1.5">
+                  <RotateCcw className="w-4 h-4 text-teal-700" />
+                  <span>Mahsulot qaytishlari (ikkiga ajratilgan ko&apos;rinish)</span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setReturnSplitFilter('both')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      returnSplitFilter === 'both'
+                        ? 'bg-neutral-900 text-white border-neutral-900'
+                        : 'bg-white text-neutral-700 border-neutral-300 hover:bg-neutral-100'
+                    }`}
+                  >
+                    Ikkalasi ham ({stats.retInCount + stats.retOutCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReturnSplitFilter('in_warehouse')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      returnSplitFilter === 'in_warehouse'
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-teal-50 text-teal-900 border-teal-200 hover:bg-teal-100'
+                    }`}
+                  >
+                    Omborda bor ({stats.retInCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReturnSplitFilter('not_in_warehouse')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      returnSplitFilter === 'not_in_warehouse'
+                        ? 'bg-amber-600 text-white border-amber-600'
+                        : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                    }`}
+                  >
+                    Omborda yo&apos;q ({stats.retOutCount})
+                  </button>
+                </div>
+              </div>
+
+              {/* 4A. OMBORDA BOR MAHSULOTLAR QAYTISHI */}
+              {(returnSplitFilter === 'both' || returnSplitFilter === 'in_warehouse') && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="w-7 h-7 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center">
+                        <CheckCircle2 className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-teal-950">
+                          1. Omborda bor mahsulotlar qaytishi
+                        </h3>
+                        <p className="text-[11px] text-neutral-500">
+                          Ombor ro&apos;yxatida mavjud bo&apos;lgan va qoldig&apos;iga qayta qo&apos;shilgan mahsulotlar
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-3 py-1 rounded-xl bg-teal-50 border border-teal-200 text-xs font-mono font-extrabold text-teal-900">
+                        +{formatNumber(stats.retInPieces)} dona ({stats.retInCount} ta)
+                      </span>
+                      {stats.retInValue > 0 && (
+                        <span className="px-2.5 py-1 rounded-xl bg-neutral-100 border border-neutral-200 text-xs font-mono font-bold text-neutral-800">
+                          {formatMoney(stats.retInValue)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-teal-200 overflow-hidden">
+                    <StickyTableWrapper maxHeightClassName="max-h-[340px]">
+                      <table className="w-full min-w-[780px] text-left text-xs">
+                        <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                          <tr>
+                            <th className="py-3 px-3 w-10 text-center">№</th>
+                            <th className="py-3 px-3 w-28">Sana</th>
+                            <th className="py-3 px-3">Ombordagi mahsulot</th>
+                            <th className="py-3 px-3">Qaytargan mijoz</th>
+                            <th className="py-3 px-3 text-right">Qaytgan miqdor</th>
+                            <th className="py-3 px-3 text-right">Qiymati</th>
+                            <th className="py-3 px-3">Agent</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-neutral-200 bg-white">
+                          {filteredReturnsInWh.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="py-8 text-center text-neutral-500 text-xs">
+                                Omborda bor mahsulotlar qaytishi topilmadi.
+                              </td>
+                            </tr>
+                          ) : (
+                            filteredReturnsInWh.map((item, idx) => (
+                              <tr
+                                key={item.id}
+                                onClick={() => {
+                                  if (item.matchedWarehouseProduct) {
+                                    setSelectedProductForHistory(item.matchedWarehouseProduct);
+                                  }
+                                }}
+                                className="hover:bg-teal-50/40 transition cursor-pointer"
+                              >
+                                <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                                  {idx + 1}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                                  {item.dateStr}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <div className="font-bold text-neutral-900">
+                                    <span className="text-teal-800">{item.brand}</span> — {item.productName}
+                                  </div>
+                                  {item.returnSource && (
+                                    <div className="text-[10px] text-neutral-500">
+                                      {item.returnSource === 'given'
+                                        ? 'Mijozga berilganidan qaytdi'
+                                        : 'Berilmagan mahsulot sifatida qaytdi'}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 font-medium text-neutral-800">
+                                  {item.clientName || '-'}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono font-extrabold text-teal-700">
+                                  +{formatNumber(item.pieces)} dona
+                                  {item.secondaryDisplay && (
+                                    <div className="text-[10px] font-normal text-neutral-500">
+                                      ({item.quantityDisplay})
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono font-semibold text-neutral-800">
+                                  {item.totalValue ? formatMoney(item.totalValue) : '-'}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-600">
+                                  @{item.author}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </StickyTableWrapper>
+                  </div>
+                </div>
+              )}
+
+              {/* 4B. OMBORDA YO'Q MAHSULOTLAR QAYTISHI */}
+              {(returnSplitFilter === 'both' || returnSplitFilter === 'not_in_warehouse') && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="w-7 h-7 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center">
+                        <AlertTriangle className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-amber-950">
+                          2. Omborda yo&apos;q mahsulotlar qaytishi
+                        </h3>
+                        <p className="text-[11px] text-neutral-500">
+                          Asosiy ombor ro&apos;yxatida mavjud bo&apos;lmagan (bazada topilmagan yoki alohida qaytgan) mahsulotlar
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-3 py-1 rounded-xl bg-amber-50 border border-amber-300 text-xs font-mono font-extrabold text-amber-900">
+                        +{formatNumber(stats.retOutPieces)} dona ({stats.retOutCount} ta)
+                      </span>
+                      {stats.retOutValue > 0 && (
+                        <span className="px-2.5 py-1 rounded-xl bg-neutral-100 border border-neutral-200 text-xs font-mono font-bold text-neutral-800">
+                          {formatMoney(stats.retOutValue)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-amber-300 overflow-hidden">
+                    <StickyTableWrapper maxHeightClassName="max-h-[340px]">
+                      <table className="w-full min-w-[780px] text-left text-xs">
+                        <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                          <tr>
+                            <th className="py-3 px-3 w-10 text-center">№</th>
+                            <th className="py-3 px-3 w-28">Sana</th>
+                            <th className="py-3 px-3">Qaytgan mahsulot nomi</th>
+                            <th className="py-3 px-3">Qaytargan mijoz</th>
+                            <th className="py-3 px-3 text-right">Qaytgan miqdor</th>
+                            <th className="py-3 px-3 text-right">Qiymati</th>
+                            <th className="py-3 px-3">Agent / Holat</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-neutral-200 bg-white">
+                          {filteredReturnsNotInWh.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="py-8 text-center text-neutral-500 text-xs">
+                                Omborda mavjud bo&apos;lmagan mahsulot qaytishi hozircha mavjud emas.
+                              </td>
+                            </tr>
+                          ) : (
+                            filteredReturnsNotInWh.map((item, idx) => (
+                              <tr key={item.id} className="hover:bg-amber-50/40 transition">
+                                <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                                  {idx + 1}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                                  {item.dateStr}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <div className="font-bold text-neutral-900">{item.productName}</div>
+                                  <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                                    Omborda mavjud emas
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 font-medium text-neutral-800">
+                                  {item.clientName || '-'}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono font-extrabold text-amber-800">
+                                  {item.quantityDisplay}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono font-semibold text-neutral-800">
+                                  {item.totalValue ? formatMoney(item.totalValue) : '-'}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-600">
+                                  @{item.author}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </StickyTableWrapper>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Product Detail / Chronology Modal on row click */}
+      {selectedProductForHistory && (
+        <ProductDeliveryHistoryModal
+          isOpen={!!selectedProductForHistory}
+          onClose={() => setSelectedProductForHistory(null)}
+          product={selectedProductForHistory}
+          dailyPlans={dailyPlans}
+          clients={clients}
+          userRole="admin"
+        />
+      )}
+    </div>
+  );
+};

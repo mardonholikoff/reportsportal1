@@ -225,19 +225,19 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
         : selectedProduct.pieceUnitName || 'dona';
 
     return (
-      <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-rose-200 bg-rose-50/50">
-        <div className="min-w-0">
-          <div className="font-bold text-xs text-neutral-900 truncate">
-            <span className="text-rose-700 uppercase font-black mr-1">[{selectedProduct.brand}]</span>
-            {selectedProduct.name} {selectedProduct.mark1 ? `(${selectedProduct.mark1})` : ''}
-          </div>
-          <div className="text-[10px] text-neutral-500 flex items-center gap-2 mt-0.5 font-mono">
+      <div className="p-2 sm:p-2.5 rounded-xl border border-rose-200 bg-rose-50/50 space-y-1.5">
+        <div className="font-bold text-[11.5px] sm:text-xs text-neutral-900 leading-snug whitespace-normal break-words">
+          <span className="text-rose-700 uppercase font-black mr-1">[{selectedProduct.brand}]</span>
+          {selectedProduct.name} {selectedProduct.mark1 ? `(${selectedProduct.mark1})` : ''}
+        </div>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="text-[10px] text-neutral-500 flex items-center flex-wrap gap-x-2 gap-y-0.5 font-mono leading-tight">
             <span>
-              Zaxirada: <strong className="text-neutral-800">{selectedProduct.totalPieces}</strong> {selectedProduct.pieceUnitName || 'dona'}
+              Zaxira: <strong className="text-neutral-800">{selectedProduct.totalPieces}</strong> {selectedProduct.pieceUnitName || 'dona'}
             </span>
             <span>•</span>
             <span>
-              Eng kam narx:{' '}
+              Min:{' '}
               <button
                 type="button"
                 onClick={(e) => {
@@ -253,35 +253,35 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
               </button>
             </span>
           </div>
-        </div>
-        {!disabled && (
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setIsOpen(true);
-                setQuery('');
-              }}
-              className="px-2.5 py-1 text-[11px] font-bold text-rose-700 bg-white hover:bg-rose-100 rounded-lg border border-rose-200 transition cursor-pointer shadow-2xs"
-            >
-              O'zgartirish
-            </button>
-            {allowClearManual && (
+          {!disabled && (
+            <div className="flex items-center gap-1 shrink-0 ml-auto">
               <button
                 type="button"
                 onClick={() => {
-                  onSelect('');
-                  setIsOpen(false);
+                  setIsOpen(true);
                   setQuery('');
                 }}
-                title="Tanlovni bekor qilish (Qo'lda yozish)"
-                className="px-2 py-1 text-[11px] font-bold text-neutral-600 bg-white hover:bg-neutral-100 rounded-lg border border-neutral-200 transition cursor-pointer"
+                className="px-2 py-0.5 sm:px-2.5 sm:py-1 text-[10.5px] sm:text-[11px] font-bold text-rose-700 bg-white hover:bg-rose-100 rounded-lg border border-rose-200 transition cursor-pointer shadow-2xs"
               >
-                ✕
+                O'zgartirish
               </button>
-            )}
-          </div>
-        )}
+              {allowClearManual && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelect('');
+                    setIsOpen(false);
+                    setQuery('');
+                  }}
+                  title="Tanlovni bekor qilish (Qo'lda yozish)"
+                  className="px-2 py-0.5 sm:py-1 text-[10.5px] sm:text-[11px] font-bold text-neutral-600 bg-white hover:bg-neutral-100 rounded-lg border border-neutral-200 transition cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -362,39 +362,39 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
                     setIsOpen(false);
                     setQuery('');
                   }}
-                  className={`w-full text-left p-2.5 hover:bg-rose-50/70 transition flex items-center justify-between gap-2 cursor-pointer ${
+                  className={`w-full text-left px-2.5 py-2 hover:bg-rose-50/70 transition flex flex-col gap-1 cursor-pointer ${
                     wh.id === selectedId ? 'bg-rose-50 font-semibold' : ''
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="font-bold text-neutral-900 truncate">
-                      <span className="text-rose-700 font-extrabold mr-1">[{wh.brand}]</span>
-                      {wh.name} {wh.mark1 ? `[${wh.mark1}]` : ''}
-                    </div>
-                    <div className="text-[10px] text-neutral-500 truncate font-mono">
-                      Zaxira: {wh.totalPieces} {wh.pieceUnitName || 'dona'}
+                  <div className="font-bold text-[11.5px] sm:text-xs text-neutral-900 leading-snug whitespace-normal break-words">
+                    <span className="text-rose-700 font-extrabold mr-1">[{wh.brand}]</span>
+                    {wh.name} {wh.mark1 ? `[${wh.mark1}]` : ''}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="text-[10px] text-neutral-500 font-mono leading-tight whitespace-normal">
+                      Zaxira: <strong className="text-neutral-700">{wh.totalPieces}</strong> {wh.pieceUnitName || 'dona'}
                       {wh.packageUnitName
                         ? ` (${Math.floor(wh.totalPieces / (wh.piecesPerPackage || 1))} ${wh.packageUnitName})`
                         : ''}
                     </div>
-                  </div>
-                  <div
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setRevealedDropdownPrices((prev) => ({
-                        ...prev,
-                        [wh.id]: !prev[wh.id],
-                      }));
-                    }}
-                    title="Eng kam sotilish narxini ko'rish uchun ustiga bosing"
-                    className={`text-right shrink-0 px-2 py-1 rounded-lg bg-indigo-50/70 border border-indigo-100 transition cursor-pointer ${
-                      revealedDropdownPrices[wh.id] ? 'blur-none' : 'blur-xs select-none'
-                    }`}
-                  >
-                    <span className="font-mono font-bold text-indigo-950 text-[11px] block">
-                      {minSellPrice} USD
-                    </span>
-                    <span className="text-[9px] text-neutral-500 block">1 {minUnitLabel}</span>
+                    <div
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRevealedDropdownPrices((prev) => ({
+                          ...prev,
+                          [wh.id]: !prev[wh.id],
+                        }));
+                      }}
+                      title="Eng kam sotilish narxini ko'rish uchun ustiga bosing"
+                      className={`inline-flex items-center gap-1 shrink-0 px-1.5 py-0.5 rounded-md bg-indigo-50/80 border border-indigo-100 transition cursor-pointer ${
+                        revealedDropdownPrices[wh.id] ? 'blur-none' : 'blur-xs select-none'
+                      }`}
+                    >
+                      <span className="font-mono font-bold text-indigo-950 text-[10.5px]">
+                        {minSellPrice} USD
+                      </span>
+                      <span className="text-[9px] text-neutral-500">/ 1 {minUnitLabel}</span>
+                    </div>
                   </div>
                 </button>
               );
@@ -2220,16 +2220,16 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-        <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-rose-100 my-8 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+        <div className="relative w-full max-w-2xl bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-rose-100 my-4 sm:my-8 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
           {/* Header */}
-          <div className="px-5 sm:px-6 py-4 bg-gradient-to-r from-rose-50/80 via-white to-rose-50/40 border-b border-rose-100 flex items-center justify-between">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-rose-800 bg-rose-100/70 px-2 py-0.5 rounded-md">
+          <div className="px-3.5 sm:px-6 py-3 sm:py-4 bg-gradient-to-r from-rose-50/80 via-white to-rose-50/40 border-b border-rose-100 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] sm:text-xs font-bold text-rose-800 bg-rose-100/70 px-2 py-0.5 rounded-md">
                   Reja hisoboti (USD)
                 </span>
-                <h2 className="text-lg sm:text-xl font-bold font-display text-neutral-900">
+                <h2 className="text-base sm:text-xl font-bold font-display text-neutral-900 break-words">
                   {planItem.clientName}
                 </h2>
               </div>
@@ -2250,7 +2250,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
             </div>
             <button
               onClick={onClose}
-              className="w-9 h-9 rounded-xl bg-white hover:bg-rose-50 text-neutral-600 hover:text-neutral-900 border border-neutral-200 flex items-center justify-center transition-colors min-h-[44px] min-w-[44px]"
+              className="w-9 h-9 rounded-xl bg-white hover:bg-rose-50 text-neutral-600 hover:text-neutral-900 border border-neutral-200 flex items-center justify-center transition-colors min-h-[44px] min-w-[44px] shrink-0"
               aria-label="Yopish"
             >
               <X className="w-5 h-5" />
@@ -2258,7 +2258,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
           </div>
 
           {/* Modal Form */}
-          <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 max-h-[82vh] overflow-y-auto">
+          <form onSubmit={handleSubmit} className="p-3 sm:p-6 space-y-4 max-h-[84vh] overflow-y-auto">
             {/* Reja tuzilgan sana & Rejani yopish sanasi (Yopilmagan mijoz uchun tanlash imkoni) */}
             <div className="p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200/80 space-y-2.5">
               <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-rose-100">
@@ -3359,16 +3359,27 @@ export const ExecutePlanModal: React.FC<Props> = ({
                 )}
 
               {hasExistingSoldProducts && !hasProducts && !isEditingSoldProducts && (
-                <div className="p-3 rounded-2xl bg-indigo-50/80 border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="text-xs text-indigo-950">
+                <div className="p-2.5 sm:p-3 rounded-2xl bg-indigo-50/80 border border-indigo-200 flex flex-col gap-2">
+                  <div className="text-xs text-indigo-950 space-y-1.5">
                     <span className="font-bold block">
-                      Ushbu rejada oldin topshirilgan mahsulotlar mavjud ({existingSoldData.productsDelivered.length} turdagi tovar):
+                      Ushbu rejada oldin topshirilgan mahsulotlar ({existingSoldData.productsDelivered.length} turdagi):
                     </span>
-                    <span className="text-[11px] text-indigo-800">
-                      {existingSoldData.productsDelivered
-                        .map((p) => `${p.name} (${p.quantity} ${p.unit})`)
-                        .join(', ')}
-                    </span>
+                    <div className="space-y-1">
+                      {existingSoldData.productsDelivered.map((p, idx) => (
+                        <div
+                          key={p.id || idx}
+                          className="px-2 py-1 rounded-lg bg-white/90 border border-indigo-100 text-[11px] text-indigo-950 leading-snug whitespace-normal break-words flex items-start justify-between gap-2"
+                        >
+                          <span className="font-semibold flex-1 min-w-0 break-words">
+                            {p.name}
+                          </span>
+                          <span className="font-mono font-bold text-indigo-800 shrink-0 whitespace-nowrap">
+                            {p.quantity} {p.unit}
+                            {p.totalPrice > 0 ? ` · ${formatMoney(p.totalPrice)}` : ''}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 flex-wrap">
                     <button
@@ -3395,7 +3406,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
               )}
 
               {hasProducts && (
-                <div className="p-4 rounded-2xl bg-neutral-50 border border-neutral-200 space-y-3.5 animate-in fade-in duration-100">
+                <div className="p-2.5 sm:p-4 rounded-2xl bg-neutral-50 border border-neutral-200 space-y-3 animate-in fade-in duration-100">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <div>
                       <span className="text-xs font-bold text-neutral-800 block">
@@ -3459,7 +3470,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                         return (
                           <div
                             key={p.id || idx}
-                            className="p-3.5 bg-white rounded-xl border border-neutral-200 space-y-2.5 shadow-2xs transition hover:border-rose-200"
+                            className="p-2.5 sm:p-3.5 bg-white rounded-xl border border-neutral-200 space-y-2.5 shadow-2xs transition hover:border-rose-200"
                           >
                             <div className="flex items-center justify-between">
                               <span className="text-xs font-bold text-neutral-700 flex items-center gap-1.5">
@@ -4447,8 +4458,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
                             key={p.id}
                             className="p-2.5 bg-white rounded-xl border border-neutral-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                           >
-                            <div className="flex-1">
-                              <div className="font-bold text-xs text-neutral-900">{p.name}</div>
+                            <div className="flex-1 min-w-0">
+                              <div className="font-bold text-[11.5px] sm:text-xs text-neutral-900 leading-snug whitespace-normal break-words">{p.name}</div>
                               <div className="text-[10px] text-neutral-500 mt-0.5 flex items-center gap-2">
                                 <span>
                                   Mijozda: <strong className="text-neutral-800 font-mono">{p.quantity} {p.unit}</strong>

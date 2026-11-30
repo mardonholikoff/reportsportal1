@@ -53,6 +53,7 @@ import { AdminDashboardAnalytics } from './components/AdminDashboardAnalytics';
 import { AdminSystemLogsTable } from './components/AdminSystemLogsTable';
 import { WarehouseIntakeModal } from './components/WarehouseIntakeModal';
 import { WarehouseInventoryModal } from './components/WarehouseInventoryModal';
+import { WarehouseInflowsModal } from './components/WarehouseInflowsModal';
 import { AgentWarehouseTable } from './components/AgentWarehouseTable';
 import { MonthlyPlanProgressCard } from './components/MonthlyPlanProgressCard';
 import { CreateMonthlyPlanModal } from './components/CreateMonthlyPlanModal';
@@ -84,7 +85,7 @@ import {
   syncMonthlyPlanToFirestore,
   isFirestoreQuotaLimited,
 } from './services/firebase';
-import { formatDateDMY } from './utils/format';
+import { formatDateDMY, formatMoney } from './utils/format';
 import { ImportedClientPayload } from './components/ExcelClientImporter';
 import { ImportedWarehouseProductPayload } from './components/ExcelWarehouseImporter';
 import {
@@ -95,14 +96,15 @@ import {
   BarChart3,
   CalendarCheck,
   PackagePlus,
+  Package,
   Warehouse,
   Users,
   ShieldAlert,
   FileSpreadsheet,
   BellRing,
   Target,
+  TrendingUp,
   Calendar,
-  Lock,
   Activity,
 } from 'lucide-react';
 
@@ -130,6 +132,7 @@ export default function App() {
 
   // Expandable sections state
   const [isAdminMonthlyPlansOpen, setIsAdminMonthlyPlansOpen] = useState(false);
+  const [isAdminMonthlyIndicatorOpen, setIsAdminMonthlyIndicatorOpen] = useState(true);
   const [isTableOpen, setIsTableOpen] = useState(false);
   const [isAgentWarehouseOpen, setIsAgentWarehouseOpen] = useState(false);
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
@@ -173,6 +176,7 @@ export default function App() {
     null
   );
   const [isWarehouseInventoryModalOpen, setIsWarehouseInventoryModalOpen] = useState(false);
+  const [isWarehouseInflowsModalOpen, setIsWarehouseInflowsModalOpen] = useState(false);
 
   // Monthly Plans state (1 oylik qarz undirish va 1 oylik mahsulot berish rejalari)
   const [monthlyPlans, setMonthlyPlans] = useState<MonthlyPlan[]>(() =>
@@ -200,13 +204,23 @@ export default function App() {
   const activeMonthlyPlan = useMemo(() => {
     const plan = storageService.getActiveMonthlyPlan(isAgent ? user?.username : undefined);
     return plan ? { ...plan } : null;
-  }, [monthlyPlans, clients, isAgent, user]);
+  }, [monthlyPlans, clients, dailyPlans, isAgent, user]);
 
   // Active monthly product delivery plan for tracker (1 oylik qarz undiruv ostidagi yangi turdagi reja)
   const activeMonthlyProductPlan = useMemo(() => {
     const plan = storageService.getActiveMonthlyProductPlan(isAgent ? user?.username : undefined);
     return plan ? { ...plan } : null;
   }, [monthlyPlans, clients, dailyPlans, isAgent, user]);
+
+  // Live indicator calculations for Admin & Agent (updates immediately whenever clients pay or receive products)
+  const adminMonthlyIndicator = useMemo(() => {
+    return {
+      debt: activeMonthlyPlan ? storageService.calculateMonthlyPlanProgress(activeMonthlyPlan) : null,
+      product: activeMonthlyProductPlan
+        ? storageService.calculateMonthlyProductPlanProgress(activeMonthlyProductPlan)
+        : null,
+    };
+  }, [activeMonthlyPlan, activeMonthlyProductPlan, clients, dailyPlans]);
 
   // Handle Save Warehouse Debt for client (adminc and adminc1)
   const handleSaveWarehouseDebt = (
@@ -2069,6 +2083,7 @@ export default function App() {
           setIsWarehouseModalOpen(true);
         }}
         onOpenWarehouseInventoryModal={() => setIsWarehouseInventoryModalOpen(true)}
+        onOpenWarehouseInflowsModal={() => setIsWarehouseInflowsModalOpen(true)}
         warehouseCount={warehouseProducts.length}
       />
 
@@ -2185,15 +2200,27 @@ export default function App() {
 
               <button
                 type="button"
-                disabled
-                className="py-2 sm:py-2.5 px-1 sm:px-3 rounded-xl font-bold transition flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-not-allowed opacity-50 bg-neutral-100/80 text-neutral-400 select-none min-w-0"
-                title="Oylik bo'limi vaqtincha bloklangan"
+                onClick={() => setAgentActiveTab('oylik_reja')}
+                className={`py-2 sm:py-2.5 px-1 sm:px-3 rounded-xl font-bold transition flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer min-w-0 ${
+                  agentActiveTab === 'oylik_reja'
+                    ? 'bg-rose-700 text-white shadow-xs'
+                    : 'text-neutral-700 hover:bg-rose-50/50'
+                }`}
+                title="1 oylik rejalar va jonli indikatorlar"
               >
-                <Lock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-neutral-400" />
+                <Target className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 <span className="text-[10px] sm:text-xs md:text-sm truncate">Oylik</span>
-                <span className="px-1 sm:px-1.5 py-0.2 rounded-full text-[9px] sm:text-[10px] font-bold bg-neutral-200 text-neutral-500">
-                  Yopiq
-                </span>
+                {(activeMonthlyPlan || activeMonthlyProductPlan) && (
+                  <span
+                    className={`px-1 sm:px-1.5 py-0.2 rounded-full text-[9px] sm:text-[10px] font-bold ${
+                      agentActiveTab === 'oylik_reja'
+                        ? 'bg-white text-rose-800'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {(activeMonthlyPlan ? 1 : 0) + (activeMonthlyProductPlan ? 1 : 0)}
+                  </span>
+                )}
               </button>
             </div>
 
@@ -2330,23 +2357,317 @@ export default function App() {
               </div>
             )}
 
-            {/* Tab 5 (Ombordan keyingi qo'shimcha joy): 1 oylik qarz va 1 oylik mahsulot berish rejalari */}
+            {/* Tab 5 (Oylik bo'limi): Agentlar uchun faqat ko'rish — admin tuzgan 1 oylik rejalar va jonli indikatorlar */}
             {agentActiveTab === 'oylik_reja' && (
               <div className="space-y-4 animate-in fade-in duration-150">
-                <div className="bg-white rounded-3xl border border-rose-100 shadow-xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="bg-white rounded-3xl border border-emerald-200/80 shadow-xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-amber-600 text-white flex items-center justify-center shadow-xs shrink-0">
-                      <Target className="w-5 h-5" />
+                    <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                      <TrendingUp className="w-5 h-5" />
                     </div>
                     <div>
                       <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                        1 oylik rejalar (Qarz undirish va Mahsulot berish)
+                        1 oylik rejalar bajarilish indikatori
                       </h2>
                       <p className="text-xs text-neutral-500">
-                        1 oylik qarz undirish va 1 oylik mahsulot berish rejalarini tuzish hamda nazorat qilish
+                        Admin tomonidan belgilangan 1 oylik qarz undirish va mahsulot berish rejalari ko&apos;rsatkichi
                       </p>
                     </div>
                   </div>
+                  {(adminMonthlyIndicator.debt || adminMonthlyIndicator.product) && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {adminMonthlyIndicator.debt && (
+                        <span className="text-xs font-bold font-mono text-rose-900 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200">
+                          Qarz: {adminMonthlyIndicator.debt.overallPercentage}%
+                        </span>
+                      )}
+                      {adminMonthlyIndicator.product && (
+                        <span className="text-xs font-bold font-mono text-indigo-900 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200">
+                          Mahsulot: {adminMonthlyIndicator.product.overallPercentage}%
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {!activeMonthlyPlan && !activeMonthlyProductPlan ? (
+                  <div className="bg-white rounded-3xl border border-neutral-200 p-8 text-center space-y-2 shadow-xs">
+                    <div className="w-12 h-12 rounded-2xl bg-neutral-100 text-neutral-400 flex items-center justify-center mx-auto">
+                      <Target className="w-6 h-6" />
+                    </div>
+                    <h3 className="text-sm sm:text-base font-bold text-neutral-800">
+                      Hozircha 1 oylik reja belgilanmagan
+                    </h3>
+                    <p className="text-xs text-neutral-500 max-w-md mx-auto">
+                      Admin tomonidan 1 oylik qarz undirish yoki mahsulot berish rejasi tuzilganda bajarilish indikatorlari shu yerda avtomatik paydo bo&apos;ladi.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {/* Live Visual Indicator Cards for Agent */}
+                    <div
+                      className={`grid grid-cols-1 ${
+                        adminMonthlyIndicator.debt && adminMonthlyIndicator.product
+                          ? 'lg:grid-cols-2'
+                          : ''
+                      } gap-3`}
+                    >
+                      {activeMonthlyPlan && adminMonthlyIndicator.debt && (() => {
+                        const stat = adminMonthlyIndicator.debt.targetResults[0] || {
+                          targetAmount: 0,
+                          collectedAmount: 0,
+                          remainingAmount: 0,
+                          percentage: 0,
+                        };
+                        const pct = Math.min(100, Math.max(0, adminMonthlyIndicator.debt.overallPercentage));
+                        return (
+                          <div className="p-4 rounded-2xl bg-gradient-to-br from-rose-50/80 via-white to-amber-50/50 border border-rose-200/90 shadow-xs space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="w-8 h-8 rounded-xl bg-rose-700 text-white flex items-center justify-center shrink-0">
+                                  <Target className="w-4 h-4" />
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-xs sm:text-sm font-extrabold text-neutral-900 truncate">
+                                    Qarz undirish indikatori
+                                  </div>
+                                  <div className="text-[10.5px] text-neutral-500 font-mono">
+                                    {activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate} ({adminMonthlyIndicator.debt.daysLeft} kun qoldi)
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="text-xl sm:text-2xl font-black font-mono text-rose-800 shrink-0">
+                                {adminMonthlyIndicator.debt.overallPercentage}%
+                              </span>
+                            </div>
+
+                            <div className="w-full h-3 rounded-full bg-rose-100 overflow-hidden border border-rose-200/70">
+                              <div
+                                className={`h-full rounded-full transition-all duration-500 ${
+                                  pct >= 100
+                                    ? 'bg-emerald-600'
+                                    : pct >= 60
+                                      ? 'bg-amber-500'
+                                      : 'bg-rose-600'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Undirildi</span>
+                                <strong className="text-emerald-700 font-extrabold">
+                                  {formatMoney(stat.collectedAmount)}
+                                </strong>
+                              </div>
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
+                                <strong className="text-neutral-900 font-extrabold">
+                                  {formatMoney(stat.targetAmount)}
+                                </strong>
+                              </div>
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
+                                <strong className="text-rose-700 font-extrabold">
+                                  {formatMoney(stat.remainingAmount)}
+                                </strong>
+                              </div>
+                            </div>
+
+                            {adminMonthlyIndicator.debt.decadeResults && (
+                              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                                {adminMonthlyIndicator.debt.decadeResults.map((dec) => (
+                                  <div
+                                    key={dec.decadeNumber}
+                                    className="px-2 py-1 rounded-lg bg-white/80 border border-neutral-200/80 text-[10px] flex items-center justify-between gap-1"
+                                  >
+                                    <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
+                                    <span className="font-mono font-extrabold text-rose-800">{dec.percentage}%</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {activeMonthlyProductPlan && adminMonthlyIndicator.product && (() => {
+                        const stat = adminMonthlyIndicator.product.targetResults[0] || {
+                          targetAmount: 0,
+                          deliveredAmount: 0,
+                          remainingAmount: 0,
+                          percentage: 0,
+                        };
+                        const pct = Math.min(100, Math.max(0, adminMonthlyIndicator.product.overallPercentage));
+                        return (
+                          <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/80 via-white to-violet-50/50 border border-indigo-200/90 shadow-xs space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                                  <Package className="w-4 h-4" />
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-xs sm:text-sm font-extrabold text-neutral-900 truncate">
+                                    Mahsulot berish indikatori
+                                  </div>
+                                  <div className="text-[10.5px] text-neutral-500 font-mono">
+                                    {activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate} ({adminMonthlyIndicator.product.daysLeft} kun qoldi)
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800 shrink-0">
+                                {adminMonthlyIndicator.product.overallPercentage}%
+                              </span>
+                            </div>
+
+                            <div className="w-full h-3 rounded-full bg-indigo-100 overflow-hidden border border-indigo-200/70">
+                              <div
+                                className={`h-full rounded-full transition-all duration-500 ${
+                                  pct >= 100
+                                    ? 'bg-emerald-600'
+                                    : pct >= 60
+                                      ? 'bg-indigo-600'
+                                      : 'bg-violet-600'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Berildi</span>
+                                <strong className="text-emerald-700 font-extrabold">
+                                  {formatMoney(stat.deliveredAmount)}
+                                </strong>
+                              </div>
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
+                                <strong className="text-neutral-900 font-extrabold">
+                                  {formatMoney(stat.targetAmount)}
+                                </strong>
+                              </div>
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
+                                <strong className="text-indigo-700 font-extrabold">
+                                  {formatMoney(stat.remainingAmount)}
+                                </strong>
+                              </div>
+                            </div>
+
+                            <div className="px-2.5 py-1 rounded-lg bg-white/80 border border-indigo-100 text-[10.5px] flex items-center justify-between">
+                              <span className="text-neutral-600 font-semibold">Yetkazib berishlar soni:</span>
+                              <span className="font-mono font-extrabold text-indigo-900">
+                                {adminMonthlyIndicator.product.totalDeliveriesCount} ta amal
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    {/* Detailed Read-Only Plan Breakdowns (Only for created plans) */}
+                    {activeMonthlyPlan && (
+                      <MonthlyPlanProgressCard
+                        plan={activeMonthlyPlan}
+                        clients={clients}
+                        dailyPlans={dailyPlans}
+                        userRole={user.role}
+                        currentUsername={user.username}
+                      />
+                    )}
+
+                    {activeMonthlyProductPlan && (
+                      <MonthlyProductPlanProgressCard
+                        plan={activeMonthlyProductPlan}
+                        clients={clients}
+                        dailyPlans={dailyPlans}
+                        canEdit={false}
+                        userRole={user.role}
+                        currentUsername={user.username}
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ========================================================= */}
+        {/* ADMIN VIEW: 1 OYLIK QARZ UNDIRISH VA MAHSULOT BERISH REJALARI */}
+        {/* ========================================================= */}
+        {isAdmin && (
+          <section className="bg-white rounded-3xl border border-amber-200 shadow-xs overflow-hidden transition-all duration-200">
+            <div
+              onClick={() => setIsAdminMonthlyPlansOpen(!isAdminMonthlyPlansOpen)}
+              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-amber-50/40 transition select-none"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-amber-600 text-white font-bold font-display flex items-center justify-center text-base shadow-xs shrink-0">
+                  <Target className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                    1 oylik qarz undirish va 1 oylik mahsulot berish rejalari
+                  </h2>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    1 oylik qarz undirish va 1 oylik mahsulot berish rejalarini tuzish hamda nazorat qilish
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsAdminMonthlyPlansOpen(!isAdminMonthlyPlansOpen);
+                  }}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
+                    isAdminMonthlyPlansOpen
+                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
+                      : 'bg-amber-600 text-white hover:bg-amber-700 shadow-xs'
+                  }`}
+                >
+                  {isAdminMonthlyPlansOpen ? (
+                    <>
+                      <ChevronUp className="w-4 h-4" />
+                      <span>Yopish</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-4 h-4" />
+                      <span>Ochish</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {isAdminMonthlyPlansOpen && (
+              <div className="p-5 sm:p-6 pt-0 border-t border-amber-100 animate-in fade-in duration-150">
+                <div className="pt-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap text-xs text-neutral-600">
+                    {activeMonthlyPlan && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 font-semibold">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Qarz rejasi faol ({activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate})</span>
+                      </span>
+                    )}
+                    {activeMonthlyProductPlan && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 font-semibold">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-indigo-700" />
+                        <span>Mahsulot rejasi faol ({activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate})</span>
+                      </span>
+                    )}
+                    {!activeMonthlyPlan && !activeMonthlyProductPlan && (
+                      <span className="text-neutral-500">
+                        Reja tuzilgandan so&apos;ng &laquo;Agentlar eslatmalari&raquo; bo&apos;limi ostida jonli indikator avtomatik paydo bo&apos;ladi.
+                      </span>
+                    )}
+                  </div>
+
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
@@ -2354,7 +2675,7 @@ export default function App() {
                       className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
                     >
                       <Target className="w-4 h-4" />
-                      <span>1 oylik reja tuzish</span>
+                      <span>1 oylik qarz rejasi tuzish</span>
                     </button>
                     <button
                       type="button"
@@ -2366,59 +2687,8 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-
-                <MonthlyPlanProgressCard
-                  plan={activeMonthlyPlan}
-                  userRole={user.role}
-                  currentUsername={user.username}
-                  onOpenCreatePlan={() => setIsCreateMonthlyPlanOpen(true)}
-                />
-
-                <MonthlyProductPlanProgressCard
-                  plan={activeMonthlyProductPlan}
-                  userRole={user.role}
-                  currentUsername={user.username}
-                  onOpenCreatePlan={() => setIsCreateMonthlyProductPlanOpen(true)}
-                />
               </div>
             )}
-          </div>
-        )}
-
-        {/* ========================================================= */}
-        {/* ADMIN VIEW: 1 OYLIK QARZ UNDIRISH VA MAHSULOT BERISH REJALARI (BLOKLANGAN) */}
-        {/* ========================================================= */}
-        {isAdmin && (
-          <section className="bg-neutral-50 rounded-3xl border border-neutral-200 shadow-xs overflow-hidden opacity-65 select-none">
-            <div
-              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-not-allowed"
-              title="Ushbu bo'lim vaqtincha bloklangan"
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-2xl bg-neutral-300 text-neutral-600 font-bold font-display flex items-center justify-center text-base shadow-xs shrink-0">
-                  <Lock className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-base sm:text-lg font-bold font-display text-neutral-500 tracking-tight">
-                    1 oylik qarz undirish va 1 oylik mahsulot berish rejalari
-                  </h2>
-                  <p className="text-xs text-neutral-400">
-                    Ushbu bo'lim vaqtincha bloklangan
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold min-h-[40px] cursor-not-allowed bg-neutral-200 text-neutral-500"
-                >
-                  <Lock className="w-4 h-4" />
-                  <span>Bloklangan</span>
-                </button>
-              </div>
-            </div>
           </section>
         )}
 
@@ -2737,6 +3007,260 @@ export default function App() {
                     }}
                   />
                 </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ========================================================= */}
+        {/* ADMIN UCHUN: 1 OYLIK REJALAR JONLI INDIKATORI (AVTOMATIK) */}
+        {/* ========================================================= */}
+        {isAdmin && (activeMonthlyPlan || activeMonthlyProductPlan) && (
+          <section className="bg-white rounded-3xl border border-emerald-200 shadow-xs overflow-hidden transition-all duration-200">
+            <div
+              onClick={() => setIsAdminMonthlyIndicatorOpen(!isAdminMonthlyIndicatorOpen)}
+              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-emerald-50/35 transition select-none"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white font-bold flex items-center justify-center shadow-xs shrink-0">
+                  <TrendingUp className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                      1 oylik rejalar bajarilish indikatori
+                    </h2>
+                    {adminMonthlyIndicator.debt && (
+                      <span className="text-[11px] font-bold font-mono text-rose-900 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
+                        Qarz: {adminMonthlyIndicator.debt.overallPercentage}%
+                      </span>
+                    )}
+                    {adminMonthlyIndicator.product && (
+                      <span className="text-[11px] font-bold font-mono text-indigo-900 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
+                        Mahsulot: {adminMonthlyIndicator.product.overallPercentage}%
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Mijozlar to&apos;lov qilgani va mahsulot olgani sari ko&apos;rsatkichlar avtomatik yangilanadi
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsAdminMonthlyIndicatorOpen(!isAdminMonthlyIndicatorOpen);
+                  }}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
+                    isAdminMonthlyIndicatorOpen
+                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
+                      : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs'
+                  }`}
+                >
+                  {isAdminMonthlyIndicatorOpen ? (
+                    <>
+                      <ChevronUp className="w-4 h-4" />
+                      <span>Yopish</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-4 h-4" />
+                      <span>Ochish</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {isAdminMonthlyIndicatorOpen && (
+              <div className="p-5 sm:p-6 pt-0 border-t border-emerald-100 space-y-4 animate-in fade-in duration-150">
+                {/* Live Compact Gauge Strip */}
+                <div
+                  className={`pt-4 grid grid-cols-1 ${
+                    adminMonthlyIndicator.debt && adminMonthlyIndicator.product
+                      ? 'lg:grid-cols-2'
+                      : ''
+                  } gap-3`}
+                >
+                  {activeMonthlyPlan && adminMonthlyIndicator.debt && (() => {
+                    const stat = adminMonthlyIndicator.debt.targetResults[0] || {
+                      targetAmount: 0,
+                      collectedAmount: 0,
+                      remainingAmount: 0,
+                      percentage: 0,
+                    };
+                    const pct = Math.min(100, Math.max(0, adminMonthlyIndicator.debt.overallPercentage));
+                    return (
+                      <div className="p-4 rounded-2xl bg-gradient-to-br from-rose-50/80 via-white to-amber-50/50 border border-rose-200/90 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-8 h-8 rounded-xl bg-rose-700 text-white flex items-center justify-center shrink-0">
+                              <Target className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs sm:text-sm font-extrabold text-neutral-900 truncate">
+                                Qarz undirish indikatori
+                              </div>
+                              <div className="text-[10.5px] text-neutral-500 font-mono">
+                                {activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate} ({adminMonthlyIndicator.debt.daysLeft} kun qoldi)
+                              </div>
+                            </div>
+                          </div>
+                          <span className="text-xl sm:text-2xl font-black font-mono text-rose-800 shrink-0">
+                            {adminMonthlyIndicator.debt.overallPercentage}%
+                          </span>
+                        </div>
+
+                        <div className="w-full h-3 rounded-full bg-rose-100 overflow-hidden border border-rose-200/70">
+                          <div
+                            className={`h-full rounded-full transition-all duration-500 ${
+                              pct >= 100
+                                ? 'bg-emerald-600'
+                                : pct >= 60
+                                  ? 'bg-amber-500'
+                                  : 'bg-rose-600'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                            <span className="text-[10px] font-sans text-neutral-500 block">Undirildi</span>
+                            <strong className="text-emerald-700 font-extrabold">
+                              {formatMoney(stat.collectedAmount)}
+                            </strong>
+                          </div>
+                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                            <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
+                            <strong className="text-neutral-900 font-extrabold">
+                              {formatMoney(stat.targetAmount)}
+                            </strong>
+                          </div>
+                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                            <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
+                            <strong className="text-rose-700 font-extrabold">
+                              {formatMoney(stat.remainingAmount)}
+                            </strong>
+                          </div>
+                        </div>
+
+                        {adminMonthlyIndicator.debt.decadeResults && (
+                          <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                            {adminMonthlyIndicator.debt.decadeResults.map((dec) => (
+                              <div
+                                key={dec.decadeNumber}
+                                className="px-2 py-1 rounded-lg bg-white/80 border border-neutral-200/80 text-[10px] flex items-center justify-between gap-1"
+                              >
+                                <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
+                                <span className="font-mono font-extrabold text-rose-800">{dec.percentage}%</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {activeMonthlyProductPlan && adminMonthlyIndicator.product && (() => {
+                    const stat = adminMonthlyIndicator.product.targetResults[0] || {
+                      targetAmount: 0,
+                      deliveredAmount: 0,
+                      remainingAmount: 0,
+                      percentage: 0,
+                    };
+                    const pct = Math.min(100, Math.max(0, adminMonthlyIndicator.product.overallPercentage));
+                    return (
+                      <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/80 via-white to-violet-50/50 border border-indigo-200/90 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                              <Package className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs sm:text-sm font-extrabold text-neutral-900 truncate">
+                                Mahsulot berish indikatori
+                              </div>
+                              <div className="text-[10.5px] text-neutral-500 font-mono">
+                                {activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate} ({adminMonthlyIndicator.product.daysLeft} kun qoldi)
+                              </div>
+                            </div>
+                          </div>
+                          <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800 shrink-0">
+                            {adminMonthlyIndicator.product.overallPercentage}%
+                          </span>
+                        </div>
+
+                        <div className="w-full h-3 rounded-full bg-indigo-100 overflow-hidden border border-indigo-200/70">
+                          <div
+                            className={`h-full rounded-full transition-all duration-500 ${
+                              pct >= 100
+                                ? 'bg-emerald-600'
+                                : pct >= 60
+                                  ? 'bg-indigo-600'
+                                  : 'bg-violet-600'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                            <span className="text-[10px] font-sans text-neutral-500 block">Berildi</span>
+                            <strong className="text-emerald-700 font-extrabold">
+                              {formatMoney(stat.deliveredAmount)}
+                            </strong>
+                          </div>
+                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                            <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
+                            <strong className="text-neutral-900 font-extrabold">
+                              {formatMoney(stat.targetAmount)}
+                            </strong>
+                          </div>
+                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                            <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
+                            <strong className="text-indigo-700 font-extrabold">
+                              {formatMoney(stat.remainingAmount)}
+                            </strong>
+                          </div>
+                        </div>
+
+                        <div className="px-2.5 py-1 rounded-lg bg-white/80 border border-indigo-100 text-[10.5px] flex items-center justify-between">
+                          <span className="text-neutral-600 font-semibold">Yetkazib berishlar soni:</span>
+                          <span className="font-mono font-extrabold text-indigo-900">
+                            {adminMonthlyIndicator.product.totalDeliveriesCount} ta amal
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Detailed Interactive Progress Trackers (Only shown for created plans) */}
+                {activeMonthlyPlan && (
+                  <MonthlyPlanProgressCard
+                    plan={activeMonthlyPlan}
+                    clients={clients}
+                    dailyPlans={dailyPlans}
+                    userRole={user.role}
+                    currentUsername={user.username}
+                    onOpenCreatePlan={() => setIsCreateMonthlyPlanOpen(true)}
+                  />
+                )}
+
+                {activeMonthlyProductPlan && (
+                  <MonthlyProductPlanProgressCard
+                    plan={activeMonthlyProductPlan}
+                    clients={clients}
+                    dailyPlans={dailyPlans}
+                    userRole={user.role}
+                    currentUsername={user.username}
+                    onOpenCreatePlan={() => setIsCreateMonthlyProductPlanOpen(true)}
+                  />
+                )}
               </div>
             )}
           </section>
@@ -3098,8 +3622,8 @@ export default function App() {
         />
       )}
 
-      {/* Agent & Admin: Create 1-Month Debt Recovery Plan Modal */}
-      {isCreateMonthlyPlanOpen && (
+      {/* Admin Only: Create 1-Month Debt Recovery Plan Modal */}
+      {isAdmin && isCreateMonthlyPlanOpen && (
         <CreateMonthlyPlanModal
           isOpen={isCreateMonthlyPlanOpen}
           onClose={() => setIsCreateMonthlyPlanOpen(false)}
@@ -3110,8 +3634,8 @@ export default function App() {
         />
       )}
 
-      {/* Agent & Admin: Create 1-Month Product Delivery Plan Modal */}
-      {isCreateMonthlyProductPlanOpen && (
+      {/* Admin Only: Create 1-Month Product Delivery Plan Modal */}
+      {isAdmin && isCreateMonthlyProductPlanOpen && (
         <CreateMonthlyProductPlanModal
           isOpen={isCreateMonthlyProductPlanOpen}
           onClose={() => setIsCreateMonthlyProductPlanOpen(false)}
@@ -3208,6 +3732,23 @@ export default function App() {
             setIsWarehouseModalOpen(true);
           }}
           onDeleteProduct={handleDeleteWarehouseProduct}
+          onOpenIntakeModal={() => {
+            setEditingWarehouseProduct(null);
+            setIsWarehouseModalOpen(true);
+          }}
+          onOpenInflowsModal={() => setIsWarehouseInflowsModalOpen(true)}
+        />
+      )}
+
+      {/* Admin: Warehouse Inflows Modal (Omborga kirimlar: dastlabki, keyingi kirimlar, qaytishlar) */}
+      {isAdmin && isWarehouseInflowsModalOpen && (
+        <WarehouseInflowsModal
+          isOpen={isWarehouseInflowsModalOpen}
+          onClose={() => setIsWarehouseInflowsModalOpen(false)}
+          products={warehouseProducts}
+          dailyPlans={dailyPlans}
+          clients={clients}
+          onOpenWarehouseInventory={() => setIsWarehouseInventoryModalOpen(true)}
           onOpenIntakeModal={() => {
             setEditingWarehouseProduct(null);
             setIsWarehouseModalOpen(true);

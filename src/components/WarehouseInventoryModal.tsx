@@ -18,6 +18,7 @@ import {
   History,
   RotateCcw,
   FileSpreadsheet,
+  PackageCheck,
 } from 'lucide-react';
 import { WarehouseProduct } from '../types';
 import { storageService } from '../services/storage';
@@ -33,6 +34,7 @@ interface Props {
   onEditProduct: (product: WarehouseProduct) => void;
   onDeleteProduct: (id: string) => void;
   onOpenIntakeModal: () => void;
+  onOpenInflowsModal?: () => void;
 }
 
 export const WarehouseInventoryModal: React.FC<Props> = ({
@@ -42,6 +44,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
   onEditProduct,
   onDeleteProduct,
   onOpenIntakeModal,
+  onOpenInflowsModal,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBrand, setSelectedBrand] = useState('all');
@@ -181,6 +184,20 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap justify-end">
+            {onOpenInflowsModal && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenInflowsModal();
+                }}
+                className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition border border-white/20 cursor-pointer"
+                title="Omborga kirimlar: dastlabki kiritilganlar, keyingi kirimlar va qaytishlar"
+              >
+                <PackageCheck className="w-3.5 h-3.5 text-emerald-300" />
+                <span>Omborga kirimlar</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExportWarehouseExcel}

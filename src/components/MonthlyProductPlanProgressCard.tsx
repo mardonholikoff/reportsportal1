@@ -17,7 +17,7 @@ import {
   Tag,
   Info,
 } from 'lucide-react';
-import { MonthlyPlan } from '../types';
+import { Client, DailyPlanItem, MonthlyPlan } from '../types';
 import { storageService } from '../services/storage';
 import { formatDate, getAgentDisplayName } from '../utils/format';
 import { StickyTableWrapper } from './StickyTableWrapper';
@@ -30,6 +30,8 @@ interface MonthlyProductPlanProgressCardProps {
   userRole?: 'admin' | 'agent';
   currentUsername?: string;
   agentLabel?: string;
+  clients?: Client[];
+  dailyPlans?: DailyPlanItem[];
 }
 
 const PAYMENT_METHOD_LABELS: Record<string, string> = {
@@ -46,6 +48,8 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
   onOpenCreatePlan,
   canEdit = true,
   agentLabel,
+  clients,
+  dailyPlans,
 }) => {
   const handleOpen = onOpenCreatePlan || onOpenModal || (() => {});
   const [isCardExpanded, setIsCardExpanded] = useState(false);
@@ -55,7 +59,7 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
   const progress = useMemo(() => {
     if (!plan) return null;
     return storageService.calculateMonthlyProductPlanProgress(plan);
-  }, [plan, storageService.getDailyPlans(), storageService.getClients()]);
+  }, [plan, clients, dailyPlans]);
 
   if (!plan || !progress) {
     return (

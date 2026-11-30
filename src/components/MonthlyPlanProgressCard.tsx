@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { MonthlyPlan } from '../types';
+import { Client, DailyPlanItem, MonthlyPlan } from '../types';
 import { storageService } from '../services/storage';
 import { formatMoney, formatDate, getAgentDisplayName } from '../utils/format';
 import { StickyTableWrapper } from './StickyTableWrapper';
@@ -27,12 +27,16 @@ interface Props {
   userRole: 'admin' | 'agent';
   currentUsername: string;
   onOpenCreatePlan?: () => void;
+  clients?: Client[];
+  dailyPlans?: DailyPlanItem[];
 }
 
 export const MonthlyPlanProgressCard: React.FC<Props> = ({
   plan,
   userRole,
   onOpenCreatePlan,
+  clients,
+  dailyPlans,
 }) => {
   const isAgent = userRole === 'agent';
   // Agentlar kirganda 1 oylik rejani necha foizi bo'lgani va qancha pul tushgani faqat "Ochish"ni bossa ko'rinadi
@@ -41,7 +45,7 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
   const progress = useMemo(() => {
     if (!plan) return null;
     return storageService.calculateMonthlyPlanProgress(plan);
-  }, [plan]);
+  }, [plan, clients, dailyPlans]);
 
   if (!plan || !progress) {
     return (

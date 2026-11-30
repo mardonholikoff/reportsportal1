@@ -10,6 +10,7 @@ import {
   Wifi,
   WifiOff,
   PackagePlus,
+  PackageCheck,
   Warehouse,
 } from 'lucide-react';
 
@@ -23,6 +24,7 @@ interface Props {
   pendingSyncCount: number;
   onOpenWarehouseModal?: () => void;
   onOpenWarehouseInventoryModal?: () => void;
+  onOpenWarehouseInflowsModal?: () => void;
   warehouseCount?: number;
 }
 
@@ -45,6 +47,7 @@ export const Navbar: React.FC<Props> = ({
   pendingSyncCount,
   onOpenWarehouseModal,
   onOpenWarehouseInventoryModal,
+  onOpenWarehouseInflowsModal,
   warehouseCount = 0,
 }) => {
   const isOnline = useOnlineStatus();
@@ -248,6 +251,21 @@ export const Navbar: React.FC<Props> = ({
                           {warehouseCount}
                         </span>
                       )}
+                    </button>
+                  )}
+
+                  {user.role === 'admin' && onOpenWarehouseInflowsModal && (
+                    <button
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        onOpenWarehouseInflowsModal();
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-emerald-50 hover:text-emerald-900 rounded-xl transition-colors text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2">
+                        <PackageCheck className="w-4 h-4 text-emerald-600" />
+                        <span>Omborga kirimlar</span>
+                      </div>
                     </button>
                   )}
 
