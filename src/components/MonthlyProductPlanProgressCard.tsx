@@ -16,11 +16,13 @@ import {
   Percent,
   Tag,
   Info,
+  FileSpreadsheet,
 } from 'lucide-react';
-import { Client, DailyPlanItem, MonthlyPlan } from '../types';
+import { Client, DailyPlanItem, MonthlyPlan, PlannedProductDeliveryItem } from '../types';
 import { storageService } from '../services/storage';
 import { formatDate, getAgentDisplayName } from '../utils/format';
 import { StickyTableWrapper } from './StickyTableWrapper';
+import { exportMonthlyProductPlanToExcel } from '../utils/exportMonthlyPlanExcel';
 
 interface MonthlyProductPlanProgressCardProps {
   plan: MonthlyPlan | null;
@@ -55,11 +57,90 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
   const [isCardExpanded, setIsCardExpanded] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showClientsBreakdown, setShowClientsBreakdown] = useState(true);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
 
   const progress = useMemo(() => {
     if (!plan) return null;
     return storageService.calculateMonthlyProductPlanProgress(plan);
   }, [plan, clients, dailyPlans]);
+
+  const handleExportExcel = async () => {
+    if (!plan || !progress) return;
+    setIsExportingExcel(true);
+    try {
+      const mStat = progress.targetResults[0] || {
+        targetAmount: 0,
+        deliveredAmount: 0,
+        remainingAmount: 0,
+        targetQuantity: 0,
+        deliveredQuantity: 0,
+        remainingQuantity: 0,
+        percentage: 0,
+      };
+      await exportMonthlyProductPlanToExcel({
+        startDate: plan.startDate,
+        endDate: plan.endDate,
+        totalDays: progress.totalDays,
+        agentLabel: getAgentDisplayName(agentLabel || plan.agentUsername),
+        notes: plan.notes,
+        overallTarget: mStat.targetAmount,
+        overallDelivered: mStat.deliveredAmount,
+        overallRemaining: mStat.remainingAmount,
+        overallTargetQuantity: mStat.targetQuantity ?? 0,
+        overallDeliveredQuantity: mStat.deliveredQuantity ?? 0,
+        overallRemainingQuantity: mStat.remainingQuantity ?? 0,
+        overallPercentage: progress.overallPercentage,
+        decades: (progress.decadeResults || []).map((dr) => ({
+          label: dr.label,
+          dateRange: `${dr.startDate} — ${dr.endDate}`,
+          target: dr.targetAmount,
+          delivered: dr.deliveredAmount,
+          remaining: dr.remainingAmount,
+          targetQuantity: dr.targetQuantity ?? 0,
+          deliveredQuantity: dr.deliveredQuantity ?? 0,
+          remainingQuantity: dr.remainingQuantity ?? 0,
+          percentage: dr.percentage,
+        })),
+        clients: (progress.clientPlanResults || []).map((cr) => ({
+          clientName: cr.clientName,
+          plannedProducts: cr.plannedProducts || [],
+          targetAmount: cr.targetAmount,
+          deliveredAmount: cr.deliveredAmount,
+          remainingAmount: Math.max(0, Math.round((cr.targetAmount - cr.deliveredAmount) * 100) / 100),
+          targetQuantity: cr.targetQuantity ?? 0,
+          deliveredQuantity: cr.deliveredQuantity ?? 0,
+          remainingQuantity: cr.remainingQuantity ?? 0,
+          percentage: cr.percentage,
+          decade1: {
+            products: cr.decade1?.products || [],
+            target: cr.decade1?.target || 0,
+            delivered: cr.decade1?.delivered || 0,
+            targetQuantity: cr.decade1?.targetQuantity ?? 0,
+            deliveredQuantity: cr.decade1?.deliveredQuantity ?? 0,
+            percentage: cr.decade1?.percentage || 0,
+          },
+          decade2: {
+            products: cr.decade2?.products || [],
+            target: cr.decade2?.target || 0,
+            delivered: cr.decade2?.delivered || 0,
+            targetQuantity: cr.decade2?.targetQuantity ?? 0,
+            deliveredQuantity: cr.decade2?.deliveredQuantity ?? 0,
+            percentage: cr.decade2?.percentage || 0,
+          },
+          decade3: {
+            products: cr.decade3?.products || [],
+            target: cr.decade3?.target || 0,
+            delivered: cr.decade3?.delivered || 0,
+            targetQuantity: cr.decade3?.targetQuantity ?? 0,
+            deliveredQuantity: cr.decade3?.deliveredQuantity ?? 0,
+            percentage: cr.decade3?.percentage || 0,
+          },
+        })),
+      });
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
 
   if (!plan || !progress) {
     return (
@@ -73,9 +154,8 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
               1 Oylik (30 Kunlik) Mahsulot Berish Rejasi Hali Tuzilmagan
             </h3>
             <p className="text-xs text-slate-600 mt-0.5">
-              Mijozlarni tanlab, ularga ombordagi mavjud mahsulotlardan (foiz yoki son chegirmasi
-              bilan) 30 kunlik mahsulot berish rejasini tuzing — umumiy 30 kunlik summa va foizlar
-              (%) avtomatik hisoblanadi.
+              Mijozlarni tanlab, 1-chi, 2-chi va 3-chi 10 kunlik kesimida ombordagi mahsulotlardan
+              reja tuzing — 30 kunlik summa va foizlar (%) avtomatik hisoblanadi.
             </p>
           </div>
         </div>
@@ -99,8 +179,71 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
     deliveredAmount: 0,
     percentage: 0,
     remainingAmount: 0,
+    targetQuantity: 0,
+    deliveredQuantity: 0,
+    remainingQuantity: 0,
   };
   const clientResults = progress.clientPlanResults || [];
+  const decadeResults = progress.decadeResults || [];
+
+  const renderDecadeBreakdownCell = (
+    dec: {
+      target: number;
+      delivered: number;
+      targetQuantity?: number;
+      deliveredQuantity?: number;
+      percentage: number;
+      products: PlannedProductDeliveryItem[];
+    },
+    accentBg: string,
+    badgeClass: string
+  ) => (
+    <td className={`py-2.5 px-2.5 align-top border-l border-slate-200/80 ${accentBg}`}>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-slate-200/70">
+          <div>
+            <div className="font-extrabold text-slate-900 text-xs">
+              Reja: {formatNum(dec.targetQuantity ?? 0)} dona ({formatNum(dec.target)} $)
+            </div>
+            <div className="text-[10px] font-bold text-emerald-700">
+              Berildi: {formatNum(dec.deliveredQuantity ?? 0)} dona ({formatNum(dec.delivered)} $)
+            </div>
+          </div>
+          <span
+            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-black text-[10px] shrink-0 ${
+              dec.percentage >= 100 ? 'bg-emerald-100 text-emerald-800' : badgeClass
+            }`}
+          >
+            {dec.percentage}%
+          </span>
+        </div>
+
+        {dec.products && dec.products.length > 0 ? (
+          <div className="space-y-1">
+            {dec.products.map((p) => (
+              <div
+                key={p.id}
+                className="p-1.5 rounded-lg bg-white border border-slate-200 text-[11px]"
+              >
+                <div className="font-bold text-slate-800 flex items-start gap-1 leading-snug">
+                  <Tag className="w-3 h-3 text-indigo-500 shrink-0 mt-0.5" />
+                  <span className="break-words">{p.productName}</span>
+                </div>
+                <div className="text-[10px] text-slate-600 font-semibold mt-0.5">
+                  <strong className="text-indigo-800">
+                    {p.quantity} {p.unit}
+                  </strong>{' '}
+                  • {formatNum(p.totalPrice)} USD
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <span className="text-slate-400 text-[10px] italic">Mahsulot belgilanmagan</span>
+        )}
+      </div>
+    </td>
+  );
 
   return (
     <div className="bg-white border border-indigo-200/90 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
@@ -149,9 +292,10 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                 30 kunlik: {progress.overallPercentage}% bajarildi
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-slate-100 text-slate-700 border border-slate-200">
-                {formatNum(mainStat.deliveredAmount)} / {formatNum(mainStat.targetAmount)}
+                {formatNum(mainStat.deliveredQuantity ?? 0)} / {formatNum(mainStat.targetQuantity ?? 0)} dona •{' '}
+                {formatNum(mainStat.deliveredAmount)} / {formatNum(mainStat.targetAmount)} $
               </span>
-              {!progress.isExpired && (
+              {!progress.isExpired && canEdit && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-violet-50 text-violet-800 border border-violet-200">
                   <Lock className="w-3 h-3" />
                   Yangi reja yopiq (faqat tahrir)
@@ -215,6 +359,17 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
               )}
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={isExportingExcel}
+            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-60"
+            title="1 oylik mahsulot rejasini chiroyli borderli Excel (.xlsx) formatida yuklab olish"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>{isExportingExcel ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}</span>
+          </button>
+
           {canEdit && (
             <button
               onClick={handleOpen}
@@ -235,9 +390,9 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
             <Info className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
             <span>
               <span className="font-extrabold">Eslatma:</span> Reja uchun tanlangan mahsulotlar
-              ombordan ketmaydi (zaxiradan kamaymaydi). Mijozga 30 kunlik reja doirasida mahsulot
-              berilganda (xoh qarzga, xoh naqd/karta/bank/QR to'lov usuli bilan bo'lsin) mijozning
-              30 kunlik foizi (%) va umumiy 30 kunlik reja foizi (%) avtomatik yangilanadi.
+              ombordan ketmaydi (zaxiradan kamaymaydi). Mijozga haqiqiy mahsulot berilganda (qarzga,
+              naqd, karta, bank yoki QR) tegishli 10 kunlik va umumiy 30 kunlik foizlar (%)
+              avtomatik yangilanadi.
             </span>
           </div>
 
@@ -250,11 +405,13 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                 </span>
                 <span className="text-xs font-bold text-slate-600">
                   Jami reja:{' '}
-                  <strong className="text-slate-900">{formatNum(mainStat.targetAmount)}</strong>
+                  <strong className="text-slate-900">
+                    {formatNum(mainStat.targetQuantity ?? 0)} dona ({formatNum(mainStat.targetAmount)} USD)
+                  </strong>
                 </span>
               </div>
               <div className="text-right flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-500">Bajarilish ko'rsatkichi:</span>
+                <span className="text-xs font-bold text-slate-500">Bajarilish ko&apos;rsatkichi:</span>
                 <span
                   className={`text-base font-black ${
                     mainStat.percentage >= 100
@@ -285,23 +442,86 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
             <div className="flex items-center justify-between text-xs pt-0.5 flex-wrap gap-2">
               <span className="text-emerald-700 font-bold flex items-center gap-1">
                 <TrendingUp className="w-3.5 h-3.5" />
-                Berilgan mahsulotlar (barcha to'lov usullarida):{' '}
-                {formatNum(mainStat.deliveredAmount)}
+                Berildi: {formatNum(mainStat.deliveredQuantity ?? 0)} dona ({formatNum(mainStat.deliveredAmount)} USD)
               </span>
               <span className="text-slate-600 font-semibold">
-                Qolgan reja: <strong>{formatNum(mainStat.remainingAmount)}</strong>
+                Qolgan reja:{' '}
+                <strong>
+                  {formatNum(mainStat.remainingQuantity ?? 0)} dona ({formatNum(mainStat.remainingAmount)} USD)
+                </strong>
               </span>
             </div>
           </div>
 
-          {/* Per-Client 30-Day Product Delivery Table (No 10-day columns) */}
+          {/* 3x 10-Day Decade Summary Cards */}
+          {decadeResults.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {decadeResults.map((dr) => (
+                <div
+                  key={dr.decadeNumber}
+                  className={`p-3.5 rounded-xl border space-y-2 ${
+                    dr.isCurrent
+                      ? 'bg-indigo-50/80 border-indigo-300 shadow-2xs'
+                      : 'bg-slate-50/80 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                        <span>{dr.label}</span>
+                        {dr.isCurrent && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-bold uppercase">
+                            Joriy
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] font-semibold text-slate-500">
+                        {dr.startDate} — {dr.endDate}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-xs font-black ${
+                        dr.percentage >= 100
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : dr.percentage > 0
+                            ? 'bg-indigo-100 text-indigo-800'
+                            : 'bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {dr.percentage}%
+                    </span>
+                  </div>
+
+                  <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        dr.percentage >= 100 ? 'bg-emerald-500' : 'bg-indigo-600'
+                      }`}
+                      style={{ width: `${Math.min(100, dr.percentage)}%` }}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] font-bold gap-1 flex-wrap">
+                    <span className="text-slate-700">
+                      Reja: {formatNum(dr.targetQuantity ?? 0)} dona ({formatNum(dr.targetAmount)} $)
+                    </span>
+                    <span className="text-emerald-700">
+                      Berildi: {formatNum(dr.deliveredQuantity ?? 0)} dona ({formatNum(dr.deliveredAmount)} $)
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Per-Client 30-Day + 3x 10-Day Product Delivery Table */}
           {clientResults.length > 0 && (
             <div className="space-y-2.5 pt-1">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 text-xs font-extrabold text-slate-700 uppercase tracking-wider">
                   <Users className="w-4 h-4 text-indigo-600" />
-                  Mijozlar bo'yicha 30 kunlik mahsulot rejasi va foizlar ({clientResults.length} ta
-                  mijoz)
+                  Mijozlar bo&apos;yicha 30 kunlik va 3 ta 10 kunlik mahsulot rejasi (
+                  {clientResults.length} ta mijoz)
                 </div>
                 <button
                   type="button"
@@ -314,7 +534,7 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                     </>
                   ) : (
                     <>
-                      Jadvalni ko'rish <ChevronDown className="w-3.5 h-3.5" />
+                      Jadvalni ko&apos;rish <ChevronDown className="w-3.5 h-3.5" />
                     </>
                   )}
                 </button>
@@ -322,20 +542,26 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
 
               {showClientsBreakdown && (
                 <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs">
-                  <StickyTableWrapper maxHeightClassName="max-h-96">
-                    <table className="w-full text-left border-collapse min-w-[780px]">
-                      <thead className="bg-slate-100 sticky top-0 z-20 border-b border-slate-200 text-[11px] font-extrabold text-slate-600 uppercase">
+                  <StickyTableWrapper maxHeightClassName="max-h-[480px]">
+                    <table className="w-full text-left border-collapse min-w-[1120px]">
+                      <thead className="bg-slate-100 sticky top-0 z-20 border-b border-slate-300 text-[11px] font-extrabold text-slate-700 uppercase">
                         <tr>
-                          <th className="py-2.5 px-3 min-w-[180px]">Mijoz</th>
-                          <th className="py-2.5 px-3 min-w-[340px] bg-indigo-50/60 text-indigo-900">
-                            30 Kunlik Reja Uchun Tanlangan Ombor Mahsulotlari
+                          <th className="py-2.5 px-3 w-48">Mijozlar ro&apos;yxati</th>
+                          <th className="py-2.5 px-3 w-48 bg-slate-200/80 text-slate-800 border-l border-slate-300">
+                            30 kunlik reja (Avto)
                           </th>
-                          <th className="py-2.5 px-3 w-64 bg-emerald-50/70 text-emerald-950">
-                            30 Kunlik Reja / Berildi / Foiz (%)
+                          <th className="py-2.5 px-3 min-w-[225px] bg-indigo-50 text-indigo-900 border-l border-slate-300">
+                            1-chi 10 kunlik
+                          </th>
+                          <th className="py-2.5 px-3 min-w-[225px] bg-blue-50 text-blue-900 border-l border-slate-300">
+                            2-chi 10 kunlik
+                          </th>
+                          <th className="py-2.5 px-3 min-w-[225px] bg-teal-50 text-teal-900 border-l border-slate-300">
+                            3-chi 10 kunlik
                           </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 text-xs">
+                      <tbody className="divide-y divide-slate-200 text-xs">
                         {clientResults.map((cr) => {
                           const paymentMethodsEntries = Object.entries(
                             cr.byPaymentMethod || {}
@@ -348,70 +574,34 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                             >
                               <td className="py-2.5 px-3">
                                 <div className="font-bold text-slate-800">{cr.clientName}</div>
-                                <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
+                                <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap mt-0.5">
                                   {cr.clientCode && <span>Kod: {cr.clientCode}</span>}
                                   {cr.clientPhone && <span>• {cr.clientPhone}</span>}
                                 </div>
                               </td>
 
-                              <td className="py-2.5 px-3">
-                                {cr.plannedProducts && cr.plannedProducts.length > 0 ? (
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                                    {cr.plannedProducts.map((p) => (
-                                      <div
-                                        key={p.id}
-                                        className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px]"
-                                      >
-                                        <div className="font-bold text-slate-800 flex items-center gap-1">
-                                          <Tag className="w-3 h-3 text-indigo-500 shrink-0" />
-                                          <span className="truncate">{p.productName}</span>
-                                        </div>
-                                        <div className="text-slate-600 font-semibold mt-0.5">
-                                          {p.quantity} {p.unit} × {formatNum(p.unitPrice)} ={' '}
-                                          <strong className="text-indigo-800">
-                                            {formatNum(p.totalPrice)}
-                                          </strong>
-                                        </div>
-                                        {(p.discountPercent > 0 ||
-                                          (p.discountAmount && p.discountAmount > 0)) && (
-                                          <div className="flex items-center gap-1 flex-wrap mt-0.5">
-                                            {p.discountPercent > 0 && (
-                                              <span className="inline-block px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 font-extrabold text-[9px]">
-                                                Foiz chegirma: -{p.discountPercent}%
-                                              </span>
-                                            )}
-                                            {p.discountAmount && p.discountAmount > 0 ? (
-                                              <span className="inline-block px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 font-extrabold text-[9px]">
-                                                Son chegirma: -{formatNum(p.discountAmount)}
-                                              </span>
-                                            ) : null}
-                                          </div>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-400 text-[11px]">—</span>
-                                )}
-                              </td>
-
-                              <td className="py-2.5 px-3 bg-emerald-50/20">
+                              {/* 30 kunlik reja */}
+                              <td className="py-2.5 px-3 bg-slate-100/75 border-l border-slate-200">
                                 <div className="flex items-center justify-between gap-2">
                                   <div>
                                     <div className="font-extrabold text-slate-900">
-                                      Reja: {formatNum(cr.targetAmount)}
+                                      Reja: {formatNum(cr.targetQuantity ?? 0)} dona
                                     </div>
-                                    <div className="text-[11px] font-bold text-emerald-700">
-                                      Berildi: {formatNum(cr.deliveredAmount)}
+                                    <div className="text-[10px] font-bold text-slate-600">
+                                      {formatNum(cr.targetAmount)} USD
+                                    </div>
+                                    <div className="text-[11px] font-bold text-emerald-700 mt-0.5">
+                                      Berildi: {formatNum(cr.deliveredQuantity ?? 0)} dona (
+                                      {formatNum(cr.deliveredAmount)} $)
                                     </div>
                                   </div>
                                   <span
-                                    className={`inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full font-black text-xs ${
+                                    className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-black text-xs ${
                                       cr.percentage >= 100
                                         ? 'bg-emerald-100 text-emerald-800'
                                         : cr.percentage > 0
                                           ? 'bg-indigo-100 text-indigo-800'
-                                          : 'bg-slate-100 text-slate-600'
+                                          : 'bg-slate-200 text-slate-600'
                                     }`}
                                   >
                                     <Percent className="w-3 h-3" />
@@ -439,6 +629,27 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                                   </div>
                                 )}
                               </td>
+
+                              {/* 1-chi 10 kunlik */}
+                              {renderDecadeBreakdownCell(
+                                cr.decade1,
+                                'bg-indigo-50/25',
+                                'bg-indigo-100 text-indigo-800'
+                              )}
+
+                              {/* 2-chi 10 kunlik */}
+                              {renderDecadeBreakdownCell(
+                                cr.decade2,
+                                'bg-blue-50/25',
+                                'bg-blue-100 text-blue-800'
+                              )}
+
+                              {/* 3-chi 10 kunlik */}
+                              {renderDecadeBreakdownCell(
+                                cr.decade3,
+                                'bg-teal-50/25',
+                                'bg-teal-100 text-teal-800'
+                              )}
                             </tr>
                           );
                         })}
@@ -475,7 +686,7 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                       </span>
                     </div>
                     <p className="font-bold text-slate-800">
-                      Tahrir izohi: <span className="text-indigo-900">"{item.reason}"</span>
+                      Tahrir izohi: <span className="text-indigo-900">&quot;{item.reason}&quot;</span>
                     </p>
                     {item.changesSummary && (
                       <p className="text-[11px] text-slate-500 font-medium">

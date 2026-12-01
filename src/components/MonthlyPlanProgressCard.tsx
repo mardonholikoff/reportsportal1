@@ -3,6 +3,7 @@ import { Client, DailyPlanItem, MonthlyPlan } from '../types';
 import { storageService } from '../services/storage';
 import { formatMoney, formatDate, getAgentDisplayName } from '../utils/format';
 import { StickyTableWrapper } from './StickyTableWrapper';
+import { exportMonthlyDebtPlanToExcel } from '../utils/exportMonthlyPlanExcel';
 import {
   Target,
   Calendar,
@@ -20,6 +21,7 @@ import {
   Lock,
   Layers,
   Users,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 interface Props {
@@ -41,11 +43,70 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
   const isAgent = userRole === 'agent';
   // Agentlar kirganda 1 oylik rejani necha foizi bo'lgani va qancha pul tushgani faqat "Ochish"ni bossa ko'rinadi
   const [isDetailsOpen, setIsDetailsOpen] = useState<boolean>(() => !isAgent);
+  const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
 
   const progress = useMemo(() => {
     if (!plan) return null;
     return storageService.calculateMonthlyPlanProgress(plan);
   }, [plan, clients, dailyPlans]);
+
+  const handleExportExcel = async () => {
+    if (!plan || !progress) return;
+    setIsExportingExcel(true);
+    try {
+      const mainStat = progress.targetResults[0] || {
+        targetAmount: 0,
+        collectedAmount: 0,
+        remainingAmount: 0,
+        percentage: 0,
+      };
+      await exportMonthlyDebtPlanToExcel({
+        startDate: plan.startDate,
+        endDate: plan.endDate,
+        totalDays: progress.totalDays,
+        agentLabel: getAgentDisplayName(plan.agentUsername),
+        notes: plan.notes,
+        overallTarget: mainStat.targetAmount,
+        overallCollected: mainStat.collectedAmount,
+        overallRemaining: mainStat.remainingAmount,
+        overallPercentage: progress.overallPercentage,
+        decades: progress.decadeResults.map((dec) => ({
+          label: dec.label,
+          dateRange: `${dec.startDate} — ${dec.endDate}`,
+          target: dec.targetAmount,
+          collected: dec.collectedAmount,
+          remaining: dec.remainingAmount,
+          percentage: dec.percentage,
+        })),
+        clients: progress.clientPlanResults.map((cp) => ({
+          clientName: cp.clientName,
+          clientCode: cp.clientCode,
+          clientPhone: cp.clientPhone,
+          currentDebt: cp.currentDebt,
+          targetAmount: cp.targetAmount,
+          collectedAmount: cp.collectedAmount,
+          percentage: cp.percentage,
+          decade1: {
+            target: cp.decade1.target,
+            collected: cp.decade1.collected,
+            percentage: cp.decade1.percentage,
+          },
+          decade2: {
+            target: cp.decade2.target,
+            collected: cp.decade2.collected,
+            percentage: cp.decade2.percentage,
+          },
+          decade3: {
+            target: cp.decade3.target,
+            collected: cp.decade3.collected,
+            percentage: cp.decade3.percentage,
+          },
+        })),
+      });
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
 
   if (!plan || !progress) {
     return (
@@ -97,7 +158,7 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
               <span className="text-[11px] font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 px-2.5 py-0.5 rounded-full">
                 Faol reja ({getAgentDisplayName(plan.agentUsername)})
               </span>
-              {!progress.isExpired && (
+              {!progress.isExpired && onOpenCreatePlan && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30 px-2 py-0.5 rounded-full">
                   <Lock className="w-3 h-3" />
                   <span>Yangi reja bloklangan (Faqat tahrirlash)</span>
@@ -189,6 +250,17 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
                 <ChevronDown className="w-4 h-4" />
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={isExportingExcel}
+            className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer min-h-[42px] disabled:opacity-60"
+            title="1 oylik qarz rejasini Excel (.xlsx) formatida yuklab olish"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>{isExportingExcel ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}</span>
           </button>
 
           {onOpenCreatePlan && (

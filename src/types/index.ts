@@ -434,3 +434,10 @@ export interface MonthlyPlan {
   editHistory?: MonthlyPlanEditLog[]; // Tahrirlar xronologiyasi
   status: 'active' | 'completed' | 'cancelled';
 }
+
+export interface AgentMonthlyPlanPermission {
+  enabled: boolean;
+  updatedAt: string;
+  updatedBy: string;
+}
+

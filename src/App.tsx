@@ -35,6 +35,7 @@ import {
   MonthlyPlanClientItem,
   MonthlyProductPlanClientItem,
   ClientReminder,
+  AgentMonthlyPlanPermission,
 } from './types';
 import { LoginView } from './components/LoginView';
 import { Navbar } from './components/Navbar';
@@ -83,6 +84,7 @@ import {
   syncWarehouseProductsBulkToFirestore,
   deleteWarehouseProductFromFirestore,
   syncMonthlyPlanToFirestore,
+  syncAgentMonthlyPlanPermissionToFirestore,
   isFirestoreQuotaLimited,
 } from './services/firebase';
 import { formatDateDMY, formatMoney } from './utils/format';
@@ -106,6 +108,8 @@ import {
   TrendingUp,
   Calendar,
   Activity,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 
 export default function App() {
@@ -182,6 +186,8 @@ export default function App() {
   const [monthlyPlans, setMonthlyPlans] = useState<MonthlyPlan[]>(() =>
     storageService.getMonthlyPlans()
   );
+  const [agentMonthlyPlanPermission, setAgentMonthlyPlanPermission] =
+    useState<AgentMonthlyPlanPermission>(() => storageService.getAgentMonthlyPlanPermission());
   const [isCreateMonthlyPlanOpen, setIsCreateMonthlyPlanOpen] = useState(false);
   const [isCreateMonthlyProductPlanOpen, setIsCreateMonthlyProductPlanOpen] = useState(false);
 
@@ -199,6 +205,41 @@ export default function App() {
 
   const isAdmin = user?.role === 'admin';
   const isAgent = user?.role === 'agent';
+  const canManageMonthlyPlans = isAdmin || agentMonthlyPlanPermission.enabled;
+
+  // Admin toggle: Agentlarga 1 oylik qarz undirish va mahsulot berish rejasini tuzish ruxsatini ochish / o'chirish
+  const handleToggleAgentMonthlyPlanPermission = () => {
+    if (!isAdmin) return;
+    const currentUsername = user?.username || 'adminc';
+    const nextEnabled = !agentMonthlyPlanPermission.enabled;
+    const nextPerm: AgentMonthlyPlanPermission = {
+      enabled: nextEnabled,
+      updatedAt: new Date().toISOString(),
+      updatedBy: currentUsername,
+    };
+    storageService.saveAgentMonthlyPlanPermission(nextPerm);
+    setAgentMonthlyPlanPermission(nextPerm);
+    syncAgentMonthlyPlanPermissionToFirestore(nextPerm);
+    addSystemLog({
+      userId: currentUsername,
+      userRole: 'admin',
+      actionType: 'reja_tuzish',
+      actionTitle: nextEnabled
+        ? `Agentlarga 1 oylik reja tuzish ruxsati OCHILDI (@${currentUsername})`
+        : `Agentlarga 1 oylik reja tuzish ruxsati O'CHIRILDI (@${currentUsername})`,
+      details: nextEnabled
+        ? "Admin tomonidan agentlarga 1 oylik qarzdorlik va mahsulot berish rejasini tuzish/tahrirlash imkoni yoqildi."
+        : "Admin tomonidan agentlarga 1 oylik qarzdorlik va mahsulot berish rejasini tuzish/tahrirlash imkoni o'chirildi.",
+      metadata: {
+        agentMonthlyPlanEnabled: nextEnabled,
+      },
+    });
+    showToast(
+      nextEnabled
+        ? "Agentlarga 1 oylik qarz va mahsulot rejasi tuzish ruxsati OCHILDI!"
+        : "Agentlarga 1 oylik qarz va mahsulot rejasi tuzish ruxsati O'CHIRILDI!"
+    );
+  };
 
   // Active monthly debt collection plan for tracker
   const activeMonthlyPlan = useMemo(() => {
@@ -292,7 +333,8 @@ export default function App() {
     notes?: string,
     editReason?: string
   ) => {
-    const currentUsername = user?.username || 'agentp1';
+    if (!canManageMonthlyPlans) return;
+    const currentUsername = user?.username || 'adminc';
     const isEditingActive =
       activeMonthlyPlan &&
       activeMonthlyPlan.status === 'active' &&
@@ -375,7 +417,8 @@ export default function App() {
     notes?: string,
     editReason?: string
   ) => {
-    const currentUsername = user?.username || 'agentp1';
+    if (!canManageMonthlyPlans) return;
+    const currentUsername = user?.username || 'adminc';
     const isEditingActive =
       activeMonthlyProductPlan &&
       activeMonthlyProductPlan.status === 'active' &&
@@ -1082,6 +1125,16 @@ export default function App() {
           );
           storageService.saveMonthlyPlans(mergedList);
           setMonthlyPlans([...storageService.getMonthlyPlans()]);
+        }
+      },
+      onAgentMonthlyPlanPermissionChange: (remotePerm: AgentMonthlyPlanPermission) => {
+        if (!remotePerm) return;
+        const localPerm = storageService.getAgentMonthlyPlanPermission();
+        const remoteMs = remotePerm.updatedAt ? new Date(remotePerm.updatedAt).getTime() : 0;
+        const localMs = localPerm.updatedAt ? new Date(localPerm.updatedAt).getTime() : 0;
+        if (remoteMs >= localMs) {
+          storageService.saveAgentMonthlyPlanPermission(remotePerm);
+          setAgentMonthlyPlanPermission({ ...remotePerm });
         }
       },
     };
@@ -2357,41 +2410,82 @@ export default function App() {
               </div>
             )}
 
-            {/* Tab 5 (Oylik bo'limi): Agentlar uchun faqat ko'rish — admin tuzgan 1 oylik rejalar va jonli indikatorlar */}
+            {/* Tab 5 (Oylik bo'limi): 1 oylik rejalar va jonli indikatorlar (Admin ochsa agent ham reja tuza oladi) */}
             {agentActiveTab === 'oylik_reja' && (
               <div className="space-y-4 animate-in fade-in duration-150">
-                <div className="bg-white rounded-3xl border border-emerald-200/80 shadow-xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
-                      <TrendingUp className="w-5 h-5" />
+                <div className="bg-white rounded-3xl border border-emerald-200/80 shadow-xs p-4 sm:p-5 flex flex-col gap-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                        <TrendingUp className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                            1 oylik rejalar bajarilish indikatori
+                          </h2>
+                          {agentMonthlyPlanPermission.enabled && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              <Unlock className="w-3 h-3" />
+                              Reja tuzish ruxsati ochiq
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-neutral-500">
+                          {agentMonthlyPlanPermission.enabled
+                            ? "Admin ruxsati bilan 1 oylik qarz undirish va mahsulot berish rejalarini tuzishingiz va kuzatishingiz mumkin"
+                            : "Admin tomonidan belgilangan 1 oylik qarz undirish va mahsulot berish rejalari ko'rsatkichi"}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                        1 oylik rejalar bajarilish indikatori
-                      </h2>
-                      <p className="text-xs text-neutral-500">
-                        Admin tomonidan belgilangan 1 oylik qarz undirish va mahsulot berish rejalari ko&apos;rsatkichi
-                      </p>
-                    </div>
+                    {(adminMonthlyIndicator.debt || adminMonthlyIndicator.product) && (
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {adminMonthlyIndicator.debt && (
+                          <span className="text-xs font-bold font-mono text-rose-900 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200">
+                            Qarz: {adminMonthlyIndicator.debt.overallPercentage}%
+                          </span>
+                        )}
+                        {adminMonthlyIndicator.product && (
+                          <span className="text-xs font-bold font-mono text-indigo-900 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200">
+                            Mahsulot: {adminMonthlyIndicator.product.overallPercentage}%
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  {(adminMonthlyIndicator.debt || adminMonthlyIndicator.product) && (
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {adminMonthlyIndicator.debt && (
-                        <span className="text-xs font-bold font-mono text-rose-900 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200">
-                          Qarz: {adminMonthlyIndicator.debt.overallPercentage}%
+
+                  {agentMonthlyPlanPermission.enabled && (
+                    <div className="pt-2.5 border-t border-emerald-100 flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setIsCreateMonthlyPlanOpen(true)}
+                        className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
+                      >
+                        <Target className="w-4 h-4" />
+                        <span>
+                          {activeMonthlyPlan
+                            ? '1 oylik qarz rejasini tahrirlash'
+                            : '1 oylik qarz rejasi tuzish'}
                         </span>
-                      )}
-                      {adminMonthlyIndicator.product && (
-                        <span className="text-xs font-bold font-mono text-indigo-900 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200">
-                          Mahsulot: {adminMonthlyIndicator.product.overallPercentage}%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsCreateMonthlyProductPlanOpen(true)}
+                        className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>
+                          {activeMonthlyProductPlan
+                            ? '1 oylik mahsulot rejasini tahrirlash'
+                            : '1 oylik mahsulot rejasi tuzish'}
                         </span>
-                      )}
+                      </button>
                     </div>
                   )}
                 </div>
 
                 {!activeMonthlyPlan && !activeMonthlyProductPlan ? (
-                  <div className="bg-white rounded-3xl border border-neutral-200 p-8 text-center space-y-2 shadow-xs">
+                  <div className="bg-white rounded-3xl border border-neutral-200 p-8 text-center space-y-3 shadow-xs">
                     <div className="w-12 h-12 rounded-2xl bg-neutral-100 text-neutral-400 flex items-center justify-center mx-auto">
                       <Target className="w-6 h-6" />
                     </div>
@@ -2399,8 +2493,30 @@ export default function App() {
                       Hozircha 1 oylik reja belgilanmagan
                     </h3>
                     <p className="text-xs text-neutral-500 max-w-md mx-auto">
-                      Admin tomonidan 1 oylik qarz undirish yoki mahsulot berish rejasi tuzilganda bajarilish indikatorlari shu yerda avtomatik paydo bo&apos;ladi.
+                      {agentMonthlyPlanPermission.enabled
+                        ? "Sizga 1 oylik reja tuzish ruxsati berilgan. Quyidagi tugmalar orqali 1 oylik qarz undirish yoki mahsulot berish rejasini tuzishingiz mumkin."
+                        : "Admin tomonidan 1 oylik qarz undirish yoki mahsulot berish rejasi tuzilganda bajarilish indikatorlari shu yerda avtomatik paydo bo'ladi."}
                     </p>
+                    {agentMonthlyPlanPermission.enabled && (
+                      <div className="flex items-center justify-center gap-2 flex-wrap pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setIsCreateMonthlyPlanOpen(true)}
+                          className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer"
+                        >
+                          <Target className="w-4 h-4" />
+                          <span>1 oylik qarz rejasi tuzish</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsCreateMonthlyProductPlanOpen(true)}
+                          className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>1 oylik mahsulot rejasi tuzish</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <>
@@ -2566,7 +2682,7 @@ export default function App() {
                       })()}
                     </div>
 
-                    {/* Detailed Read-Only Plan Breakdowns (Only for created plans) */}
+                    {/* Detailed Plan Breakdowns (Editable if admin granted permission) */}
                     {activeMonthlyPlan && (
                       <MonthlyPlanProgressCard
                         plan={activeMonthlyPlan}
@@ -2574,6 +2690,11 @@ export default function App() {
                         dailyPlans={dailyPlans}
                         userRole={user.role}
                         currentUsername={user.username}
+                        onOpenCreatePlan={
+                          agentMonthlyPlanPermission.enabled
+                            ? () => setIsCreateMonthlyPlanOpen(true)
+                            : undefined
+                        }
                       />
                     )}
 
@@ -2582,9 +2703,14 @@ export default function App() {
                         plan={activeMonthlyProductPlan}
                         clients={clients}
                         dailyPlans={dailyPlans}
-                        canEdit={false}
+                        canEdit={agentMonthlyPlanPermission.enabled}
                         userRole={user.role}
                         currentUsername={user.username}
+                        onOpenCreatePlan={
+                          agentMonthlyPlanPermission.enabled
+                            ? () => setIsCreateMonthlyProductPlanOpen(true)
+                            : undefined
+                        }
                       />
                     )}
                   </>
@@ -2608,11 +2734,32 @@ export default function App() {
                   <Target className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                    1 oylik qarz undirish va 1 oylik mahsulot berish rejalari
-                  </h2>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                      1 oylik qarz undirish va 1 oylik mahsulot berish rejalari
+                    </h2>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                        agentMonthlyPlanPermission.enabled
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-neutral-100 text-neutral-600 border-neutral-200'
+                      }`}
+                    >
+                      {agentMonthlyPlanPermission.enabled ? (
+                        <>
+                          <Unlock className="w-3 h-3 text-emerald-600" />
+                          <span>Agentlarga ochiq</span>
+                        </>
+                      ) : (
+                        <>
+                          <Lock className="w-3 h-3 text-neutral-500" />
+                          <span>Agentlarga yopiq</span>
+                        </>
+                      )}
+                    </span>
+                  </div>
                   <p className="text-xs text-neutral-500 mt-0.5">
-                    1 oylik qarz undirish va 1 oylik mahsulot berish rejalarini tuzish hamda nazorat qilish
+                    1 oylik qarz undirish va 1 oylik mahsulot berish rejalarini tuzish hamda agentlar ruxsatini boshqarish
                   </p>
                 </div>
               </div>
@@ -2646,8 +2793,65 @@ export default function App() {
             </div>
 
             {isAdminMonthlyPlansOpen && (
-              <div className="p-5 sm:p-6 pt-0 border-t border-amber-100 animate-in fade-in duration-150">
-                <div className="pt-4 flex items-center justify-between gap-3 flex-wrap">
+              <div className="p-5 sm:p-6 pt-0 border-t border-amber-100 animate-in fade-in duration-150 space-y-4">
+                {/* Admin Toggle: Agentlarga 1 oylik qarzdorlik va mahsulot rejasi tuzish ruxsatini ochish / o'chirish */}
+                <div
+                  className={`mt-4 p-3.5 sm:p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                    agentMonthlyPlanPermission.enabled
+                      ? 'bg-emerald-50/80 border-emerald-200'
+                      : 'bg-neutral-50 border-neutral-200'
+                  }`}
+                >
+                  <div className="flex items-start sm:items-center gap-3">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        agentMonthlyPlanPermission.enabled
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-neutral-200 text-neutral-600'
+                      }`}
+                    >
+                      {agentMonthlyPlanPermission.enabled ? (
+                        <Unlock className="w-4 h-4" />
+                      ) : (
+                        <Lock className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div>
+                      <div className="text-xs sm:text-sm font-extrabold text-neutral-900">
+                        Agentlarga 1 oylik qarz va mahsulot rejasi tuzish ruxsati
+                      </div>
+                      <p className="text-[11px] sm:text-xs text-neutral-600 mt-0.5">
+                        {agentMonthlyPlanPermission.enabled
+                          ? "Hozir OCHIQ — agentlar ham 1 oylik qarz undirish va mahsulot berish rejasini tuza oladi va tahrirlay oladi."
+                          : "Hozir YOPIQ — agentlar faqat indikatorlarni ko'ra oladi, reja tuza olmaydi."}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleAgentMonthlyPlanPermission}
+                    className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[40px] shrink-0 cursor-pointer ${
+                      agentMonthlyPlanPermission.enabled
+                        ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white'
+                        : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white'
+                    }`}
+                  >
+                    {agentMonthlyPlanPermission.enabled ? (
+                      <>
+                        <Lock className="w-4 h-4" />
+                        <span>Agentlardan o&apos;chirish</span>
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="w-4 h-4" />
+                        <span>Agentga ochish</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap text-xs text-neutral-600">
                     {activeMonthlyPlan && (
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 font-semibold">
@@ -3622,8 +3826,8 @@ export default function App() {
         />
       )}
 
-      {/* Admin Only: Create 1-Month Debt Recovery Plan Modal */}
-      {isAdmin && isCreateMonthlyPlanOpen && (
+      {/* Admin (or Agent when enabled by Admin): Create 1-Month Debt Recovery Plan Modal */}
+      {canManageMonthlyPlans && isCreateMonthlyPlanOpen && (
         <CreateMonthlyPlanModal
           isOpen={isCreateMonthlyPlanOpen}
           onClose={() => setIsCreateMonthlyPlanOpen(false)}
@@ -3634,8 +3838,8 @@ export default function App() {
         />
       )}
 
-      {/* Admin Only: Create 1-Month Product Delivery Plan Modal */}
-      {isAdmin && isCreateMonthlyProductPlanOpen && (
+      {/* Admin (or Agent when enabled by Admin): Create 1-Month Product Delivery Plan Modal */}
+      {canManageMonthlyPlans && isCreateMonthlyProductPlanOpen && (
         <CreateMonthlyProductPlanModal
           isOpen={isCreateMonthlyProductPlanOpen}
           onClose={() => setIsCreateMonthlyProductPlanOpen(false)}
@@ -3698,6 +3902,7 @@ export default function App() {
             setDailyPlans([
               ...storageService.getActive24hPlans(user?.role === 'agent' ? user.username : undefined),
             ]);
+            setMonthlyPlans([...storageService.getMonthlyPlans()]);
             setSystemLogs([...getLocalSystemLogs()]);
             setPendingSyncCount(storageService.getSyncQueue().length);
           }}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   WarehouseProduct,
   MonthlyPlanTarget,
@@ -10,6 +10,11 @@ import {
 import { formatMoney, formatDate } from '../utils/format';
 import { storageService } from '../services/storage';
 import { StickyTableWrapper } from './StickyTableWrapper';
+import {
+  exportMonthlyDebtPlanToExcel,
+  exportMonthlyDebtPlanTemplateToExcel,
+  parseMonthlyDebtPlanExcel,
+} from '../utils/exportMonthlyPlanExcel';
 import {
   X,
   Calendar,
@@ -26,7 +31,9 @@ import {
   Search,
   CheckSquare,
   Square,
-  Scale,
+  FileSpreadsheet,
+  Download,
+  Upload,
 } from 'lucide-react';
 
 interface Props {
@@ -112,90 +119,34 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
     return map;
   }, [isOpen, existingPlan]);
 
-  const [targetAmount, setTargetAmount] = useState<number | ''>('');
-  const [decade1, setDecade1] = useState<number | ''>('');
-  const [decade2, setDecade2] = useState<number | ''>('');
-  const [decade3, setDecade3] = useState<number | ''>('');
   const [startDate, setStartDate] = useState<string>(defaultDates.start);
   const [endDate, setEndDate] = useState<string>(defaultDates.end);
   const [notes, setNotes] = useState<string>('');
   const [editReason, setEditReason] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [debtLimitWarning, setDebtLimitWarning] = useState<string | null>(null);
+  const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState<boolean>(false);
+  const [isImportingExcel, setIsImportingExcel] = useState<boolean>(false);
+  const [excelImportSuccess, setExcelImportSuccess] = useState<string | null>(null);
+  const [excelImportErrors, setExcelImportErrors] = useState<string[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Per-client draft map (clientId -> ClientDraftRow)
   const [clientDrafts, setClientDrafts] = useState<Record<string, ClientDraftRow>>({});
   const [clientSearch, setClientSearch] = useState<string>('');
   const [clientFilter, setClientFilter] = useState<'debtors' | 'selected' | 'all'>('debtors');
 
-  const computeThreeSplit = (total: number) => {
-    if (total <= 0) return { d1: 0, d2: 0, d3: 0 };
-    const d1 = Math.round((total / 3) * 100) / 100;
-    const d2 = Math.round((total / 3) * 100) / 100;
-    const d3 = Math.max(0, Math.round((total - d1 - d2) * 100) / 100);
-    return { d1, d2, d3 };
-  };
-
-  const splitIntoThreeDecades = (total: number) => {
-    if (total <= 0) {
-      setDecade1('');
-      setDecade2('');
-      setDecade3('');
-      return;
-    }
-    const { d1, d2, d3 } = computeThreeSplit(total);
-    setDecade1(d1);
-    setDecade2(d2);
-    setDecade3(d3);
-  };
-
-  // Sync overall plan amounts from selected clients (caps top plan so it's <= bottom clients sum)
-  const syncOverallFromDrafts = (
-    drafts: Record<string, ClientDraftRow>,
-    forceEqual = false
-  ) => {
-    const selectedRows = Object.values(drafts).filter((r) => r.selected);
-    if (selectedRows.length === 0) return;
-
-    let sumTotal = 0;
-    let sumD1 = 0;
-    let sumD2 = 0;
-    let sumD3 = 0;
-
-    selectedRows.forEach((r) => {
-      const d1 = Number(r.decade1) || 0;
-      const d2 = Number(r.decade2) || 0;
-      const d3 = Number(r.decade3) || 0;
-      const rowTot = Number(r.targetAmount) || d1 + d2 + d3;
-      sumTotal += rowTot;
-      sumD1 += d1;
-      sumD2 += d2;
-      sumD3 += d3;
-    });
-
-    const roundTot = Math.round(sumTotal * 100) / 100;
-    const roundD1 = Math.round(sumD1 * 100) / 100;
-    const roundD2 = Math.round(sumD2 * 100) / 100;
-    const roundD3 = Math.round(sumD3 * 100) / 100;
-
-    if (roundTot > 0) {
-      const curTopTot = Number(targetAmount) || 0;
-      // Update top amounts if forceEqual or if top amount was empty or greater than bottom sum
-      if (forceEqual || curTopTot <= 0 || curTopTot > roundTot) {
-        setTargetAmount(roundTot);
-        setDecade1(roundD1);
-        setDecade2(roundD2);
-        setDecade3(roundD3);
-      }
-    }
-  };
-
   useEffect(() => {
     if (isOpen) {
       setErrorMsg(null);
+      setDebtLimitWarning(null);
+      setExcelImportSuccess(null);
+      setExcelImportErrors([]);
       setEditReason('');
       setClientSearch('');
 
-      // Initialize client drafts from existingPlan.clientPlans or default from debtor clients
+      // Initialize client drafts: saved clients keep their saved values, all others start with 0 in all 3 decades
       const initDrafts: Record<string, ClientDraftRow> = {};
       const existingClientPlanMap = new Map<string, MonthlyPlanClientItem>();
       if (existingPlan?.clientPlans && Array.isArray(existingPlan.clientPlans)) {
@@ -207,50 +158,32 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
       allClients.forEach((c) => {
         const savedCp = existingClientPlanMap.get(c.id);
         if (savedCp) {
+          const d1 = Math.round((Number(savedCp.decade1) || 0) * 100) / 100;
+          const d2 = Math.round((Number(savedCp.decade2) || 0) * 100) / 100;
+          const d3 = Math.round((Number(savedCp.decade3) || 0) * 100) / 100;
+          const rowSum = Math.round((d1 + d2 + d3) * 100) / 100;
           initDrafts[c.id] = {
             selected: true,
-            targetAmount: savedCp.targetAmount,
-            decade1: savedCp.decade1,
-            decade2: savedCp.decade2,
-            decade3: savedCp.decade3,
+            targetAmount: rowSum,
+            decade1: d1,
+            decade2: d2,
+            decade3: d3,
           };
         } else {
-          const debt = c.currentDebt > 0 ? Math.round(c.currentDebt * 100) / 100 : 0;
-          const { d1, d2, d3 } = computeThreeSplit(debt);
-          // Default select debtor clients if no existing clientPlans were saved yet
-          const defaultSelected = existingClientPlanMap.size === 0 && debt > 0;
+          // Har bir klientning 3 ta 10 kunlik qiymati 0 dan boshlanadi
           initDrafts[c.id] = {
-            selected: defaultSelected,
-            targetAmount: debt > 0 ? debt : '',
-            decade1: d1 > 0 ? d1 : '',
-            decade2: d2 > 0 ? d2 : '',
-            decade3: d3 > 0 ? d3 : '',
+            selected: false,
+            targetAmount: 0,
+            decade1: 0,
+            decade2: 0,
+            decade3: 0,
           };
         }
       });
       setClientDrafts(initDrafts);
       setClientFilter('debtors');
 
-      if (existingPlan && existingPlan.targets.length > 0) {
-        const total =
-          existingPlan.targets[0].targetAmount > 0
-            ? existingPlan.targets[0].targetAmount
-            : currentExistingTotalDebt || 0;
-        setTargetAmount(total > 0 ? total : '');
-
-        if (
-          existingPlan.decadeTargets &&
-          (existingPlan.decadeTargets.decade1 > 0 ||
-            existingPlan.decadeTargets.decade2 > 0 ||
-            existingPlan.decadeTargets.decade3 > 0)
-        ) {
-          setDecade1(existingPlan.decadeTargets.decade1);
-          setDecade2(existingPlan.decadeTargets.decade2);
-          setDecade3(existingPlan.decadeTargets.decade3);
-        } else {
-          splitIntoThreeDecades(total);
-        }
-
+      if (existingPlan) {
         const initStart = existingPlan.startDate || defaultDates.start;
         let initEnd = existingPlan.endDate || defaultDates.end;
         const sMs = new Date(`${initStart}T00:00:00`).getTime();
@@ -262,15 +195,12 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
         setEndDate(initEnd);
         setNotes(existingPlan.notes || '');
       } else {
-        const initTotal = currentExistingTotalDebt > 0 ? currentExistingTotalDebt : 0;
-        setTargetAmount(initTotal > 0 ? initTotal : '');
-        splitIntoThreeDecades(initTotal);
         setStartDate(defaultDates.start);
         setEndDate(defaultDates.end);
         setNotes('');
       }
     }
-  }, [isOpen, existingPlan, defaultDates, currentExistingTotalDebt, allClients]);
+  }, [isOpen, existingPlan, defaultDates, allClients]);
 
   // Calculate minimum allowed endDate (startDate + 30 days)
   const minEndDate = useMemo(() => {
@@ -324,7 +254,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
     });
   }, [allClients, clientDrafts, clientSearch, clientFilter]);
 
-  // Summary of selected clients at the bottom
+  // Summary of selected clients at the bottom (strictly drives top read-only Umumiy & 3x 10-day totals)
   const selectedClientsSummary = useMemo(() => {
     let count = 0;
     let totalTarget = 0;
@@ -334,11 +264,15 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
 
     Object.values(clientDrafts).forEach((d) => {
       if (d.selected) {
+        const d1 = Number(d.decade1) || 0;
+        const d2 = Number(d.decade2) || 0;
+        const d3 = Number(d.decade3) || 0;
+        const rowTot = Math.round((d1 + d2 + d3) * 100) / 100;
         count++;
-        totalTarget += Number(d.targetAmount) || 0;
-        totalD1 += Number(d.decade1) || 0;
-        totalD2 += Number(d.decade2) || 0;
-        totalD3 += Number(d.decade3) || 0;
+        totalTarget += rowTot;
+        totalD1 += d1;
+        totalD2 += d2;
+        totalD3 += d3;
       }
     });
 
@@ -351,46 +285,11 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
     };
   }, [clientDrafts]);
 
-  // Live check: Top plan amounts must be <= Bottom selected clients sum
-  const topVsBottomValidation = useMemo(() => {
-    const topTotal = Math.round((Number(targetAmount) || 0) * 100) / 100;
-    const topD1 = Math.round((Number(decade1) || 0) * 100) / 100;
-    const topD2 = Math.round((Number(decade2) || 0) * 100) / 100;
-    const topD3 = Math.round((Number(decade3) || 0) * 100) / 100;
-
-    const botTotal = selectedClientsSummary.totalTarget;
-    const botD1 = selectedClientsSummary.totalD1;
-    const botD2 = selectedClientsSummary.totalD2;
-    const botD3 = selectedClientsSummary.totalD3;
-
-    const isTotalExceeding = topTotal > botTotal + 0.01;
-    const isD1Exceeding = topD1 > botD1 + 0.01;
-    const isD2Exceeding = topD2 > botD2 + 0.01;
-    const isD3Exceeding = topD3 > botD3 + 0.01;
-
-    const isValid =
-      selectedClientsSummary.count > 0 &&
-      !isTotalExceeding &&
-      !isD1Exceeding &&
-      !isD2Exceeding &&
-      !isD3Exceeding;
-
-    return {
-      topTotal,
-      topD1,
-      topD2,
-      topD3,
-      botTotal,
-      botD1,
-      botD2,
-      botD3,
-      isTotalExceeding,
-      isD1Exceeding,
-      isD2Exceeding,
-      isD3Exceeding,
-      isValid,
-    };
-  }, [targetAmount, decade1, decade2, decade3, selectedClientsSummary]);
+  // Top overall and 3 decade values are ALWAYS auto-calculated from clients below
+  const autoTargetAmount = selectedClientsSummary.totalTarget;
+  const autoDecade1 = selectedClientsSummary.totalD1;
+  const autoDecade2 = selectedClientsSummary.totalD2;
+  const autoDecade3 = selectedClientsSummary.totalD3;
 
   if (!isOpen) return null;
 
@@ -414,150 +313,347 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
     setEndDate(endObj.toISOString().slice(0, 10));
   };
 
-  const handleTotalAmountChange = (valStr: string) => {
-    if (valStr === '') {
-      setTargetAmount('');
-      return;
-    }
-    const val = Math.max(0, parseFloat(valStr));
-    setTargetAmount(val);
-    splitIntoThreeDecades(val);
-  };
-
-  const handleDecadeChange = (which: 1 | 2 | 3, valStr: string) => {
-    const parsed = valStr === '' ? '' : Math.max(0, parseFloat(valStr));
-    const n1 = which === 1 ? (parsed === '' ? 0 : parsed) : Number(decade1) || 0;
-    const n2 = which === 2 ? (parsed === '' ? 0 : parsed) : Number(decade2) || 0;
-    const n3 = which === 3 ? (parsed === '' ? 0 : parsed) : Number(decade3) || 0;
-
-    if (which === 1) setDecade1(parsed);
-    if (which === 2) setDecade2(parsed);
-    if (which === 3) setDecade3(parsed);
-
-    const newSum = Math.round((n1 + n2 + n3) * 100) / 100;
-    setTargetAmount(newSum > 0 ? newSum : '');
-  };
-
-  // Per-client row handlers
+  // Per-client row handlers (all 3 decades start at 0, never auto-prefilled with debt)
   const toggleClientSelected = (client: Client) => {
     setClientDrafts((prev) => {
       const existing = prev[client.id];
       const nextSelected = !existing?.selected;
-      let tAmt: number | '' = existing?.targetAmount ?? '';
-      let d1: number | '' = existing?.decade1 ?? '';
-      let d2: number | '' = existing?.decade2 ?? '';
-      let d3: number | '' = existing?.decade3 ?? '';
+      const d1 = existing?.decade1 ?? 0;
+      const d2 = existing?.decade2 ?? 0;
+      const d3 = existing?.decade3 ?? 0;
+      const rowSum = Math.round(((Number(d1) || 0) + (Number(d2) || 0) + (Number(d3) || 0)) * 100) / 100;
 
-      if (nextSelected && (tAmt === '' || Number(tAmt) <= 0) && client.currentDebt > 0) {
-        const debt = Math.round(client.currentDebt * 100) / 100;
-        const split = computeThreeSplit(debt);
-        tAmt = debt;
-        d1 = split.d1;
-        d2 = split.d2;
-        d3 = split.d3;
-      }
-
-      const nextDrafts: Record<string, ClientDraftRow> = {
+      return {
         ...prev,
         [client.id]: {
           selected: nextSelected,
-          targetAmount: tAmt,
+          targetAmount: rowSum,
           decade1: d1,
           decade2: d2,
           decade3: d3,
         },
       };
-      syncOverallFromDrafts(nextDrafts, true);
-      return nextDrafts;
-    });
-  };
-
-  const handleClientTotalChange = (client: Client, valStr: string) => {
-    const parsed: number | '' = valStr === '' ? '' : Math.max(0, parseFloat(valStr));
-    const num = parsed === '' ? 0 : parsed;
-    const split = computeThreeSplit(num);
-
-    setClientDrafts((prev) => {
-      const nextDrafts: Record<string, ClientDraftRow> = {
-        ...prev,
-        [client.id]: {
-          selected: num > 0 ? true : prev[client.id]?.selected || false,
-          targetAmount: parsed,
-          decade1: num > 0 ? split.d1 : '',
-          decade2: num > 0 ? split.d2 : '',
-          decade3: num > 0 ? split.d3 : '',
-        },
-      };
-      syncOverallFromDrafts(nextDrafts, true);
-      return nextDrafts;
     });
   };
 
   const handleClientDecadeChange = (client: Client, which: 1 | 2 | 3, valStr: string) => {
-    const parsed: number | '' = valStr === '' ? '' : Math.max(0, parseFloat(valStr));
+    const maxDebt = Math.round(Math.max(0, client.currentDebt || 0) * 100) / 100;
+
+    if (maxDebt <= 0) {
+      setDebtLimitWarning(
+        `"${client.name}" mijozining hozirgi qarzi 0 USD — qarz undirish summasi kiritib bo'lmaydi!`
+      );
+      return;
+    }
+
+    const rawParsed: number | '' =
+      valStr === ''
+        ? ''
+        : Math.max(0, Number.isNaN(parseFloat(valStr)) ? 0 : Math.round(parseFloat(valStr) * 100) / 100);
+
+    const cur: ClientDraftRow = clientDrafts[client.id] || {
+      selected: false,
+      targetAmount: 0,
+      decade1: 0,
+      decade2: 0,
+      decade3: 0,
+    };
+
+    const otherSum =
+      (which === 1 ? 0 : Number(cur.decade1) || 0) +
+      (which === 2 ? 0 : Number(cur.decade2) || 0) +
+      (which === 3 ? 0 : Number(cur.decade3) || 0);
+    const maxAllowed = Math.max(0, Math.round((maxDebt - otherSum) * 100) / 100);
+
+    let finalVal: number | '' = rawParsed;
+    if (rawParsed !== '' && rawParsed > maxAllowed) {
+      finalVal = maxAllowed;
+      setDebtLimitWarning(
+        `"${client.name}" mijozining 10 kunliklar yig'indisi hozirgi qarzidan (${formatMoney(maxDebt)}) oshib ketishi mumkin emas! Ushbu katak uchun maksimal ruxsat etilgan summa: ${maxAllowed} USD.`
+      );
+    } else {
+      setDebtLimitWarning(null);
+    }
+
     setClientDrafts((prev) => {
-      const cur: ClientDraftRow = prev[client.id] || {
-        selected: true,
-        targetAmount: '',
-        decade1: '',
-        decade2: '',
-        decade3: '',
+      const prevCur: ClientDraftRow = prev[client.id] || {
+        selected: false,
+        targetAmount: 0,
+        decade1: 0,
+        decade2: 0,
+        decade3: 0,
       };
-      const n1 = which === 1 ? (parsed === '' ? 0 : parsed) : Number(cur.decade1) || 0;
-      const n2 = which === 2 ? (parsed === '' ? 0 : parsed) : Number(cur.decade2) || 0;
-      const n3 = which === 3 ? (parsed === '' ? 0 : parsed) : Number(cur.decade3) || 0;
+      const n1 = which === 1 ? (finalVal === '' ? 0 : finalVal) : Number(prevCur.decade1) || 0;
+      const n2 = which === 2 ? (finalVal === '' ? 0 : finalVal) : Number(prevCur.decade2) || 0;
+      const n3 = which === 3 ? (finalVal === '' ? 0 : finalVal) : Number(prevCur.decade3) || 0;
       const rowSum = Math.round((n1 + n2 + n3) * 100) / 100;
 
-      const nextDrafts: Record<string, ClientDraftRow> = {
+      return {
         ...prev,
         [client.id]: {
-          selected: rowSum > 0 ? true : cur.selected,
-          targetAmount: rowSum > 0 ? rowSum : '',
-          decade1: which === 1 ? parsed : cur.decade1,
-          decade2: which === 2 ? parsed : cur.decade2,
-          decade3: which === 3 ? parsed : cur.decade3,
+          selected: rowSum > 0 ? true : prevCur.selected,
+          targetAmount: rowSum,
+          decade1: which === 1 ? finalVal : prevCur.decade1,
+          decade2: which === 2 ? finalVal : prevCur.decade2,
+          decade3: which === 3 ? finalVal : prevCur.decade3,
         },
       };
-      syncOverallFromDrafts(nextDrafts, true);
-      return nextDrafts;
+    });
+  };
+
+  const handleClientDecadeBlur = (client: Client, which: 1 | 2 | 3) => {
+    setClientDrafts((prev) => {
+      const cur = prev[client.id];
+      if (!cur) return prev;
+      const key = which === 1 ? 'decade1' : which === 2 ? 'decade2' : 'decade3';
+      if (cur[key] !== '') return prev;
+      return {
+        ...prev,
+        [client.id]: {
+          ...cur,
+          [key]: 0,
+        },
+      };
     });
   };
 
   const handleSelectAllDebtorsOneClick = () => {
-    const nextDrafts: Record<string, ClientDraftRow> = { ...clientDrafts };
-    allClients.forEach((c) => {
-      if (c.currentDebt > 0) {
-        const existing = nextDrafts[c.id];
-        const existingTot = Number(existing?.targetAmount) || 0;
-        const tAmt = existingTot > 0 ? existingTot : Math.round(c.currentDebt * 100) / 100;
-        const split = computeThreeSplit(tAmt);
-        nextDrafts[c.id] = {
-          selected: true,
-          targetAmount: tAmt,
-          decade1: Number(existing?.decade1) > 0 ? existing.decade1 : split.d1,
-          decade2: Number(existing?.decade2) > 0 ? existing.decade2 : split.d2,
-          decade3: Number(existing?.decade3) > 0 ? existing.decade3 : split.d3,
-        };
-      }
+    setClientDrafts((prev) => {
+      const nextDrafts: Record<string, ClientDraftRow> = { ...prev };
+      allClients.forEach((c) => {
+        if (c.currentDebt > 0) {
+          const existing = nextDrafts[c.id];
+          const d1 = existing?.decade1 ?? 0;
+          const d2 = existing?.decade2 ?? 0;
+          const d3 = existing?.decade3 ?? 0;
+          const rowSum = Math.round(((Number(d1) || 0) + (Number(d2) || 0) + (Number(d3) || 0)) * 100) / 100;
+          nextDrafts[c.id] = {
+            selected: true,
+            targetAmount: rowSum,
+            decade1: d1,
+            decade2: d2,
+            decade3: d3,
+          };
+        }
+      });
+      return nextDrafts;
     });
-    setClientDrafts(nextDrafts);
-    syncOverallFromDrafts(nextDrafts, true);
   };
 
   const handleClearSelectedClients = () => {
-    const nextDrafts: Record<string, ClientDraftRow> = {};
-    Object.entries(clientDrafts).forEach(([cId, row]) => {
-      nextDrafts[cId] = { ...row, selected: false };
+    setClientDrafts((prev) => {
+      const nextDrafts: Record<string, ClientDraftRow> = {};
+      Object.entries(prev).forEach(([cId, row]) => {
+        nextDrafts[cId] = {
+          selected: false,
+          targetAmount: 0,
+          decade1: 0,
+          decade2: 0,
+          decade3: 0,
+        };
+      });
+      return nextDrafts;
     });
-    setClientDrafts(nextDrafts);
   };
 
-  const handleEqualizeTopWithBottom = () => {
-    if (selectedClientsSummary.count === 0) return;
-    setTargetAmount(selectedClientsSummary.totalTarget);
-    setDecade1(selectedClientsSummary.totalD1);
-    setDecade2(selectedClientsSummary.totalD2);
-    setDecade3(selectedClientsSummary.totalD3);
+  const handleExportExcel = async () => {
+    setIsExportingExcel(true);
+    try {
+      const selectedForExport = allClients.filter((c) => {
+        const r = clientDrafts[c.id];
+        return r && r.selected;
+      });
+      const exportClientsSource =
+        selectedForExport.length > 0 ? selectedForExport : filteredClients;
+
+      let totalCol = 0;
+      let d1Col = 0;
+      let d2Col = 0;
+      let d3Col = 0;
+
+      const calcPct = (col: number, tar: number) =>
+        tar > 0 ? Math.min(100, Math.round((col / tar) * 1000) / 10) : 0;
+
+      const clientRows = exportClientsSource.map((c) => {
+        const row = clientDrafts[c.id];
+        const cD1 = Math.round((Number(row?.decade1) || 0) * 100) / 100;
+        const cD2 = Math.round((Number(row?.decade2) || 0) * 100) / 100;
+        const cD3 = Math.round((Number(row?.decade3) || 0) * 100) / 100;
+        const cTot = Math.round((cD1 + cD2 + cD3) * 100) / 100;
+        const prog = existingClientProgressMap.get(c.id) || {
+          collectedAmount: 0,
+          decade1Collected: 0,
+          decade2Collected: 0,
+          decade3Collected: 0,
+        };
+        totalCol += prog.collectedAmount;
+        d1Col += prog.decade1Collected;
+        d2Col += prog.decade2Collected;
+        d3Col += prog.decade3Collected;
+
+        return {
+          clientName: c.name,
+          clientCode: c.region || '',
+          clientPhone: c.phone || '',
+          currentDebt: Math.max(0, c.currentDebt || 0),
+          targetAmount: cTot,
+          collectedAmount: prog.collectedAmount,
+          percentage: calcPct(prog.collectedAmount, cTot),
+          decade1: {
+            target: cD1,
+            collected: prog.decade1Collected,
+            percentage: calcPct(prog.decade1Collected, cD1),
+          },
+          decade2: {
+            target: cD2,
+            collected: prog.decade2Collected,
+            percentage: calcPct(prog.decade2Collected, cD2),
+          },
+          decade3: {
+            target: cD3,
+            collected: prog.decade3Collected,
+            percentage: calcPct(prog.decade3Collected, cD3),
+          },
+        };
+      });
+
+      await exportMonthlyDebtPlanToExcel({
+        startDate,
+        endDate,
+        totalDays: Math.max(30, selectedDurationDays),
+        notes: notes.trim() || undefined,
+        overallTarget: autoTargetAmount,
+        overallCollected: Math.round(totalCol * 100) / 100,
+        overallRemaining: Math.max(0, Math.round((autoTargetAmount - totalCol) * 100) / 100),
+        overallPercentage: calcPct(totalCol, autoTargetAmount),
+        decades: [
+          {
+            label: '1-chi 10 kunlik',
+            dateRange: decadeDateRanges.d1Range,
+            target: autoDecade1,
+            collected: Math.round(d1Col * 100) / 100,
+            remaining: Math.max(0, Math.round((autoDecade1 - d1Col) * 100) / 100),
+            percentage: calcPct(d1Col, autoDecade1),
+          },
+          {
+            label: '2-chi 10 kunlik',
+            dateRange: decadeDateRanges.d2Range,
+            target: autoDecade2,
+            collected: Math.round(d2Col * 100) / 100,
+            remaining: Math.max(0, Math.round((autoDecade2 - d2Col) * 100) / 100),
+            percentage: calcPct(d2Col, autoDecade2),
+          },
+          {
+            label: '3-chi 10 kunlik',
+            dateRange: decadeDateRanges.d3Range,
+            target: autoDecade3,
+            collected: Math.round(d3Col * 100) / 100,
+            remaining: Math.max(0, Math.round((autoDecade3 - d3Col) * 100) / 100),
+            percentage: calcPct(d3Col, autoDecade3),
+          },
+        ],
+        clients: clientRows,
+      });
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
+  const handleDownloadExcelTemplate = async () => {
+    setErrorMsg(null);
+    setExcelImportErrors([]);
+    if (!startDate || !endDate || selectedDurationDays < 30) {
+      setErrorMsg(
+        "Excel shablonini yuklab olish uchun avval kamida 30 kunlik sana oralig'ini tanlang!"
+      );
+      return;
+    }
+
+    setIsDownloadingTemplate(true);
+    try {
+      // Include all debtor clients (plus any already selected), debtors sorted by debt desc
+      const templateClients = [...allClients]
+        .filter((c) => (c.currentDebt || 0) > 0 || clientDrafts[c.id]?.selected)
+        .sort((a, b) => (b.currentDebt || 0) - (a.currentDebt || 0))
+        .map((c) => {
+          const row = clientDrafts[c.id];
+          return {
+            clientName: c.name,
+            currentDebt: Math.max(0, c.currentDebt || 0),
+            decade1: row?.selected ? Number(row.decade1) || 0 : 0,
+            decade2: row?.selected ? Number(row.decade2) || 0 : 0,
+            decade3: row?.selected ? Number(row.decade3) || 0 : 0,
+          };
+        });
+
+      await exportMonthlyDebtPlanTemplateToExcel({
+        startDate,
+        endDate,
+        totalDays: Math.max(30, selectedDurationDays),
+        d1Range: decadeDateRanges.d1Range,
+        d2Range: decadeDateRanges.d2Range,
+        d3Range: decadeDateRanges.d3Range,
+        clients: templateClients,
+      });
+    } finally {
+      setIsDownloadingTemplate(false);
+    }
+  };
+
+  const handleUploadExcelFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setErrorMsg(null);
+    setDebtLimitWarning(null);
+    setExcelImportSuccess(null);
+    setExcelImportErrors([]);
+
+    if (!startDate || !endDate || selectedDurationDays < 30) {
+      setErrorMsg(
+        "Excel faylni yuklashdan oldin kamida 30 kunlik sana oralig'ini (boshlanish va tugash sanasi) tanlang!"
+      );
+      return;
+    }
+
+    setIsImportingExcel(true);
+    try {
+      const result = await parseMonthlyDebtPlanExcel(file, allClients);
+      if (result.errors.length > 0) {
+        setExcelImportErrors(result.errors);
+        return;
+      }
+
+      const nextDrafts: Record<string, ClientDraftRow> = {};
+      allClients.forEach((c) => {
+        nextDrafts[c.id] = {
+          selected: false,
+          targetAmount: 0,
+          decade1: 0,
+          decade2: 0,
+          decade3: 0,
+        };
+      });
+
+      result.validRows.forEach((vr) => {
+        nextDrafts[vr.clientId] = {
+          selected: true,
+          targetAmount: vr.targetAmount,
+          decade1: vr.decade1,
+          decade2: vr.decade2,
+          decade3: vr.decade3,
+        };
+      });
+
+      setClientDrafts(nextDrafts);
+      setClientFilter('selected');
+      setExcelImportSuccess(
+        `Excel fayldan ${result.validRows.length} ta mijoz muvaffaqiyatli yuklandi (${result.skippedEmptyCount} ta bo'sh mijoz avtomatik o'tkazib yuborildi). Ma'lumotlarni tekshirib, "Rejani saqlash" tugmasini bosing.`
+      );
+    } finally {
+      setIsImportingExcel(false);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -576,27 +672,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
       return;
     }
 
-    const d1 = typeof decade1 === 'number' ? decade1 : Number(decade1) || 0;
-    const d2 = typeof decade2 === 'number' ? decade2 : Number(decade2) || 0;
-    const d3 = typeof decade3 === 'number' ? decade3 : Number(decade3) || 0;
-
-    if (d1 <= 0 || d2 <= 0 || d3 <= 0) {
-      setErrorMsg(
-        "Har bir 10 kunlik (1-chi, 2-chi va 3-chi 10 kunlik) uchun qancha pul tushishi kerakligini 0 dan katta qiymatda belgilang!"
-      );
-      return;
-    }
-
-    const numAmt = typeof targetAmount === 'number' ? targetAmount : Number(targetAmount) || 0;
-    const decadesSum = Math.round((d1 + d2 + d3) * 100) / 100;
-    const finalTargetAmount = numAmt > 0 ? numAmt : decadesSum;
-
-    if (finalTargetAmount <= 0) {
-      setErrorMsg('Iltimos, umumiy 30 kunlik reja summasini (USD) kiriting!');
-      return;
-    }
-
-    // Build clientPlans list from selected rows
+    // Build clientPlans list from selected rows with total > 0, strictly enforcing <= currentDebt
     const clientPlans: MonthlyPlanClientItem[] = [];
     for (const c of allClients) {
       const row = clientDrafts[c.id];
@@ -604,11 +680,14 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
       const cD1 = Math.round((Number(row.decade1) || 0) * 100) / 100;
       const cD2 = Math.round((Number(row.decade2) || 0) * 100) / 100;
       const cD3 = Math.round((Number(row.decade3) || 0) * 100) / 100;
-      const cTot = Math.round((Number(row.targetAmount) || cD1 + cD2 + cD3) * 100) / 100;
+      const cTot = Math.round((cD1 + cD2 + cD3) * 100) / 100;
 
-      if (cTot <= 0) {
+      if (cTot <= 0) continue;
+
+      const maxDebt = Math.round(Math.max(0, c.currentDebt || 0) * 100) / 100;
+      if (cTot > maxDebt + 0.01) {
         setErrorMsg(
-          `Tanlangan mijoz "${c.name}" uchun unishi mumkin bo'lgan summani kiriting yoki tanlovdan olib tashlang!`
+          `"${c.name}" mijozining jami reja summasi (${cTot} USD) hozirgi qarzidan (${maxDebt} USD) oshib ketgan! Iltimos, hozirgi qarzdan oshirmay kiriting.`
         );
         return;
       }
@@ -618,7 +697,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
         clientName: c.name,
         clientCode: c.region || '',
         clientPhone: c.phone,
-        initialDebt: Math.max(0, c.currentDebt || 0),
+        initialDebt: maxDebt,
         targetAmount: cTot,
         decade1: cD1,
         decade2: cD2,
@@ -626,29 +705,9 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
       });
     }
 
-    if (clientPlans.length === 0) {
+    if (clientPlans.length === 0 || autoTargetAmount <= 0) {
       setErrorMsg(
-        "Iltimos, pastdagi jadvaldan kamida bitta mijozni tanlab, uning umumiy va 10 kunlik undiruv rejasini kiriting!"
-      );
-      return;
-    }
-
-    // Enforce: Top plan amounts MUST BE <= Bottom selected clients sum
-    const botTotal = selectedClientsSummary.totalTarget;
-    const botD1 = selectedClientsSummary.totalD1;
-    const botD2 = selectedClientsSummary.totalD2;
-    const botD3 = selectedClientsSummary.totalD3;
-
-    if (finalTargetAmount > botTotal + 0.01) {
-      setErrorMsg(
-        `Xatolik: Eng avvalgi rejaga undirish muddat oralig'idagi umumiy summa (${formatMoney(finalTargetAmount)}) pastda mijozlarda yig'ilgan summadan (${formatMoney(botTotal)}) katta bo'lishi mumkin emas! U mijozlar yig'indisi bilan teng yoki pastroq bo'lishi shart.`
-      );
-      return;
-    }
-
-    if (d1 > botD1 + 0.01 || d2 > botD2 + 0.01 || d3 > botD3 + 0.01) {
-      setErrorMsg(
-        `Xatolik: Yuqoridagi 10 kunliklar summasi (1-o'n kunlik: ${formatMoney(d1)}, 2-o'n kunlik: ${formatMoney(d2)}, 3-o'n kunlik: ${formatMoney(d3)}) pastda mijozlarda yig'ilgan 10 kunliklar summasidan (${formatMoney(botD1)}, ${formatMoney(botD2)}, ${formatMoney(botD3)}) katta bo'lishi mumkin emas! Teng yoki pastroq bo'lishi kerak.`
+        "Iltimos, pastdagi jadvaldan kamida bitta mijoz uchun 10 kunlik undiruv summasini 0 dan katta qiymatda kiriting!"
       );
       return;
     }
@@ -661,11 +720,11 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
     }
 
     onSavePlan(
-      [{ currency: 'USD', targetAmount: finalTargetAmount }],
+      [{ currency: 'USD', targetAmount: autoTargetAmount }],
       {
-        decade1: Math.round(d1 * 100) / 100,
-        decade2: Math.round(d2 * 100) / 100,
-        decade3: Math.round(d3 * 100) / 100,
+        decade1: autoDecade1,
+        decade2: autoDecade2,
+        decade3: autoDecade3,
       },
       clientPlans,
       startDate,
@@ -677,8 +736,8 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-6xl bg-white rounded-3xl shadow-2xl border border-rose-200 overflow-hidden flex flex-col max-h-[95vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-3 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
+      <div className="relative w-[98vw] max-w-[98vw] h-[95vh] max-h-[96vh] bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-rose-200 overflow-hidden flex flex-col">
         {/* Header */}
         <div className="px-5 py-4 bg-gradient-to-r from-rose-800 via-rose-700 to-rose-900 text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
@@ -694,17 +753,31 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
               <p className="text-[11px] text-rose-100/90 mt-0.5">
                 {isEditingExisting
                   ? `Faol muddat: ${existingPlan?.startDate} — ${existingPlan?.endDate} (Yangi reja ochish bloklangan, faqat tahrirlash mumkin)`
-                  : 'Reja summasi pastda mijozlarda yig‘ilgan summa bilan teng yoki pastroq bo‘lishi shart'}
+                  : 'Umumiy va 3 ta 10 kunlik summalar pastdagi mijozlar kiritilganda avtomatik hisoblanadi'}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer min-h-[36px] min-w-[36px]"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              disabled={isExportingExcel}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition cursor-pointer min-h-[36px] disabled:opacity-60"
+              title="Rejani Excel (.xlsx) formatida yuklab olish"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span className="hidden sm:inline">
+                {isExportingExcel ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer min-h-[36px] min-w-[36px]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Form Body */}
@@ -820,214 +893,205 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* 2-QISM (ENG AVVALGI REJAGA UNDIRISH SUMMASI VA 10 KUNLIKLAR) */}
+            {/* EXCEL ORQALI TAYYOR YUKLASH PANELI (Sana tanlangach avtomatik 1, 2 va 3-chi 10 kunliklar bilan tayyor) */}
+            <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-950">
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>Excel (.xlsx) orqali 1 oylik rejani tayyor yuklash</span>
+                  </div>
+                  <p className="text-[11px] text-emerald-800/90 leading-relaxed">
+                    Avval tepadagi sana oralig&apos;ini tanlang, so&apos;ng tizim chiqarib beradigan Excel shablonini
+                    (1, 2 va 3-chi 10 kunlik sanalari bilan tayyor) yuklab olib, faqat kerakli mijozlarning{' '}
+                    <strong>Reja (USD)</strong> kataklarini to&apos;ldirib qayta yuklang. Bo&apos;sh mijozlar
+                    avtomatik rejaga kirmaydi.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleDownloadExcelTemplate}
+                    disabled={isDownloadingTemplate || selectedDurationDays < 30}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold shadow-2xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Tanlangan sana oralig'i va 3 ta 10 kunlik bilan tayyor Excel shablonini yuklab olish"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>
+                      {isDownloadingTemplate
+                        ? 'Tayyorlanmoqda...'
+                        : '1. Excel shablonni yuklab olish'}
+                    </span>
+                  </button>
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    onChange={handleUploadExcelFile}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isImportingExcel || selectedDurationDays < 30}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="To'ldirilgan Excel (.xlsx) faylni tekshirib rejaga yuklash"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {isImportingExcel ? 'Tekshirilmoqda...' : '2. Exceldan yuklash (.xlsx)'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {excelImportSuccess && (
+                <div className="p-2.5 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-950 text-xs font-bold flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <span>{excelImportSuccess}</span>
+                </div>
+              )}
+
+              {excelImportErrors.length > 0 && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs space-y-1">
+                  <div className="flex items-center gap-1.5 font-extrabold text-rose-800">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>
+                      Excel faylda quyidagi xatoliklar aniqlandi ({excelImportErrors.length} ta) —
+                      tuzatib qayta yuklang:
+                    </span>
+                  </div>
+                  <ul className="list-disc pl-5 space-y-0.5 text-[11px] font-semibold max-h-36 overflow-y-auto">
+                    {excelImportErrors.map((err, idx) => (
+                      <li key={idx}>{err}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            {/* 2-QISM (AVTOMATIK TO'LDIRILADIGAN KULRANG MAYDONLAR — O'ZGARTIRILMAYDI) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-2 border-t border-neutral-200">
-              {/* Umumiy 30 kunlik reja */}
-              <div className="lg:col-span-5 p-4 rounded-2xl bg-rose-50/60 border border-rose-200/90 space-y-2.5">
+              {/* Umumiy 30 kunlik reja (Kulrang, faqat o'qish, pastdan avtomatik) */}
+              <div className="lg:col-span-5 p-4 rounded-2xl bg-neutral-100/90 border border-neutral-300 space-y-2.5">
                 <div className="flex items-center justify-between text-xs flex-wrap gap-1">
-                  <span className="font-semibold text-neutral-700">
-                    Pastdagi mijozlar yig'indisi (Max chegara):
+                  <span className="font-bold text-neutral-700 flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-neutral-500" />
+                    2. Umumiy 30 kunlik reja (Avtomatik)
                   </span>
-                  <span className="font-extrabold font-mono text-emerald-800 text-sm">
-                    {formatMoney(selectedClientsSummary.totalTarget)}
+                  <span className="text-[10.5px] font-semibold text-neutral-500 bg-neutral-200/80 px-2 py-0.5 rounded-md">
+                    O&apos;zgartirilmaydi
                   </span>
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1 flex-wrap gap-1">
-                    <label className="block text-xs font-bold text-neutral-900">
-                      2. Rejaga undirish umumiy summasi (USD){' '}
-                      <span className="text-rose-600">*</span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={handleEqualizeTopWithBottom}
-                      className="text-[11px] font-bold text-rose-700 hover:text-rose-900 underline cursor-pointer"
-                    >
-                      Mijozlar yig'indisiga tenglash ({formatMoney(selectedClientsSummary.totalTarget)})
-                    </button>
-                  </div>
                   <div className="relative">
                     <input
                       type="number"
-                      min="0.01"
-                      max={selectedClientsSummary.totalTarget > 0 ? selectedClientsSummary.totalTarget : undefined}
-                      step="any"
-                      value={targetAmount}
-                      onChange={(e) => handleTotalAmountChange(e.target.value)}
-                      placeholder="Masalan: 15000"
-                      className={`w-full px-3.5 py-2.5 rounded-xl border text-neutral-900 text-sm sm:text-base font-bold font-mono focus:outline-rose-600 bg-white tabular-nums pr-16 ${
-                        topVsBottomValidation.isTotalExceeding
-                          ? 'border-rose-500 ring-2 ring-rose-200'
-                          : 'border-neutral-300'
-                      }`}
-                      required
+                      value={autoTargetAmount}
+                      readOnly
+                      disabled
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-neutral-200/80 text-neutral-700 text-sm sm:text-base font-bold font-mono tabular-nums pr-16 cursor-not-allowed select-none"
                     />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold font-mono text-rose-800 bg-rose-100 px-2 py-0.5 rounded-md">
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold font-mono text-neutral-600 bg-neutral-300/80 px-2 py-0.5 rounded-md">
                       USD
                     </span>
                   </div>
-                  <p className="text-[11px] text-neutral-600 mt-1.5 leading-relaxed">
-                    * Ushbu summa pastda tanlangan mijozlarda yig'ilgan summaga (
-                    <strong>{formatMoney(selectedClientsSummary.totalTarget)}</strong>){' '}
-                    <strong>teng yoki pastroq</strong> bo'lishi shart!
+                  <p className="text-[11px] text-neutral-500 mt-1.5 leading-relaxed">
+                    Pastdagi mijozlarning 3 ta 10 kunlik summalari yig&apos;indisidan avtomatik to&apos;ldiriladi (Jami qarzdorlik: <strong className="font-mono text-neutral-700">{formatMoney(currentExistingTotalDebt)}</strong>).
                   </p>
                 </div>
               </div>
 
-              {/* 1-chi, 2-chi va 3-chi 10 kunliklar */}
-              <div className="lg:col-span-7 p-4 rounded-2xl bg-indigo-50/50 border border-indigo-200/90 space-y-2.5">
+              {/* 1-chi, 2-chi va 3-chi 10 kunliklar (Kulrang, faqat o'qish, pastdan avtomatik) */}
+              <div className="lg:col-span-7 p-4 rounded-2xl bg-neutral-100/90 border border-neutral-300 space-y-2.5">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-indigo-700" />
-                    <h3 className="text-xs sm:text-sm font-bold text-neutral-900 uppercase tracking-wide">
-                      10 kunliklar bo'yicha reja summasi (Mijozlar yig'indisiga teng yoki pastroq)
+                    <Sparkles className="w-4 h-4 text-neutral-500" />
+                    <h3 className="text-xs sm:text-sm font-bold text-neutral-700 uppercase tracking-wide">
+                      3 ta 10 kunlik reja (Pastdan avtomatik)
                     </h3>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const total =
-                        typeof targetAmount === 'number'
-                          ? targetAmount
-                          : Number(targetAmount) || selectedClientsSummary.totalTarget || 0;
-                      if (total > 0) splitIntoThreeDecades(total);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-900 border border-indigo-300 text-[11px] font-bold cursor-pointer transition"
-                  >
-                    Teng 3 ga taqsimlash
-                  </button>
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-neutral-500 bg-neutral-200/80 px-2 py-0.5 rounded-md">
+                    <Lock className="w-3 h-3" />
+                    Avtomatik hisoblanadi
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {/* 1-chi 10 kunlik */}
-                  <div className="p-2.5 rounded-xl bg-white border border-indigo-200/80 shadow-2xs space-y-1">
+                  <div className="p-2.5 rounded-xl bg-neutral-200/60 border border-neutral-300 space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-indigo-950">
-                        1-chi 10 kunlik <span className="text-rose-600">*</span>
+                      <span className="text-xs font-extrabold text-neutral-700">
+                        1-chi 10 kunlik
                       </span>
                     </div>
-                    <p className="text-[10px] font-mono text-neutral-500">
-                      Max (Mijozlar): <strong>{formatMoney(selectedClientsSummary.totalD1)}</strong>
+                    <p className="text-[10px] font-mono text-neutral-500 truncate">
+                      {decadeDateRanges.d1Range}
                     </p>
                     <div className="relative">
                       <input
                         type="number"
-                        min="0.01"
-                        step="any"
-                        value={decade1}
-                        onChange={(e) => handleDecadeChange(1, e.target.value)}
-                        placeholder="5000"
-                        className={`w-full px-2.5 py-1.5 rounded-lg border text-neutral-900 text-xs sm:text-sm font-bold font-mono focus:outline-indigo-600 bg-white pr-10 ${
-                          topVsBottomValidation.isD1Exceeding
-                            ? 'border-rose-500 ring-1 ring-rose-300'
-                            : 'border-neutral-300'
-                        }`}
-                        required
+                        value={autoDecade1}
+                        readOnly
+                        disabled
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-neutral-200/90 text-neutral-700 text-xs sm:text-sm font-bold font-mono pr-10 cursor-not-allowed select-none"
                       />
-                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold font-mono text-indigo-800">
+                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold font-mono text-neutral-500">
                         USD
                       </span>
                     </div>
                   </div>
 
                   {/* 2-chi 10 kunlik */}
-                  <div className="p-2.5 rounded-xl bg-white border border-indigo-200/80 shadow-2xs space-y-1">
+                  <div className="p-2.5 rounded-xl bg-neutral-200/60 border border-neutral-300 space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-indigo-950">
-                        2-chi 10 kunlik <span className="text-rose-600">*</span>
+                      <span className="text-xs font-extrabold text-neutral-700">
+                        2-chi 10 kunlik
                       </span>
                     </div>
-                    <p className="text-[10px] font-mono text-neutral-500">
-                      Max (Mijozlar): <strong>{formatMoney(selectedClientsSummary.totalD2)}</strong>
+                    <p className="text-[10px] font-mono text-neutral-500 truncate">
+                      {decadeDateRanges.d2Range}
                     </p>
                     <div className="relative">
                       <input
                         type="number"
-                        min="0.01"
-                        step="any"
-                        value={decade2}
-                        onChange={(e) => handleDecadeChange(2, e.target.value)}
-                        placeholder="5000"
-                        className={`w-full px-2.5 py-1.5 rounded-lg border text-neutral-900 text-xs sm:text-sm font-bold font-mono focus:outline-indigo-600 bg-white pr-10 ${
-                          topVsBottomValidation.isD2Exceeding
-                            ? 'border-rose-500 ring-1 ring-rose-300'
-                            : 'border-neutral-300'
-                        }`}
-                        required
+                        value={autoDecade2}
+                        readOnly
+                        disabled
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-neutral-200/90 text-neutral-700 text-xs sm:text-sm font-bold font-mono pr-10 cursor-not-allowed select-none"
                       />
-                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold font-mono text-indigo-800">
+                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold font-mono text-neutral-500">
                         USD
                       </span>
                     </div>
                   </div>
 
                   {/* 3-chi 10 kunlik */}
-                  <div className="p-2.5 rounded-xl bg-white border border-indigo-200/80 shadow-2xs space-y-1">
+                  <div className="p-2.5 rounded-xl bg-neutral-200/60 border border-neutral-300 space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-indigo-950">
-                        3-chi 10 kunlik <span className="text-rose-600">*</span>
+                      <span className="text-xs font-extrabold text-neutral-700">
+                        3-chi 10 kunlik
                       </span>
                     </div>
-                    <p className="text-[10px] font-mono text-neutral-500">
-                      Max (Mijozlar): <strong>{formatMoney(selectedClientsSummary.totalD3)}</strong>
+                    <p className="text-[10px] font-mono text-neutral-500 truncate">
+                      {decadeDateRanges.d3Range}
                     </p>
                     <div className="relative">
                       <input
                         type="number"
-                        min="0.01"
-                        step="any"
-                        value={decade3}
-                        onChange={(e) => handleDecadeChange(3, e.target.value)}
-                        placeholder="5000"
-                        className={`w-full px-2.5 py-1.5 rounded-lg border text-neutral-900 text-xs sm:text-sm font-bold font-mono focus:outline-indigo-600 bg-white pr-10 ${
-                          topVsBottomValidation.isD3Exceeding
-                            ? 'border-rose-500 ring-1 ring-rose-300'
-                            : 'border-neutral-300'
-                        }`}
-                        required
+                        value={autoDecade3}
+                        readOnly
+                        disabled
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-neutral-200/90 text-neutral-700 text-xs sm:text-sm font-bold font-mono pr-10 cursor-not-allowed select-none"
                       />
-                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold font-mono text-indigo-800">
+                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold font-mono text-neutral-500">
                         USD
                       </span>
                     </div>
                   </div>
-                </div>
-
-                {/* Live Validation Comparison Banner */}
-                <div
-                  className={`p-2.5 rounded-xl border text-xs flex items-center justify-between flex-wrap gap-2 ${
-                    topVsBottomValidation.isValid
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                      : 'bg-rose-50 border-rose-300 text-rose-900'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold">
-                    <Scale className="w-4 h-4 shrink-0" />
-                    {topVsBottomValidation.isValid ? (
-                      <span>
-                        To'g'ri: Reja summasi ({formatMoney(topVsBottomValidation.topTotal)}) pastda
-                        mijozlarda yig'ilgan summaga ({formatMoney(topVsBottomValidation.botTotal)})
-                        teng yoki pastroq.
-                      </span>
-                    ) : (
-                      <span>
-                        Diqqat: Reja summasi ({formatMoney(topVsBottomValidation.topTotal)}) pastda
-                        mijozlarda yig'ilgan summadan ({formatMoney(topVsBottomValidation.botTotal)})
-                        oshib ketmasligi shart!
-                      </span>
-                    )}
-                  </div>
-                  {!topVsBottomValidation.isValid && selectedClientsSummary.count > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleEqualizeTopWithBottom}
-                      className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold cursor-pointer transition"
-                    >
-                      Mijozlar yig'indisiga tenglashtirish
-                    </button>
-                  )}
                 </div>
               </div>
             </div>
@@ -1119,9 +1183,16 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
               </div>
             </div>
 
+            {debtLimitWarning && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>{debtLimitWarning}</span>
+              </div>
+            )}
+
             {/* One-Pass Interactive Clients Table with 4 Percentages per Client */}
             <div className="bg-white rounded-2xl border border-neutral-200 overflow-hidden shadow-2xs">
-              <StickyTableWrapper maxHeightClassName="max-h-80">
+              <StickyTableWrapper maxHeightClassName="max-h-[52vh]">
                 <table className="w-full text-left border-collapse min-w-[880px]">
                   <thead className="bg-neutral-100 text-neutral-700 text-[11px] font-bold uppercase sticky top-0 z-20 border-b border-neutral-200">
                     <tr>
@@ -1153,16 +1224,16 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
                       filteredClients.map((client) => {
                         const row = clientDrafts[client.id] || {
                           selected: false,
-                          targetAmount: '',
-                          decade1: '',
-                          decade2: '',
-                          decade3: '',
+                          targetAmount: 0,
+                          decade1: 0,
+                          decade2: 0,
+                          decade3: 0,
                         };
 
-                        const rowTot = Number(row.targetAmount) || 0;
                         const rowD1 = Number(row.decade1) || 0;
                         const rowD2 = Number(row.decade2) || 0;
                         const rowD3 = Number(row.decade3) || 0;
+                        const rowTot = Math.round((rowD1 + rowD2 + rowD3) * 100) / 100;
 
                         const existingProg = existingClientProgressMap.get(client.id) || {
                           collectedAmount: 0,
@@ -1249,21 +1320,20 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
                               {client.currentDebt > 0 ? formatMoney(client.currentDebt) : '0 $'}
                             </td>
 
-                            {/* 1) Umumiy reja va foizi */}
-                            <td className="py-2 px-2.5 bg-rose-50/20">
-                              <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={row.targetAmount}
-                                onChange={(e) => handleClientTotalChange(client, e.target.value)}
-                                placeholder="Umumiy..."
-                                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold focus:outline-emerald-600 ${
-                                  row.selected
-                                    ? 'border-emerald-400 bg-white text-neutral-900'
-                                    : 'border-neutral-200 bg-neutral-50 text-neutral-700'
-                                }`}
-                              />
+                            {/* 1) Umumiy reja (3 ta 10 kunlik yig'indisidan avtomatik, kulrang) */}
+                            <td className="py-2 px-2.5 bg-neutral-100/70">
+                              <div className="relative">
+                                <input
+                                  type="number"
+                                  value={rowTot}
+                                  readOnly
+                                  disabled
+                                  className="w-full px-2.5 py-1.5 pr-10 rounded-lg border border-neutral-300 bg-neutral-200/80 text-neutral-700 text-xs font-mono font-bold cursor-not-allowed select-none"
+                                />
+                                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold font-mono text-neutral-500">
+                                  USD
+                                </span>
+                              </div>
                               {row.selected && (
                                 <div className="flex items-center justify-between text-[10px] font-mono mt-1 px-0.5">
                                   <span className="text-rose-800 font-bold">
@@ -1276,83 +1346,141 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
                               )}
                             </td>
 
-                            {/* 2) 1-chi 10 kunlik va foizi */}
-                            <td className="py-2 px-2.5 bg-indigo-50/15">
-                              <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={row.decade1}
-                                onChange={(e) =>
-                                  handleClientDecadeChange(client, 1, e.target.value)
-                                }
-                                placeholder="1-o'n kun..."
-                                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono font-semibold focus:outline-indigo-600 ${
-                                  row.selected
-                                    ? 'border-indigo-300 bg-white text-indigo-950'
-                                    : 'border-neutral-200 bg-neutral-50 text-neutral-600'
-                                }`}
-                              />
-                              {row.selected && (
-                                <div className="flex items-center justify-between text-[10px] font-mono mt-1 px-0.5">
-                                  <span className="text-indigo-800 font-bold">
-                                    1-o'n kunlik: {d1ExecPct}%
-                                  </span>
-                                </div>
-                              )}
-                            </td>
+                            {/* 2) 1-chi 10 kunlik va foizi (0 dan boshlanadi, faqat USD, qarzdan oshmaydi) */}
+                            {(() => {
+                              const maxDebt = Math.round(Math.max(0, client.currentDebt || 0) * 100) / 100;
+                              const maxD1 = Math.max(0, Math.round((maxDebt - rowD2 - rowD3) * 100) / 100);
+                              const maxD2 = Math.max(0, Math.round((maxDebt - rowD1 - rowD3) * 100) / 100);
+                              const maxD3 = Math.max(0, Math.round((maxDebt - rowD1 - rowD2) * 100) / 100);
+                              const isZeroDebt = maxDebt <= 0;
 
-                            {/* 3) 2-chi 10 kunlik va foizi */}
-                            <td className="py-2 px-2.5 bg-indigo-50/15">
-                              <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={row.decade2}
-                                onChange={(e) =>
-                                  handleClientDecadeChange(client, 2, e.target.value)
-                                }
-                                placeholder="2-o'n kun..."
-                                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono font-semibold focus:outline-indigo-600 ${
-                                  row.selected
-                                    ? 'border-indigo-300 bg-white text-indigo-950'
-                                    : 'border-neutral-200 bg-neutral-50 text-neutral-600'
-                                }`}
-                              />
-                              {row.selected && (
-                                <div className="flex items-center justify-between text-[10px] font-mono mt-1 px-0.5">
-                                  <span className="text-indigo-800 font-bold">
-                                    2-o'n kunlik: {d2ExecPct}%
-                                  </span>
-                                </div>
-                              )}
-                            </td>
+                              return (
+                                <>
+                                  <td className="py-2 px-2.5 bg-indigo-50/15">
+                                    <div className="relative">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max={maxD1}
+                                        step="any"
+                                        disabled={isZeroDebt}
+                                        value={row.decade1}
+                                        onFocus={(e) => e.currentTarget.select()}
+                                        onBlur={() => handleClientDecadeBlur(client, 1)}
+                                        onChange={(e) =>
+                                          handleClientDecadeChange(client, 1, e.target.value)
+                                        }
+                                        placeholder="0"
+                                        title={
+                                          isZeroDebt
+                                            ? "Hozirgi qarzi 0 USD"
+                                            : `Maksimal: ${maxD1} USD`
+                                        }
+                                        className={`w-full px-2.5 py-1.5 pr-10 rounded-lg border text-xs font-mono font-semibold focus:outline-indigo-600 ${
+                                          isZeroDebt
+                                            ? 'border-neutral-200 bg-neutral-100 text-neutral-400 cursor-not-allowed'
+                                            : row.selected
+                                              ? 'border-indigo-300 bg-white text-indigo-950'
+                                              : 'border-neutral-200 bg-white text-neutral-700'
+                                        }`}
+                                      />
+                                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold font-mono text-neutral-400 pointer-events-none">
+                                        USD
+                                      </span>
+                                    </div>
+                                    {row.selected && (
+                                      <div className="flex items-center justify-between text-[10px] font-mono mt-1 px-0.5">
+                                        <span className="text-indigo-800 font-bold">
+                                          1-o&apos;n kunlik: {d1ExecPct}%
+                                        </span>
+                                      </div>
+                                    )}
+                                  </td>
 
-                            {/* 4) 3-chi 10 kunlik va foizi */}
-                            <td className="py-2 px-2.5 bg-indigo-50/15">
-                              <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={row.decade3}
-                                onChange={(e) =>
-                                  handleClientDecadeChange(client, 3, e.target.value)
-                                }
-                                placeholder="3-o'n kun..."
-                                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono font-semibold focus:outline-indigo-600 ${
-                                  row.selected
-                                    ? 'border-indigo-300 bg-white text-indigo-950'
-                                    : 'border-neutral-200 bg-neutral-50 text-neutral-600'
-                                }`}
-                              />
-                              {row.selected && (
-                                <div className="flex items-center justify-between text-[10px] font-mono mt-1 px-0.5">
-                                  <span className="text-indigo-800 font-bold">
-                                    3-o'n kunlik: {d3ExecPct}%
-                                  </span>
-                                </div>
-                              )}
-                            </td>
+                                  <td className="py-2 px-2.5 bg-indigo-50/15">
+                                    <div className="relative">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max={maxD2}
+                                        step="any"
+                                        disabled={isZeroDebt}
+                                        value={row.decade2}
+                                        onFocus={(e) => e.currentTarget.select()}
+                                        onBlur={() => handleClientDecadeBlur(client, 2)}
+                                        onChange={(e) =>
+                                          handleClientDecadeChange(client, 2, e.target.value)
+                                        }
+                                        placeholder="0"
+                                        title={
+                                          isZeroDebt
+                                            ? "Hozirgi qarzi 0 USD"
+                                            : `Maksimal: ${maxD2} USD`
+                                        }
+                                        className={`w-full px-2.5 py-1.5 pr-10 rounded-lg border text-xs font-mono font-semibold focus:outline-indigo-600 ${
+                                          isZeroDebt
+                                            ? 'border-neutral-200 bg-neutral-100 text-neutral-400 cursor-not-allowed'
+                                            : row.selected
+                                              ? 'border-indigo-300 bg-white text-indigo-950'
+                                              : 'border-neutral-200 bg-white text-neutral-700'
+                                        }`}
+                                      />
+                                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold font-mono text-neutral-400 pointer-events-none">
+                                        USD
+                                      </span>
+                                    </div>
+                                    {row.selected && (
+                                      <div className="flex items-center justify-between text-[10px] font-mono mt-1 px-0.5">
+                                        <span className="text-indigo-800 font-bold">
+                                          2-o&apos;n kunlik: {d2ExecPct}%
+                                        </span>
+                                      </div>
+                                    )}
+                                  </td>
+
+                                  <td className="py-2 px-2.5 bg-indigo-50/15">
+                                    <div className="relative">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max={maxD3}
+                                        step="any"
+                                        disabled={isZeroDebt}
+                                        value={row.decade3}
+                                        onFocus={(e) => e.currentTarget.select()}
+                                        onBlur={() => handleClientDecadeBlur(client, 3)}
+                                        onChange={(e) =>
+                                          handleClientDecadeChange(client, 3, e.target.value)
+                                        }
+                                        placeholder="0"
+                                        title={
+                                          isZeroDebt
+                                            ? "Hozirgi qarzi 0 USD"
+                                            : `Maksimal: ${maxD3} USD`
+                                        }
+                                        className={`w-full px-2.5 py-1.5 pr-10 rounded-lg border text-xs font-mono font-semibold focus:outline-indigo-600 ${
+                                          isZeroDebt
+                                            ? 'border-neutral-200 bg-neutral-100 text-neutral-400 cursor-not-allowed'
+                                            : row.selected
+                                              ? 'border-indigo-300 bg-white text-indigo-950'
+                                              : 'border-neutral-200 bg-white text-neutral-700'
+                                        }`}
+                                      />
+                                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold font-mono text-neutral-400 pointer-events-none">
+                                        USD
+                                      </span>
+                                    </div>
+                                    {row.selected && (
+                                      <div className="flex items-center justify-between text-[10px] font-mono mt-1 px-0.5">
+                                        <span className="text-indigo-800 font-bold">
+                                          3-o&apos;n kunlik: {d3ExecPct}%
+                                        </span>
+                                      </div>
+                                    )}
+                                  </td>
+                                </>
+                              );
+                            })()}
                           </tr>
                         );
                       })

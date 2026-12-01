@@ -24,6 +24,11 @@ interface SharedStateStore {
   warehouseProducts: Record<string, any>;
   monthlyPlans: Record<string, any>;
   systemLogs: Record<string, any>;
+  agentMonthlyPlanPermission?: {
+    enabled: boolean;
+    updatedAt: string;
+    updatedBy: string;
+  };
   deletedClientIds: string[];
   deletedWarehouseIds: string[];
   deletedPlanIds: string[];
@@ -82,6 +87,14 @@ function loadState(): SharedStateStore {
         warehouseProducts: parsed.warehouseProducts || {},
         monthlyPlans: parsed.monthlyPlans || {},
         systemLogs: parsed.systemLogs || {},
+        agentMonthlyPlanPermission:
+          parsed.agentMonthlyPlanPermission && typeof parsed.agentMonthlyPlanPermission === 'object'
+            ? {
+                enabled: Boolean(parsed.agentMonthlyPlanPermission.enabled),
+                updatedAt: String(parsed.agentMonthlyPlanPermission.updatedAt || ''),
+                updatedBy: String(parsed.agentMonthlyPlanPermission.updatedBy || ''),
+              }
+            : undefined,
         deletedClientIds: Array.isArray(parsed.deletedClientIds) ? parsed.deletedClientIds : [],
         deletedWarehouseIds: Array.isArray(parsed.deletedWarehouseIds)
           ? parsed.deletedWarehouseIds
@@ -261,6 +274,8 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
           planChunksCount: planChunks.length,
           logChunksCount: logChunks.length,
           systemLogs: compactLogs.slice(0, 80),
+          monthlyPlans: snapshot.monthlyPlans || [],
+          agentMonthlyPlanPermission: snapshot.agentMonthlyPlanPermission || null,
           deletedClientIds: snapshot.deletedClientIds || [],
           deletedWarehouseIds: snapshot.deletedWarehouseIds || [],
           deletedPlanIds: snapshot.deletedPlanIds || [],
@@ -328,6 +343,11 @@ async function pullServerStateFromFirestoreCloud(forceFull = false): Promise<voi
           clients,
           warehouseProducts,
           dailyPlans,
+          monthlyPlans: Array.isArray(meta.monthlyPlans) ? meta.monthlyPlans : [],
+          agentMonthlyPlanPermission:
+            meta.agentMonthlyPlanPermission && typeof meta.agentMonthlyPlanPermission === 'object'
+              ? meta.agentMonthlyPlanPermission
+              : undefined,
           systemLogs: Array.from(combinedLogsMap.values()),
           deletedClientIds: Array.isArray(meta.deletedClientIds) ? meta.deletedClientIds : [],
           deletedWarehouseIds: Array.isArray(meta.deletedWarehouseIds) ? meta.deletedWarehouseIds : [],
@@ -503,7 +523,37 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
   if (Array.isArray(payload.monthlyPlans)) {
     for (const mp of payload.monthlyPlans) {
       if (!mp || !mp.id || isLegacyWipedRecord(mp.id)) continue;
-      sharedState.monthlyPlans[mp.id] = mp;
+      if (mp.id === 'app_setting_agent_monthly_plan') continue;
+      const existing = sharedState.monthlyPlans[mp.id];
+      if (!existing) {
+        sharedState.monthlyPlans[mp.id] = mp;
+      } else {
+        const incomingMs = getRecordTimestamp(mp);
+        const existingMs = getRecordTimestamp(existing);
+        const inHist = Array.isArray(mp.editHistory) ? mp.editHistory.length : 0;
+        const exHist = Array.isArray(existing.editHistory) ? existing.editHistory.length : 0;
+        if (inHist > exHist || (inHist === exHist && incomingMs >= existingMs)) {
+          sharedState.monthlyPlans[mp.id] = mp;
+        }
+      }
+    }
+  }
+
+  if (
+    payload.agentMonthlyPlanPermission &&
+    typeof payload.agentMonthlyPlanPermission === 'object'
+  ) {
+    const incoming = payload.agentMonthlyPlanPermission;
+    const incomingMs = incoming.updatedAt ? new Date(incoming.updatedAt).getTime() : 0;
+    const existingMs = sharedState.agentMonthlyPlanPermission?.updatedAt
+      ? new Date(sharedState.agentMonthlyPlanPermission.updatedAt).getTime()
+      : 0;
+    if (!sharedState.agentMonthlyPlanPermission || incomingMs >= existingMs) {
+      sharedState.agentMonthlyPlanPermission = {
+        enabled: Boolean(incoming.enabled),
+        updatedAt: typeof incoming.updatedAt === 'string' ? incoming.updatedAt : new Date().toISOString(),
+        updatedBy: typeof incoming.updatedBy === 'string' ? incoming.updatedBy : '',
+      };
     }
   }
 
@@ -564,8 +614,14 @@ function serializeStateResponse() {
         !isLegacyWipedRecord(p.clientId)
     ),
     monthlyPlans: Object.values(sharedState.monthlyPlans).filter(
-      (m: any) => m && m.id && !isLegacyWipedRecord(m.id)
+      (m: any) =>
+        m && m.id && m.id !== 'app_setting_agent_monthly_plan' && !isLegacyWipedRecord(m.id)
     ),
+    agentMonthlyPlanPermission: sharedState.agentMonthlyPlanPermission || {
+      enabled: false,
+      updatedAt: '',
+      updatedBy: '',
+    },
     systemLogs: Object.values(sharedState.systemLogs)
       .filter((l: any) => l && l.id && !isLegacyWipedRecord(l.id))
       .sort(

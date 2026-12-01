@@ -14,7 +14,14 @@ import {
 } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Client, DailyPlanItem, WarehouseProduct, SystemLog, MonthlyPlan } from '../types';
+import {
+  Client,
+  DailyPlanItem,
+  WarehouseProduct,
+  SystemLog,
+  MonthlyPlan,
+  AgentMonthlyPlanPermission,
+} from '../types';
 import {
   storageService,
   getDeletedClientIds,
@@ -346,6 +353,7 @@ export function deleteLocalSystemLogs(logIds: string[]): void {
 // -------------------------------------------------------------
 const SHARED_CLOUD_DOC_ID = 'shared_cloud_state_v1';
 const SNAP_META_DOC_ID = 'sync_snap_v2_meta';
+const AGENT_MONTHLY_PLAN_PERM_DOC_ID = 'app_setting_agent_monthly_plan';
 const FIRESTORE_REST_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
 
 let isFirestoreSdkQuotaExhausted = true; // Use compact chunked REST snapshots instead of 400-doc gRPC batches
@@ -404,6 +412,7 @@ interface CloudStatePayload {
   dailyPlans: any[];
   systemLogs: SystemLog[];
   monthlyPlans?: MonthlyPlan[];
+  agentMonthlyPlanPermission?: AgentMonthlyPlanPermission;
   deletedClientIds: string[];
   deletedWarehouseIds: string[];
   deletedPlanIds: string[];
@@ -572,6 +581,11 @@ function parseMonthlySnapshotDocs(
         clients,
         warehouseProducts,
         dailyPlans,
+        monthlyPlans: Array.isArray(meta?.monthlyPlans) ? meta.monthlyPlans : undefined,
+        agentMonthlyPlanPermission:
+          meta?.agentMonthlyPlanPermission && typeof meta.agentMonthlyPlanPermission === 'object'
+            ? meta.agentMonthlyPlanPermission
+            : undefined,
         systemLogs,
         deletedClientIds: Array.isArray(meta?.deletedClientIds) ? meta.deletedClientIds : [],
         deletedWarehouseIds: Array.isArray(meta?.deletedWarehouseIds)
@@ -687,6 +701,11 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
         clients,
         warehouseProducts,
         dailyPlans,
+        monthlyPlans: Array.isArray(meta.monthlyPlans) ? meta.monthlyPlans : undefined,
+        agentMonthlyPlanPermission:
+          meta.agentMonthlyPlanPermission && typeof meta.agentMonthlyPlanPermission === 'object'
+            ? meta.agentMonthlyPlanPermission
+            : undefined,
         systemLogs,
         deletedClientIds: Array.isArray(meta.deletedClientIds) ? meta.deletedClientIds : [],
         deletedWarehouseIds: Array.isArray(meta.deletedWarehouseIds) ? meta.deletedWarehouseIds : [],
@@ -873,10 +892,47 @@ function mergeTwoCloudPayloads(
   (baseSnap?.systemLogs || []).forEach(addLog);
   (overlayPayload.systemLogs || []).forEach(addLog);
 
+  const mpMap = new Map<string, MonthlyPlan>();
+  const addMp = (mp: MonthlyPlan) => {
+    if (!mp || !mp.id || mp.id === AGENT_MONTHLY_PLAN_PERM_DOC_ID || isLegacyWipedRecord(mp.id)) return;
+    const ex = mpMap.get(mp.id);
+    if (!ex) {
+      mpMap.set(mp.id, mp);
+      return;
+    }
+    const exMs = new Date(ex.updatedAt || ex.createdAt || 0).getTime();
+    const newMs = new Date(mp.updatedAt || mp.createdAt || 0).getTime();
+    const exHist = ex.editHistory?.length || 0;
+    const newHist = mp.editHistory?.length || 0;
+    if (newHist > exHist || (newHist === exHist && newMs >= exMs)) {
+      mpMap.set(mp.id, mp);
+    }
+  };
+  (baseSnap?.monthlyPlans || []).forEach(addMp);
+  (overlayPayload.monthlyPlans || []).forEach(addMp);
+
+  const pickNewerPerm = (
+    a?: AgentMonthlyPlanPermission,
+    b?: AgentMonthlyPlanPermission
+  ): AgentMonthlyPlanPermission | undefined => {
+    if (!a && !b) return undefined;
+    if (!a) return b;
+    if (!b) return a;
+    const aMs = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+    const bMs = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+    return bMs >= aMs ? b : a;
+  };
+  const mergedPerm = pickNewerPerm(
+    baseSnap?.agentMonthlyPlanPermission,
+    overlayPayload.agentMonthlyPlanPermission
+  );
+
   return {
     clients: Array.from(clientsMap.values()),
     warehouseProducts: Array.from(whMap.values()),
     dailyPlans: Array.from(plansMap.values()).map((p) => preparePlanPayloadForFirestore(p)),
+    monthlyPlans: Array.from(mpMap.values()),
+    agentMonthlyPlanPermission: mergedPerm,
     systemLogs: Array.from(logsMap.values()).sort(
       (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
     ),
@@ -916,7 +972,14 @@ function computeStateSignature(state: CloudStatePayload): string {
   ]
     .sort()
     .join(',');
-  return `${cSig}#${wSig}#${pSig}#${delSig}`;
+  const mpSig = (state.monthlyPlans || [])
+    .map((m) => `${m.id}:${m.updatedAt || m.createdAt || ''}:${(m.editHistory || []).length}`)
+    .sort()
+    .join('|');
+  const permSig = state.agentMonthlyPlanPermission
+    ? `${state.agentMonthlyPlanPermission.enabled ? 1 : 0}:${state.agentMonthlyPlanPermission.updatedAt || ''}`
+    : '';
+  return `${cSig}#${wSig}#${pSig}#${delSig}#${mpSig}#${permSig}`;
 }
 
 async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<boolean> {
@@ -1082,6 +1145,8 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
           planChunksCount: planChunks.length,
           logChunksCount: logChunks.length,
           systemLogs: compactLogs.slice(0, 80),
+          monthlyPlans: cleanFirestoreData(currentPayload.monthlyPlans || []),
+          agentMonthlyPlanPermission: currentPayload.agentMonthlyPlanPermission || null,
           deletedClientIds: currentPayload.deletedClientIds || [],
           deletedWarehouseIds: currentPayload.deletedWarehouseIds || [],
           deletedPlanIds: currentPayload.deletedPlanIds || [],
@@ -1137,11 +1202,17 @@ function buildLocalCloudStatePayload(): CloudStatePayload {
     )
     .map((p) => preparePlanPayloadForFirestore(p));
   const localLogs = getLocalSystemLogs().filter((l) => l && l.id && !isLegacyWipedRecord(l.id));
+  const localMonthlyPlans = storageService
+    .getMonthlyPlans()
+    .filter((m) => m && m.id && m.id !== AGENT_MONTHLY_PLAN_PERM_DOC_ID && !isLegacyWipedRecord(m.id));
+  const localAgentMonthlyPlanPerm = storageService.getAgentMonthlyPlanPermission();
 
   return {
     clients: localClients,
     warehouseProducts: localWarehouse,
     dailyPlans: localPlans,
+    monthlyPlans: localMonthlyPlans,
+    agentMonthlyPlanPermission: localAgentMonthlyPlanPerm,
     systemLogs: localLogs,
     deletedClientIds: Array.from(deletedClientIds),
     deletedWarehouseIds: Array.from(deletedWhIds),
@@ -1465,12 +1536,23 @@ export async function deleteMonthlyPlanFromFirestore(_planId: string): Promise<v
   scheduleCloudStatePush(100);
 }
 
+// Sync Admin -> Agent permission for creating/editing 1-month debt & product plans
+export async function syncAgentMonthlyPlanPermissionToFirestore(
+  permission: AgentMonthlyPlanPermission
+): Promise<void> {
+  const cleanPerm = cleanFirestoreData(permission);
+  pushToServerRelay({ agentMonthlyPlanPermission: cleanPerm });
+  patchFirestoreDocJson(AGENT_MONTHLY_PLAN_PERM_DOC_ID, JSON.stringify(cleanPerm));
+  scheduleCloudStatePush(100);
+}
+
 // Per-slice signature cache so identical cloud/relay polls NEVER trigger redundant localStorage writes or full React re-renders
 const lastAppliedSliceSigs = {
   clients: '',
   warehouse: '',
   plans: '',
   monthlyPlans: '',
+  agentMonthlyPlanPermission: '',
   logs: '',
 };
 
@@ -1530,6 +1612,7 @@ function applyIncomingStateToCallbacks(
     onWarehouseChange?: (products: WarehouseProduct[]) => void;
     onLogsChange?: (logs: SystemLog[]) => void;
     onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
+    onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
   },
   forceApply = false
 ): boolean {
@@ -1600,12 +1683,30 @@ function applyIncomingStateToCallbacks(
 
   if (callbacks.onMonthlyPlansChange && Array.isArray(data.monthlyPlans)) {
     const cleanMp = (data.monthlyPlans as MonthlyPlan[]).filter(
-      (m) => m && m.id && !isLegacyWipedRecord(m.id)
+      (m) => m && m.id && m.id !== AGENT_MONTHLY_PLAN_PERM_DOC_ID && !isLegacyWipedRecord(m.id)
     );
     const sig = computeMonthlyPlansSliceSig(cleanMp);
     if (forceApply || sig !== lastAppliedSliceSigs.monthlyPlans) {
       lastAppliedSliceSigs.monthlyPlans = sig;
       callbacks.onMonthlyPlansChange(cleanMp);
+      anyChanged = true;
+    }
+  }
+
+  if (
+    callbacks.onAgentMonthlyPlanPermissionChange &&
+    data.agentMonthlyPlanPermission &&
+    typeof data.agentMonthlyPlanPermission === 'object'
+  ) {
+    const perm: AgentMonthlyPlanPermission = {
+      enabled: Boolean(data.agentMonthlyPlanPermission.enabled),
+      updatedAt: String(data.agentMonthlyPlanPermission.updatedAt || ''),
+      updatedBy: String(data.agentMonthlyPlanPermission.updatedBy || ''),
+    };
+    const sig = `${perm.enabled ? 1 : 0}:${perm.updatedAt}`;
+    if (forceApply || sig !== lastAppliedSliceSigs.agentMonthlyPlanPermission) {
+      lastAppliedSliceSigs.agentMonthlyPlanPermission = sig;
+      callbacks.onAgentMonthlyPlanPermissionChange(perm);
       anyChanged = true;
     }
   }
@@ -1643,10 +1744,11 @@ export function subscribeToFirestoreData(callbacks: {
   onWarehouseChange?: (products: WarehouseProduct[]) => void;
   onLogsChange?: (logs: SystemLog[]) => void;
   onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
+  onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
 }) {
   const unsubscribers: (() => void)[] = [];
 
-  // Listen to monthlyPlans collection which also holds our real-time chunked sync snapshots!
+  // Listen to monthlyPlans collection which also holds our real-time chunked sync snapshots & settings!
   const unsubCloudState = onSnapshot(
     collection(db, 'monthlyPlans'),
     (snapshot) => {
@@ -1656,6 +1758,18 @@ export function subscribeToFirestoreData(callbacks: {
       snapshot.forEach((d) => {
         if (d.id === SNAP_META_DOC_ID || d.id.startsWith('sync_snap_v2_')) {
           hasV2Update = true;
+          return;
+        }
+        if (d.id === AGENT_MONTHLY_PLAN_PERM_DOC_ID) {
+          const docData = d.data();
+          if (docData && typeof docData.payloadJson === 'string') {
+            try {
+              const parsedPerm = JSON.parse(docData.payloadJson) as AgentMonthlyPlanPermission;
+              applyIncomingStateToCallbacks({ agentMonthlyPlanPermission: parsedPerm }, callbacks);
+            } catch {
+              // ignore malformed JSON
+            }
+          }
           return;
         }
         if (d.id === SHARED_CLOUD_DOC_ID) {
@@ -1680,7 +1794,9 @@ export function subscribeToFirestoreData(callbacks: {
           directSnap &&
           (directSnap.clients.length > 0 ||
             directSnap.warehouseProducts.length > 0 ||
-            directSnap.dailyPlans.length > 0)
+            directSnap.dailyPlans.length > 0 ||
+            Boolean(directSnap.agentMonthlyPlanPermission) ||
+            (directSnap.monthlyPlans && directSnap.monthlyPlans.length > 0))
         ) {
           latestOnSnapshotCloudPayload = directSnap;
           if (directSnap.updatedAt) {
@@ -1702,7 +1818,7 @@ export function subscribeToFirestoreData(callbacks: {
           });
         }
       }
-      if (callbacks.onMonthlyPlansChange) {
+      if (callbacks.onMonthlyPlansChange && monthlyList.length > 0) {
         const mpSig = computeMonthlyPlansSliceSig(monthlyList);
         if (mpSig !== lastAppliedSliceSigs.monthlyPlans) {
           lastAppliedSliceSigs.monthlyPlans = mpSig;
@@ -1761,6 +1877,7 @@ async function syncBidirectionalCloudAndRelay(
     onWarehouseChange?: (products: WarehouseProduct[]) => void;
     onLogsChange?: (logs: SystemLog[]) => void;
     onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
+    onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
   },
   forceFull = false
 ): Promise<boolean> {
@@ -1929,9 +2046,53 @@ async function syncBidirectionalCloudAndRelay(
       (relayData?.systemLogs || []).forEach(mergeLogItem);
       getLocalSystemLogs().forEach(mergeLogItem);
 
+      // 6b. Merge Monthly Plans
+      const monthlyPlansMap = new Map<string, MonthlyPlan>();
+      const mergeMonthlyPlanItem = (mp: MonthlyPlan) => {
+        if (!mp || !mp.id || mp.id === AGENT_MONTHLY_PLAN_PERM_DOC_ID || isLegacyWipedRecord(mp.id)) return;
+        const ex = monthlyPlansMap.get(mp.id);
+        if (!ex) {
+          monthlyPlansMap.set(mp.id, mp);
+          return;
+        }
+        const exMs = new Date(ex.updatedAt || ex.createdAt || 0).getTime();
+        const newMs = new Date(mp.updatedAt || mp.createdAt || 0).getTime();
+        const exHist = ex.editHistory?.length || 0;
+        const newHist = mp.editHistory?.length || 0;
+        if (newHist > exHist || (newHist === exHist && newMs >= exMs)) {
+          monthlyPlansMap.set(mp.id, mp);
+        }
+      };
+      (cloudSnap?.monthlyPlans || []).forEach(mergeMonthlyPlanItem);
+      (relayData?.monthlyPlans || []).forEach(mergeMonthlyPlanItem);
+      storageService.getMonthlyPlans().forEach(mergeMonthlyPlanItem);
+
+      // 6c. Merge Agent Monthly Plan Permission (newest updatedAt wins)
+      const permCandidates: AgentMonthlyPlanPermission[] = [
+        cloudSnap?.agentMonthlyPlanPermission,
+        relayData?.agentMonthlyPlanPermission,
+        storageService.getAgentMonthlyPlanPermission(),
+      ].filter((x): x is AgentMonthlyPlanPermission => Boolean(x && typeof x === 'object'));
+
+      let mergedPerm: AgentMonthlyPlanPermission = { enabled: false, updatedAt: '', updatedBy: '' };
+      permCandidates.forEach((cand) => {
+        const cMs = cand.updatedAt ? new Date(cand.updatedAt).getTime() : 0;
+        const mMs = mergedPerm.updatedAt ? new Date(mergedPerm.updatedAt).getTime() : 0;
+        if (cMs >= mMs) {
+          mergedPerm = {
+            enabled: Boolean(cand.enabled),
+            updatedAt: String(cand.updatedAt || ''),
+            updatedBy: String(cand.updatedBy || ''),
+          };
+        }
+      });
+
       const mergedClients = Array.from(clientsMap.values());
       const mergedWh = Array.from(whMap.values());
       const mergedPlans = Array.from(plansMap.values());
+      const mergedMonthlyPlans = Array.from(monthlyPlansMap.values()).sort(
+        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
       const mergedLogs = Array.from(logsMap.values()).sort(
         (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
       );
@@ -1940,6 +2101,8 @@ async function syncBidirectionalCloudAndRelay(
         clients: mergedClients,
         warehouseProducts: mergedWh,
         dailyPlans: mergedPlans.map((p) => preparePlanPayloadForFirestore(p)),
+        monthlyPlans: mergedMonthlyPlans,
+        agentMonthlyPlanPermission: mergedPerm,
         systemLogs: mergedLogs.slice(0, 2500),
         deletedClientIds: Array.from(allDeletedClients),
         deletedWarehouseIds: Array.from(allDeletedWh),
@@ -1976,6 +2139,20 @@ async function syncBidirectionalCloudAndRelay(
           saveLocalSystemLogs(mergedPayload.systemLogs);
         }
       }
+      if (!callbacks.onMonthlyPlansChange && mergedMonthlyPlans.length > 0) {
+        const mpSig = computeMonthlyPlansSliceSig(mergedMonthlyPlans);
+        if (forceFull || mpSig !== lastAppliedSliceSigs.monthlyPlans) {
+          lastAppliedSliceSigs.monthlyPlans = mpSig;
+          storageService.saveMonthlyPlans(mergedMonthlyPlans);
+        }
+      }
+      if (!callbacks.onAgentMonthlyPlanPermissionChange && mergedPerm.updatedAt) {
+        const permSig = `${mergedPerm.enabled ? 1 : 0}:${mergedPerm.updatedAt}`;
+        if (forceFull || permSig !== lastAppliedSliceSigs.agentMonthlyPlanPermission) {
+          lastAppliedSliceSigs.agentMonthlyPlanPermission = permSig;
+          storageService.saveAgentMonthlyPlanPermission(mergedPerm);
+        }
+      }
       applyIncomingStateToCallbacks(mergedPayload, callbacks, forceFull);
       hasCompletedInitialCloudMerge = true;
       lastMergedLocalSig = `${mergedClients.length}:${mergedWh.length}:${mergedPlans.length}:${mergedPayload.systemLogs.length}`;
@@ -1996,6 +2173,8 @@ async function syncBidirectionalCloudAndRelay(
         (mergedClients.length > 0 ||
           mergedWh.length > 0 ||
           mergedPlans.length > 0 ||
+          mergedMonthlyPlans.length > 0 ||
+          Boolean(mergedPerm.updatedAt) ||
           allDeletedClients.size > 0 ||
           allDeletedWh.size > 0 ||
           allDeletedPlans.size > 0)
@@ -2026,6 +2205,7 @@ export async function pullAllFromFirestoreServer(callbacks: {
   onWarehouseChange?: (products: WarehouseProduct[]) => void;
   onLogsChange?: (logs: SystemLog[]) => void;
   onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
+  onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
 }): Promise<void> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   await syncBidirectionalCloudAndRelay(callbacks);
@@ -2037,6 +2217,7 @@ export async function forceCloudSyncNow(callbacks?: {
   onWarehouseChange?: (products: WarehouseProduct[]) => void;
   onLogsChange?: (logs: SystemLog[]) => void;
   onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
+  onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
 }): Promise<{ success: boolean; message: string; count: number }> {
   const queueCount = storageService.getSyncQueue().length;
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
