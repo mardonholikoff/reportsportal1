@@ -56,6 +56,13 @@ export interface ClientMonthlyInfoEntry {
   updatedBy?: string;
 }
 
+export interface ClientAgentAssignmentRecord {
+  agent: string; // 'agentp1' (Mirsaid) | 'agentc1' (Eldorbek)
+  assignedAt: string; // ISO string
+  unassignedAt?: string; // ISO string when reassigned away
+  changedBy?: string;
+}
+
 export interface Client {
   id: string;
   name: string;
@@ -84,6 +91,8 @@ export interface Client {
   createdAt: string;
   updatedAt: string;
   createdBy: string; // 'adminc' | 'agentp1'
+  assignedAgent?: string; // Biriktirilgan agent ('agentp1' = Mirsaid, 'agentc1' = Eldorbek)
+  agentAssignmentHistory?: ClientAgentAssignmentRecord[]; // Eski biriktirilgan agentlar xronologiyasi
   syncStatus: 'synced' | 'pending' | 'offline';
   logs?: ClientAuditLog[];
   reminders?: ClientReminder[];

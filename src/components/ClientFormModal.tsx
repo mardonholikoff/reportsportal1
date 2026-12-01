@@ -7,6 +7,9 @@ import {
   hasClientCreationLog,
   getClientSubsequentOpsBreakdown,
   computeExpectedBalanceFromInitial,
+  ASSIGNABLE_AGENTS,
+  getClientAssignedAgent,
+  getAgentDisplayName,
 } from '../utils/format';
 import { UZBEKISTAN_REGIONS, formatAddress, parseLegacyAddress } from '../utils/location';
 import { storageService } from '../services/storage';
@@ -74,6 +77,7 @@ export const ClientFormModal: React.FC<Props> = ({
   const [clientCode, setClientCode] = useState('');
   const [name, setName] = useState('');
   const [contactName, setContactName] = useState('');
+  const [assignedAgent, setAssignedAgent] = useState<string>('');
   const BUSINESS_TYPE_OPTIONS = ["Do'kon", 'Servis', 'Moy almashtirish'] as const;
   type BusinessTypeOption = (typeof BUSINESS_TYPE_OPTIONS)[number];
   const parseBusinessTypes = (raw?: string | null): BusinessTypeOption[] => {
@@ -167,6 +171,7 @@ export const ClientFormModal: React.FC<Props> = ({
       setClientCode(editingClient.clientCode || '');
       setName(editingClient.name);
       setContactName(editingClient.contactName || '');
+      setAssignedAgent(getClientAssignedAgent(editingClient));
       setBusinessTypes(parseBusinessTypes(editingClient.businessType));
       setEmployeesCount(editingClient.employeesCount || '');
       setApprenticesInfo(editingClient.apprenticesInfo || '');
@@ -230,6 +235,7 @@ export const ClientFormModal: React.FC<Props> = ({
       setClientCode('');
       setName('');
       setContactName('');
+      setAssignedAgent('');
       setBusinessTypes([]);
       setEmployeesCount('');
       setApprenticesInfo('');
@@ -627,6 +633,11 @@ export const ClientFormModal: React.FC<Props> = ({
       return;
     }
 
+    if (!editingClient && !assignedAgent) {
+      setValidationError("Yangi mijoz qo'shishda biriktirilgan agentni tanlash majburiy!");
+      return;
+    }
+
     const validProducts = products.filter((p) => p.name.trim() !== '');
     const cleanPhones = phones.map((p) => p.trim()).filter(Boolean);
     const primaryPhoneStr = cleanPhones.join(', ');
@@ -698,6 +709,8 @@ export const ClientFormModal: React.FC<Props> = ({
       notes: notes.trim(),
       createdBy: editingClient ? editingClient.createdBy : currentUserUsername,
       createdAt: createdIsoDate,
+      assignedAgent: assignedAgent || (editingClient ? getClientAssignedAgent(editingClient) : 'agentc1'),
+      updatedBy: currentUserUsername,
     } as any);
   };
 
@@ -878,6 +891,50 @@ export const ClientFormModal: React.FC<Props> = ({
                       );
                     })}
                   </div>
+                </div>
+
+                {/* Biriktirilgan agent */}
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-neutral-800 mb-1">
+                    Biriktirilgan agent{' '}
+                    {!editingClient ? (
+                      <span className="text-rose-600 font-bold">* (majburiy)</span>
+                    ) : (
+                      <span className="text-neutral-500 font-normal">(admin o&apos;zgartirishi mumkin)</span>
+                    )}
+                  </label>
+                  <select
+                    value={assignedAgent}
+                    onChange={(e) => {
+                      setAssignedAgent(e.target.value);
+                      if (validationError && e.target.value) setValidationError(null);
+                    }}
+                    disabled={Boolean(editingClient && !isAdminUser)}
+                    required={!editingClient}
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold outline-none transition cursor-pointer ${
+                      !editingClient && !assignedAgent
+                        ? 'border-rose-300 bg-rose-50/40 text-neutral-700 focus:border-rose-500 focus:ring-2 focus:ring-rose-200'
+                        : 'border-neutral-200 bg-white text-neutral-900 focus:border-rose-500 focus:ring-2 focus:ring-rose-200'
+                    }`}
+                  >
+                    {!editingClient && (
+                      <option value="">— Agentni tanlang (Mirsaid / Eldorbek) —</option>
+                    )}
+                    {ASSIGNABLE_AGENTS.map((ag) => (
+                      <option key={ag.username} value={ag.username}>
+                        {ag.name} (@{ag.username})
+                      </option>
+                    ))}
+                  </select>
+                  {editingClient && assignedAgent && assignedAgent !== getClientAssignedAgent(editingClient) && (
+                    <p className="mt-1.5 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                      Eslatma: Biriktirilgan agent{' '}
+                      <strong>{getAgentDisplayName(getClientAssignedAgent(editingClient))}</strong> dan{' '}
+                      <strong>{getAgentDisplayName(assignedAgent)}</strong> ga o&apos;zgartirilmoqda.
+                      O&apos;zgartirishdan oldingi davrdagi barcha amallar, to&apos;lovlar va filtrlar eski
+                      agent hisobida saqlanib qoladi.
+                    </p>
+                  )}
                 </div>
               </div>
 

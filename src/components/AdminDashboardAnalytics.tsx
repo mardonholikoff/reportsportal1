@@ -9,6 +9,8 @@ import {
   formatWarehouseStock,
   calculateProfitMargin,
   getClientLogNetDelta,
+  ASSIGNABLE_AGENTS,
+  getClientAssignedAgentAtTime,
 } from '../utils/format';
 import { parseLegacyAddress } from '../utils/location';
 import { exportWarehouseToExcel } from '../utils/exportWarehouseExcel';
@@ -97,6 +99,7 @@ type ProductDeliverySortMode =
   | 'name_asc';
 
 type ActionFilterType = 'all' | 'telefon qilindi' | 'joyiga borildi' | 'telefon qilindi + joyiga borildi';
+type AnalyticsActionItem = ActionExportItem & { clientId?: string };
 
 const MONTH_NAMES = [
   'Yanvar',
@@ -1095,6 +1098,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const [actionRegion, setActionRegion] = useState<string>('all');
   const [actionDistrict, setActionDistrict] = useState<string>('all');
   const [actionAgent, setActionAgent] = useState<string>('all');
+  const [actionAssignedAgent, setActionAssignedAgent] = useState<string>('all');
   const [actionSearch, setActionSearch] = useState<string>('');
   const deferredActionSearch = useDeferredValue(actionSearch);
   const [isExportingActions, setIsExportingActions] = useState(false);
@@ -1124,7 +1128,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   // even if multiple financial or product operations were performed on that day, it counts as 1 action (1 marta) for that day.
   const allActionItems = useMemo(() => {
     if (effectiveBlockView !== 'block4') return [];
-    const dailyClientMap = new Map<string, ActionExportItem>();
+    const dailyClientMap = new Map<string, AnalyticsActionItem>();
 
     internalPlans.forEach((plan) => {
       const isClosedPlan = Boolean(plan.isClosed || plan.status === 'yopildi');
@@ -1337,6 +1341,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
         dailyClientMap.set(dailyKey, {
           id: `${canonicalClientId || plan.id}_${opDateStr}`,
+          clientId: canonicalClientId || plan.clientId,
           timestamp: displayTimestamp,
           agentUsername: formattedAgent,
           agents: initialAgentsList,
@@ -1478,6 +1483,14 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         if (!hasAgent) return false;
       }
 
+      // Biriktirilgan agent filter (tarixiy biriktirish vaqtiga qarab)
+      if (actionAssignedAgent !== 'all') {
+        const clientObj = item.clientId ? internalClientsMap.get(item.clientId) : undefined;
+        if (!clientObj) return false;
+        const assignedAtAction = getClientAssignedAgentAtTime(clientObj, item.timestamp);
+        if (assignedAtAction !== actionAssignedAgent) return false;
+      }
+
       // Search
       if (deferredActionSearch.trim()) {
         const q = deferredActionSearch.toLowerCase().trim();
@@ -1499,6 +1512,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     actionRegion,
     actionDistrict,
     actionAgent,
+    actionAssignedAgent,
+    internalClientsMap,
     deferredActionSearch,
   ]);
 
@@ -1849,6 +1864,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     actionRegion !== 'all' ||
     actionDistrict !== 'all' ||
     actionAgent !== 'all' ||
+    actionAssignedAgent !== 'all' ||
     selectedActionType !== 'all' ||
     actionCountQuickFilter !== 'all' ||
     minActionCount.trim() !== '' ||
@@ -1864,6 +1880,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const [b5PurposeFilter, setB5PurposeFilter] = useState<'all' | 'payment' | 'product'>('all');
   const [b5MethodFilter, setB5MethodFilter] = useState<string>('all');
   const [b5AuthorFilter, setB5AuthorFilter] = useState<string>('all');
+  const [b5AssignedAgentFilter, setB5AssignedAgentFilter] = useState<string>('all');
   const [b5SortMode, setB5SortMode] = useState<'date_desc' | 'date_asc' | 'uzs_desc' | 'usd_desc' | 'rate_desc'>('date_desc');
   const [b5Search, setB5Search] = useState<string>('');
   const deferredB5Search = useDeferredValue(b5Search);
@@ -2143,6 +2160,15 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       if (b5EndDate && item.dateStr > b5EndDate) return false;
       if (b5PurposeFilter !== 'all' && item.purpose !== b5PurposeFilter) return false;
       if (b5AuthorFilter !== 'all' && item.author !== b5AuthorFilter) return false;
+      if (b5AssignedAgentFilter !== 'all') {
+        const clientObj = item.clientId ? internalClientsMap.get(item.clientId) : undefined;
+        if (!clientObj) return false;
+        const assignedAtPayment = getClientAssignedAgentAtTime(
+          clientObj,
+          item.timestamp || item.dateStr
+        );
+        if (assignedAtPayment !== b5AssignedAgentFilter) return false;
+      }
       if (b5MethodFilter !== 'all') {
         const mStr = `${item.paymentMethod} ${item.paymentMethodLabel}`.toLowerCase();
         if (!mStr.includes(b5MethodFilter.toLowerCase())) return false;
@@ -2175,6 +2201,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     b5EndDate,
     b5PurposeFilter,
     b5AuthorFilter,
+    b5AssignedAgentFilter,
+    internalClientsMap,
     b5MethodFilter,
     b5SortMode,
     deferredB5Search,
@@ -4150,7 +4178,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
                 <div className="relative">
                   <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                   <input
@@ -4201,10 +4229,26 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     onChange={(e) => setActionAgent(e.target.value)}
                     className="w-full px-3 py-2 text-xs font-semibold bg-neutral-50 rounded-xl border border-neutral-300 focus:border-rose-500 outline-none cursor-pointer"
                   >
-                    <option value="all">Barcha agentlar ({uniqueActionAgents.length})</option>
+                    <option value="all">Amal bajargan: Barchasi ({uniqueActionAgents.length})</option>
                     {uniqueActionAgents.map((ag) => (
                       <option key={ag} value={ag}>
-                        Agent: @{ag}
+                        Amal: {getAgentDisplayName(ag)} (@{ag})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <select
+                    value={actionAssignedAgent}
+                    onChange={(e) => setActionAssignedAgent(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-semibold bg-indigo-50/70 text-indigo-950 rounded-xl border border-indigo-200 focus:border-indigo-500 outline-none cursor-pointer"
+                    title="Mijozga biriktirilgan agent bo'yicha filtr (tarixiy biriktirish saqlanadi)"
+                  >
+                    <option value="all">Biriktirilgan agent: Barchasi</option>
+                    {ASSIGNABLE_AGENTS.map((ag) => (
+                      <option key={ag.username} value={ag.username}>
+                        Biriktirilgan: {ag.name}
                       </option>
                     ))}
                   </select>
@@ -4283,6 +4327,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         setActionRegion('all');
                         setActionDistrict('all');
                         setActionAgent('all');
+                        setActionAssignedAgent('all');
                         setSelectedActionType('all');
                         setActionCountQuickFilter('all');
                         setMinActionCount('');
@@ -5291,8 +5336,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               </button>
             </div>
 
-            {/* Row 3: Search, Method filter, Author (Kim qo'shgani) filter, Sort */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
+            {/* Row 3: Search, Biriktirilgan agent, Author, Method filter, Sort */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-1">
               <div className="relative">
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                 <input
@@ -5303,6 +5348,20 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                   className="w-full pl-9 pr-3 py-2 text-xs bg-white rounded-xl border border-neutral-300 focus:border-amber-600 outline-none"
                 />
               </div>
+
+              <select
+                value={b5AssignedAgentFilter}
+                onChange={(e) => setB5AssignedAgentFilter(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-semibold bg-indigo-50/70 text-indigo-950 rounded-xl border border-indigo-200 focus:border-indigo-500 outline-none cursor-pointer"
+                title="Mijozga biriktirilgan agent bo'yicha filtr (tarixiy biriktirish saqlanadi)"
+              >
+                <option value="all">Biriktirilgan agent: Barchasi</option>
+                {ASSIGNABLE_AGENTS.map((ag) => (
+                  <option key={ag.username} value={ag.username}>
+                    Biriktirilgan: {ag.name}
+                  </option>
+                ))}
+              </select>
 
               <select
                 value={b5AuthorFilter}

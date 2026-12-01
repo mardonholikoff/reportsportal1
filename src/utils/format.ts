@@ -63,9 +63,221 @@ export function getAgentDisplayName(username?: string | null): string {
   if (!username) return 'Noma\'lum';
   const raw = username.trim();
   const clean = raw.replace(/^@/, '').toLowerCase();
-  if (clean === 'agentc1') return 'Eldorbek';
-  if (clean === 'agentp1') return 'Mirsaid';
+  if (clean === 'agentc1' || clean === 'eldorbek') return 'Eldorbek';
+  if (clean === 'agentp1' || clean === 'mirsaid') return 'Mirsaid';
   return raw;
+}
+
+export const ASSIGNABLE_AGENTS = [
+  { username: 'agentp1', name: 'Mirsaid' },
+  { username: 'agentc1', name: 'Eldorbek' },
+] as const;
+
+export const MIRSAID_DEFAULT_CLIENT_CODES = new Set<string>([
+  'K013', 'K017', 'K033', 'K034', 'K059', 'K072', 'K073', 'K077', 'K086',
+  'K115', 'K116', 'K121', 'K126', 'K129', 'K149', 'K159', 'K161', 'K177',
+  'K183', 'K186', 'K188', 'K190', 'K191', 'K210', 'K233', 'K239', 'K262',
+  'K280', 'K281', 'K286', 'K287', 'K288', 'K310', 'K312', 'K313', 'K314',
+  'K315', 'K317', 'K318', 'K319', 'K379', 'K394', 'K407', 'K410', 'K419',
+  'K447', 'K462', 'K466', 'K471', 'K473', 'K481', 'K498', 'K502', 'K506',
+  'K513',
+]);
+
+export function normalizeAssignableAgent(raw?: string | null): string {
+  if (!raw) return '';
+  const clean = raw.trim().replace(/^@/, '').toLowerCase();
+  if (clean === 'agentp1' || clean === 'mirsaid') return 'agentp1';
+  if (clean === 'agentc1' || clean === 'eldorbek') return 'agentc1';
+  return clean;
+}
+
+export function normalizeClientCodeKey(raw?: string | null): string {
+  if (!raw) return '';
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/К/g, 'K')
+    .replace(/[\s_-]+/g, '');
+  const m = cleaned.match(/^K(\d{1,6})$/);
+  if (m && m[1]) {
+    const num = parseInt(m[1], 10);
+    if (!isNaN(num)) {
+      return `K${String(num).padStart(3, '0')}`;
+    }
+  }
+  return cleaned;
+}
+
+export function extractNormalizedClientCodes(client?: {
+  clientCode?: string | null;
+  name?: string | null;
+  region?: string | null;
+} | null): string[] {
+  if (!client) return [];
+  const codes = new Set<string>();
+  if (client.clientCode) {
+    const norm = normalizeClientCodeKey(client.clientCode);
+    if (norm) codes.add(norm);
+  }
+  const scanText = (txt?: string | null) => {
+    if (!txt) return;
+    const regex = /(?:^|[\s(\[.,;:/-])([KkКк]\s*-?\s*\d{1,6})(?=$|[\s)\],.;:/-])/g;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(txt)) !== null) {
+      if (match[1]) {
+        const norm = normalizeClientCodeKey(match[1]);
+        if (norm) codes.add(norm);
+      }
+    }
+  };
+  scanText(client.name);
+  scanText(client.region);
+  return Array.from(codes);
+}
+
+export function getDefaultAssignedAgentForClient(client?: {
+  clientCode?: string | null;
+  name?: string | null;
+  region?: string | null;
+} | null): 'agentp1' | 'agentc1' {
+  const codes = extractNormalizedClientCodes(client);
+  for (const code of codes) {
+    if (MIRSAID_DEFAULT_CLIENT_CODES.has(code)) {
+      return 'agentp1'; // Mirsaid
+    }
+  }
+  return 'agentc1'; // Eldorbek
+}
+
+export function getClientAssignedAgent(client?: {
+  assignedAgent?: string | null;
+  clientCode?: string | null;
+  name?: string | null;
+  region?: string | null;
+} | null): string {
+  if (!client) return 'agentc1';
+  const explicit = normalizeAssignableAgent(client.assignedAgent);
+  if (explicit) return explicit;
+  return getDefaultAssignedAgentForClient(client);
+}
+
+/**
+ * Resolves which agent a client was assigned to at a given historical timestamp / date.
+ * Ensures that if an admin reassigns a client to a new agent, past actions/payments/periods
+ * still filter under the OLD agent who managed the client at that time.
+ */
+export function getClientAssignedAgentAtTime(
+  client: {
+    assignedAgent?: string | null;
+    agentAssignmentHistory?: Array<{
+      agent: string;
+      assignedAt: string;
+      unassignedAt?: string;
+    }>;
+    clientCode?: string | null;
+    name?: string | null;
+    region?: string | null;
+  } | null | undefined,
+  refTimestampOrDate?: string | null
+): string {
+  if (!client) return 'agentc1';
+  const currentAgent = getClientAssignedAgent(client);
+  const history = client.agentAssignmentHistory;
+  if (!Array.isArray(history) || history.length === 0 || !refTimestampOrDate) {
+    return currentAgent;
+  }
+
+  const trimmed = refTimestampOrDate.trim();
+  const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(trimmed);
+  const refMs = isDateOnly
+    ? new Date(`${trimmed}T23:59:59.999`).getTime()
+    : new Date(trimmed).getTime();
+  if (!Number.isFinite(refMs)) {
+    return currentAgent;
+  }
+
+  const sorted = [...history]
+    .filter((h) => h && h.agent)
+    .sort((a, b) => new Date(a.assignedAt || 0).getTime() - new Date(b.assignedAt || 0).getTime());
+
+  if (sorted.length === 0) return currentAgent;
+
+  // If timestamp is before the earliest recorded assignment, attribute to the earliest (old) agent
+  const firstStartMs = new Date(sorted[0].assignedAt || 0).getTime();
+  if (Number.isFinite(firstStartMs) && refMs < firstStartMs) {
+    return normalizeAssignableAgent(sorted[0].agent) || currentAgent;
+  }
+
+  // Find the matching historical interval
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const entry = sorted[i];
+    const startMs = new Date(entry.assignedAt || 0).getTime();
+    const endMs = entry.unassignedAt ? new Date(entry.unassignedAt).getTime() : Infinity;
+    if (Number.isFinite(startMs) && refMs >= startMs && refMs < endMs) {
+      return normalizeAssignableAgent(entry.agent) || currentAgent;
+    }
+  }
+
+  return currentAgent;
+}
+
+/**
+ * Checks whether a client matches a selected assigned-agent filter, optionally across a date range.
+ * If a date range is provided, matches if the client was assigned to that agent during the period
+ * (so historical records under an old agent remain filterable under the old agent).
+ */
+export function doesClientMatchAssignedAgentFilter(
+  client: {
+    assignedAgent?: string | null;
+    agentAssignmentHistory?: Array<{
+      agent: string;
+      assignedAt: string;
+      unassignedAt?: string;
+    }>;
+    clientCode?: string | null;
+    name?: string | null;
+    region?: string | null;
+  } | null | undefined,
+  selectedAgent: string,
+  refStartDate?: string,
+  refEndDate?: string
+): boolean {
+  if (!selectedAgent || selectedAgent === 'all') return true;
+  if (!client) return false;
+  const target = normalizeAssignableAgent(selectedAgent);
+  if (!target) return true;
+
+  const history = client.agentAssignmentHistory;
+  const hasDateRange = Boolean(refStartDate || refEndDate);
+
+  if (hasDateRange && Array.isArray(history) && history.length > 0) {
+    const rangeStartMs = refStartDate
+      ? new Date(`${refStartDate}T00:00:00`).getTime()
+      : -Infinity;
+    const rangeEndMs = refEndDate
+      ? new Date(`${refEndDate}T23:59:59.999`).getTime()
+      : Infinity;
+
+    const sorted = [...history]
+      .filter((h) => h && h.agent)
+      .sort((a, b) => new Date(a.assignedAt || 0).getTime() - new Date(b.assignedAt || 0).getTime());
+
+    for (let i = 0; i < sorted.length; i++) {
+      const entry = sorted[i];
+      const entryAgent = normalizeAssignableAgent(entry.agent);
+      if (entryAgent !== target) continue;
+      // Earliest entry covers all time prior to its end
+      const eStart = i === 0 ? -Infinity : new Date(entry.assignedAt || 0).getTime();
+      const eEnd = entry.unassignedAt ? new Date(entry.unassignedAt).getTime() : Infinity;
+      if (eStart <= rangeEndMs && eEnd >= rangeStartMs) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Without a date filter: match current assigned agent
+  return getClientAssignedAgent(client) === target;
 }
 
 export function formatWarehouseStock(p: {

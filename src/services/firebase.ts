@@ -1632,7 +1632,7 @@ function computeClientsSliceSig(items: Client[]): string {
   return items
     .map(
       (c) =>
-        `${c.id}:${c.updatedAt || ''}:${c.initialDebt ?? ''}:${c.currentDebt}:${c.currentAdvance ?? 0}:${(c.logs || []).length}:${(c.products || []).length}`
+        `${c.id}:${c.updatedAt || ''}:${c.assignedAgent || ''}:${(c.agentAssignmentHistory || []).length}:${c.initialDebt ?? ''}:${c.currentDebt}:${c.currentAdvance ?? 0}:${(c.logs || []).length}:${(c.products || []).length}`
     )
     .sort()
     .join('|');

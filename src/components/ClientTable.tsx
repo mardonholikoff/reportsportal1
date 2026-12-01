@@ -8,6 +8,10 @@ import {
   getAgentDisplayName,
   getInitialDebtForClient,
   getClientLogNetDelta,
+  ASSIGNABLE_AGENTS,
+  getClientAssignedAgent,
+  getClientAssignedAgentAtTime,
+  doesClientMatchAssignedAgentFilter,
 } from '../utils/format';
 import { parseLegacyAddress } from '../utils/location';
 import { storageService, getPlanDateKey, getClosedDateKey } from '../services/storage';
@@ -175,6 +179,7 @@ export const ClientTable: React.FC<Props> = ({
   const [sortType, setSortType] = useState<SortType>('newest');
   const [selectedRegion, setSelectedRegion] = useState<string>('all');
   const [selectedDistrict, setSelectedDistrict] = useState<string>('all');
+  const [selectedAssignedAgent, setSelectedAssignedAgent] = useState<string>('all');
   const [block1StartDate, setBlock1StartDate] = useState<string>('');
   const [block1EndDate, setBlock1EndDate] = useState<string>('');
   const [block1DateCalcMode, setBlock1DateCalcMode] = useState<'snapshot' | 'period_activity'>('snapshot');
@@ -189,6 +194,7 @@ export const ClientTable: React.FC<Props> = ({
   // =========================================================================
   const [block2Search, setBlock2Search] = useState('');
   const deferredBlock2Search = useDeferredValue(block2Search);
+  const [block2AssignedAgent, setBlock2AssignedAgent] = useState<string>('all');
   const [block2StartDate, setBlock2StartDate] = useState<string>('');
   const [block2EndDate, setBlock2EndDate] = useState<string>('');
   const [selectedProducts, setSelectedProducts] = useState<string[]>([]);
@@ -517,6 +523,7 @@ export const ClientTable: React.FC<Props> = ({
     filterType !== 'all' ||
     selectedRegion !== 'all' ||
     selectedDistrict !== 'all' ||
+    selectedAssignedAgent !== 'all' ||
     block1StartDate !== '' ||
     block1EndDate !== '';
 
@@ -525,6 +532,7 @@ export const ClientTable: React.FC<Props> = ({
     setFilterType('all');
     setSelectedRegion('all');
     setSelectedDistrict('all');
+    setSelectedAssignedAgent('all');
     setSortType('newest');
     setBlock1StartDate('');
     setBlock1EndDate('');
@@ -585,6 +593,17 @@ export const ClientTable: React.FC<Props> = ({
       });
     }
 
+    if (selectedAssignedAgent !== 'all') {
+      result = result.filter((c) =>
+        doesClientMatchAssignedAgentFilter(
+          c,
+          selectedAssignedAgent,
+          block1StartDate || undefined,
+          block1EndDate || undefined
+        )
+      );
+    }
+
     result.sort((a, b) => {
       if (sortType === 'name') {
         return a.name.localeCompare(b.name, 'uz');
@@ -605,6 +624,7 @@ export const ClientTable: React.FC<Props> = ({
     sortType,
     selectedRegion,
     selectedDistrict,
+    selectedAssignedAgent,
     block1StartDate,
     block1EndDate,
     block1DateCalcMode,
@@ -619,6 +639,7 @@ export const ClientTable: React.FC<Props> = ({
     sortType,
     selectedRegion,
     selectedDistrict,
+    selectedAssignedAgent,
     block1StartDate,
     block1EndDate,
     block1DateCalcMode,
@@ -1374,10 +1395,14 @@ export const ClientTable: React.FC<Props> = ({
     clients.forEach((client) => {
       const rawOccurrences = allDeliveryOccurrencesByClient.get(client.id) || [];
 
-      // Filter occurrences by date range first
+      // Filter occurrences by date range and historical assigned agent first
       const dateMatchedOccurrences = rawOccurrences.filter((occ) => {
         if (effectiveBlock2Start && occ.date < effectiveBlock2Start) return false;
         if (effectiveBlock2End && occ.date > effectiveBlock2End) return false;
+        if (block2AssignedAgent !== 'all') {
+          const assignedAtOcc = getClientAssignedAgentAtTime(client, occ.date);
+          if (assignedAtOcc !== block2AssignedAgent) return false;
+        }
         return true;
       });
 
@@ -1563,6 +1588,7 @@ export const ClientTable: React.FC<Props> = ({
     minProductQty,
     maxProductQty,
     deferredBlock2Search,
+    block2AssignedAgent,
     block2OrderMode,
   ]);
 
@@ -1577,6 +1603,7 @@ export const ClientTable: React.FC<Props> = ({
     minProductQty,
     maxProductQty,
     deferredBlock2Search,
+    block2AssignedAgent,
     block2OrderMode,
     block2PageSize,
   ]);
@@ -1632,6 +1659,7 @@ export const ClientTable: React.FC<Props> = ({
 
   const isBlock2FilterActive =
     block2Search.trim() !== '' ||
+    block2AssignedAgent !== 'all' ||
     block2StartDate !== '' ||
     block2EndDate !== '' ||
     selectedProducts.length > 0 ||
@@ -1641,6 +1669,7 @@ export const ClientTable: React.FC<Props> = ({
 
   const resetBlock2Filters = () => {
     setBlock2Search('');
+    setBlock2AssignedAgent('all');
     setBlock2StartDate('');
     setBlock2EndDate('');
     setSelectedProducts([]);
@@ -1883,6 +1912,26 @@ export const ClientTable: React.FC<Props> = ({
                   </div>
                 </div>
 
+                {/* 2b. Biriktirilgan agent bo'yicha filtr */}
+                <div className="relative flex items-center">
+                  <div className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50/70 hover:bg-indigo-100/80 rounded-xl border border-indigo-200 text-xs font-medium text-indigo-900">
+                    <Users className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <select
+                      value={selectedAssignedAgent}
+                      onChange={(e) => setSelectedAssignedAgent(e.target.value)}
+                      className="bg-transparent outline-none cursor-pointer text-indigo-950 font-semibold max-w-[180px] truncate"
+                      title="Biriktirilgan agent bo'yicha filtr"
+                    >
+                      <option value="all">Barcha biriktirilgan agentlar</option>
+                      {ASSIGNABLE_AGENTS.map((ag) => (
+                        <option key={ag.username} value={ag.username}>
+                          Agent: {ag.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
                 {/* 3. Yangi qo'shilganlar (Sort selector) */}
                 <div className="relative flex items-center">
                   <div className="flex items-center gap-1.5 px-3 py-2 bg-neutral-50 hover:bg-neutral-100 rounded-xl border border-neutral-200 text-xs font-medium text-neutral-700">
@@ -2117,6 +2166,20 @@ export const ClientTable: React.FC<Props> = ({
                 </span>
               )}
 
+              {selectedAssignedAgent !== 'all' && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-300 font-bold text-xs">
+                  <Users className="w-3.5 h-3.5 text-indigo-700" />
+                  <span>Agent: {getAgentDisplayName(selectedAssignedAgent)}</span>
+                  <button
+                    onClick={() => setSelectedAssignedAgent('all')}
+                    className="p-0.5 hover:bg-indigo-200 rounded text-indigo-800 transition cursor-pointer"
+                    title="Agent filtrini tozalash"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </span>
+              )}
+
               {isBlock1FilterActive && (
                 <button
                   type="button"
@@ -2292,7 +2355,6 @@ export const ClientTable: React.FC<Props> = ({
                       <th className="py-3.5 px-4 text-right">
                         {block1StartDate || block1EndDate ? 'Tanlangan davr haqdorligi' : 'Joriy haqdorlik'}
                       </th>
-                      <th className="py-3.5 px-4">Qo'shgan & Sana</th>
                       <th className="py-3.5 px-4 text-center">Amallar</th>
                     </tr>
                   </thead>
@@ -2301,6 +2363,7 @@ export const ClientTable: React.FC<Props> = ({
                       const bal = clientBlock1BalanceMap.get(client.id);
                       const dispDebt = bal ? bal.debt : client.currentDebt;
                       const dispAdv = bal ? bal.advance : client.currentAdvance;
+                      const assignedAg = getClientAssignedAgent(client);
                       return (
                         <tr
                           key={client.id}
@@ -2309,8 +2372,20 @@ export const ClientTable: React.FC<Props> = ({
                         >
                           {/* Name & Phone */}
                           <td className="py-3.5 px-4">
-                            <div className="font-bold text-sm text-neutral-900 group-hover:text-rose-700 transition-colors">
-                              {client.name}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-sm text-neutral-900 group-hover:text-rose-700 transition-colors">
+                                {client.name}
+                              </span>
+                              <span
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  assignedAg === 'agentp1'
+                                    ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                                    : 'bg-indigo-100 text-indigo-900 border border-indigo-200'
+                                }`}
+                                title="Biriktirilgan agent"
+                              >
+                                {getAgentDisplayName(assignedAg)}
+                              </span>
                             </div>
                             <div className="flex items-center gap-1.5 text-neutral-600 mt-0.5">
                               <Phone className="w-3 h-3 text-neutral-400 shrink-0" />
@@ -2318,17 +2393,6 @@ export const ClientTable: React.FC<Props> = ({
                                 {client.phone || "Telefon yo'q"}
                               </span>
                             </div>
-                            {client.lastPlanCloseReason && (
-                              <div
-                                className="mt-1 flex items-center gap-1 text-[10px] text-rose-800 font-semibold truncate max-w-[200px] bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200"
-                                title={`Reja yopilish sababi: ${client.lastPlanCloseReason}`}
-                              >
-                                <Lock className="w-2.5 h-2.5 text-rose-700 shrink-0" />
-                                <span className="truncate">
-                                  Yopilgan: "{client.lastPlanCloseReason}"
-                                </span>
-                              </div>
-                            )}
                           </td>
 
                           {/* Address: Viloyat, Tuman, Mo'ljal */}
@@ -2379,24 +2443,6 @@ export const ClientTable: React.FC<Props> = ({
                             ) : (
                               <span className="text-neutral-400 font-mono">0 USD</span>
                             )}
-                          </td>
-
-                          {/* Author & Date */}
-                          <td className="py-3.5 px-4 whitespace-nowrap">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold font-mono ${
-                                  client.createdBy === 'agentp1'
-                                    ? 'bg-amber-100 text-amber-900 border border-amber-200'
-                                    : 'bg-rose-100 text-rose-900 border border-rose-200'
-                                }`}
-                              >
-                                {getAgentDisplayName(client.createdBy || 'adminc')}
-                              </span>
-                            </div>
-                            <div className="text-[10px] text-neutral-500 font-mono mt-0.5">
-                              {formatDate(client.createdAt)}
-                            </div>
                           </td>
 
                           {/* Actions (Faqat Ko'rish, Tahrirlash, O'chirish) */}
@@ -2454,7 +2500,7 @@ export const ClientTable: React.FC<Props> = ({
                       <td className="py-3.5 px-4 text-right font-mono font-extrabold text-emerald-800 bg-emerald-100/80 tabular-nums">
                         {formatMoney(filteredSummary.totalAdvance)}
                       </td>
-                      <td colSpan={2} className="py-3.5 px-4 text-right text-[11px] font-mono">
+                      <td colSpan={1} className="py-3.5 px-4 text-right text-[11px] font-mono">
                         <span className="text-neutral-500 mr-1">Sof balans:</span>
                         <span
                           className={`font-extrabold ${
@@ -2478,6 +2524,7 @@ export const ClientTable: React.FC<Props> = ({
                 const bal = clientBlock1BalanceMap.get(client.id);
                 const dispDebt = bal ? bal.debt : client.currentDebt;
                 const dispAdv = bal ? bal.advance : client.currentAdvance;
+                const assignedAg = getClientAssignedAgent(client);
                 return (
                   <div
                     key={client.id}
@@ -2490,9 +2537,20 @@ export const ClientTable: React.FC<Props> = ({
                           {client.name.slice(0, 2).toUpperCase()}
                         </div>
                         <div>
-                          <h4 className="text-sm font-bold text-neutral-900 leading-tight">
-                            {client.name}
-                          </h4>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <h4 className="text-sm font-bold text-neutral-900 leading-tight">
+                              {client.name}
+                            </h4>
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                assignedAg === 'agentp1'
+                                  ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                                  : 'bg-indigo-100 text-indigo-900 border border-indigo-200'
+                              }`}
+                            >
+                              {getAgentDisplayName(assignedAg)}
+                            </span>
+                          </div>
                           <p
                             className="text-[11px] text-neutral-500 truncate max-w-[200px]"
                             title={client.address}
@@ -2502,17 +2560,6 @@ export const ClientTable: React.FC<Props> = ({
                               "Manzil ko'rsatilmagan"}
                             {client.landmark ? ` (${client.landmark})` : ''}
                           </p>
-                          {client.lastPlanCloseReason && (
-                            <div
-                              className="mt-1 flex items-center gap-1 text-[10px] text-rose-800 font-semibold truncate max-w-[200px] bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200"
-                              title={`Reja yopilish sababi: ${client.lastPlanCloseReason}`}
-                            >
-                              <Lock className="w-2.5 h-2.5 text-rose-700 shrink-0" />
-                              <span className="truncate">
-                                Yopilgan: "{client.lastPlanCloseReason}"
-                              </span>
-                            </div>
-                          )}
                         </div>
                       </div>
 
@@ -2545,23 +2592,6 @@ export const ClientTable: React.FC<Props> = ({
                           {formatMoney(dispAdv)}
                         </span>
                       </div>
-                    </div>
-
-                    {/* Author & Creation date on mobile */}
-                    <div className="flex items-center justify-between text-[11px] text-neutral-500 pt-1">
-                      <span className="flex items-center gap-1.5">
-                        <span>Qo'shgan:</span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded font-mono font-bold text-[10px] ${
-                            client.createdBy === 'agentp1'
-                              ? 'bg-amber-100 text-amber-900 border border-amber-200'
-                              : 'bg-rose-100 text-rose-900 border border-rose-200'
-                          }`}
-                        >
-                          {getAgentDisplayName(client.createdBy || 'adminc')}
-                        </span>
-                      </span>
-                      <span className="font-mono text-[10px]">{formatDate(client.createdAt)}</span>
                     </div>
 
                     {/* Quick actions for mobile (Faqat Ko'rish, Tahrirlash, O'chirish) */}
@@ -2791,6 +2821,23 @@ export const ClientTable: React.FC<Props> = ({
                     onChange={(e) => setBlock2EndDate(e.target.value)}
                     className="font-mono font-bold text-neutral-900 bg-transparent outline-none cursor-pointer"
                   />
+                </div>
+
+                <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-indigo-200 text-xs">
+                  <Users className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <select
+                    value={block2AssignedAgent}
+                    onChange={(e) => setBlock2AssignedAgent(e.target.value)}
+                    className="bg-transparent outline-none cursor-pointer text-indigo-950 font-bold"
+                    title="Biriktirilgan agent bo'yicha filtr (tarixiy biriktirish saqlanadi)"
+                  >
+                    <option value="all">Biriktirilgan agent: Barchasi</option>
+                    {ASSIGNABLE_AGENTS.map((ag) => (
+                      <option key={ag.username} value={ag.username}>
+                        Agent: {ag.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 {(block2StartDate || block2EndDate) && (

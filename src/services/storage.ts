@@ -24,6 +24,10 @@ import {
   getInitialDebtForClient,
   hasClientCreationLog,
   computeExpectedBalanceFromInitial,
+  getClientAssignedAgent,
+  getDefaultAssignedAgentForClient,
+  getAgentDisplayName,
+  normalizeAssignableAgent,
 } from '../utils/format';
 
 const STORAGE_KEY = 'savdo_clients_data_v1';
@@ -428,6 +432,16 @@ class StorageService {
             if (!district) district = parsedLoc.district;
             if (!landmark) landmark = parsedLoc.landmark;
           }
+          const resolvedAssignedAgent = getClientAssignedAgent(c);
+          const existingHistory = Array.isArray(c.agentAssignmentHistory) && c.agentAssignmentHistory.length > 0
+            ? c.agentAssignmentHistory
+            : [
+                {
+                  agent: resolvedAssignedAgent,
+                  assignedAt: c.createdAt || '2020-01-01T00:00:00.000Z',
+                  changedBy: c.createdBy || 'adminc',
+                },
+              ];
           return {
             ...c,
             initialDebt: getInitialDebtForClient(c),
@@ -435,6 +449,8 @@ class StorageService {
             district,
             landmark,
             createdBy: c.createdBy || 'adminc',
+            assignedAgent: resolvedAssignedAgent,
+            agentAssignmentHistory: existingHistory,
             logs: c.logs || [],
           };
         });
@@ -467,6 +483,54 @@ class StorageService {
     return this.clientsMapCache?.get(id);
   }
 
+  /**
+   * One-time backfill for existing clients that don't yet have an explicit assignedAgent persisted:
+   * assigns the 55 specified K-codes to Mirsaid ('agentp1') and all remaining clients to Eldorbek ('agentc1').
+   */
+  public ensureDefaultClientAgentAssignments(): { clients: Client[]; changedClients: Client[] } {
+    if (typeof window === 'undefined') return { clients: [], changedClients: [] };
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return { clients: this.getClients(), changedClients: [] };
+      const parsed: Client[] = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        return { clients: this.getClients(), changedClients: [] };
+      }
+      const changedClients: Client[] = [];
+      let anyChanged = false;
+      const updated = parsed.map((c) => {
+        if (!c || !c.id) return c;
+        const explicit = normalizeAssignableAgent(c.assignedAgent);
+        const hasHistory = Array.isArray(c.agentAssignmentHistory) && c.agentAssignmentHistory.length > 0;
+        if (explicit && hasHistory) return c;
+        const targetAgent = explicit || getDefaultAssignedAgentForClient(c);
+        const nextHistory = hasHistory
+          ? c.agentAssignmentHistory!
+          : [
+              {
+                agent: targetAgent,
+                assignedAt: c.createdAt || '2020-01-01T00:00:00.000Z',
+                changedBy: c.createdBy || 'adminc',
+              },
+            ];
+        const nextClient: Client = {
+          ...c,
+          assignedAgent: targetAgent,
+          agentAssignmentHistory: nextHistory,
+        };
+        anyChanged = true;
+        changedClients.push(nextClient);
+        return nextClient;
+      });
+      if (anyChanged) {
+        this.saveClients(updated);
+      }
+      return { clients: this.getClients(), changedClients };
+    } catch {
+      return { clients: this.getClients(), changedClients: [] };
+    }
+  }
+
   public addClient(
     clientData: Omit<Client, 'id' | 'createdAt' | 'updatedAt' | 'syncStatus' | 'logs'>,
     author: string = 'adminc'
@@ -485,6 +549,9 @@ class StorageService {
       details: `${author} tomonidan yangi mijoz kiritildi. Qarz: ${clientData.currentDebt || 0} USD, Avans: ${clientData.currentAdvance || 0} USD`,
     };
 
+    const resolvedAssigned =
+      normalizeAssignableAgent(clientData.assignedAgent) ||
+      getDefaultAssignedAgentForClient(clientData);
     const newClient: Client = {
       ...clientData,
       initialDebt: clientData.initialDebt !== undefined ? clientData.initialDebt : (clientData.currentDebt || 0),
@@ -492,6 +559,17 @@ class StorageService {
       createdAt: nowStr,
       updatedAt: nowStr,
       createdBy: author,
+      assignedAgent: resolvedAssigned,
+      agentAssignmentHistory:
+        Array.isArray(clientData.agentAssignmentHistory) && clientData.agentAssignmentHistory.length > 0
+          ? clientData.agentAssignmentHistory
+          : [
+              {
+                agent: resolvedAssigned,
+                assignedAt: nowStr,
+                changedBy: author,
+              },
+            ],
       syncStatus: navigator.onLine ? 'synced' : 'pending',
       logs: [initialLog],
     };
@@ -523,6 +601,9 @@ class StorageService {
         details: `${author} tomonidan Excel fayldan yuklandi. Qarz: ${clientData.currentDebt || 0} USD, Avans: ${clientData.currentAdvance || 0} USD`,
       };
 
+      const resolvedAssigned =
+        normalizeAssignableAgent(clientData.assignedAgent) ||
+        getDefaultAssignedAgentForClient(clientData);
       const newClient: Client = {
         ...clientData,
         initialDebt: clientData.initialDebt !== undefined ? clientData.initialDebt : (clientData.currentDebt || 0),
@@ -530,6 +611,14 @@ class StorageService {
         createdAt: nowStr,
         updatedAt: nowStr,
         createdBy: author,
+        assignedAgent: resolvedAssigned,
+        agentAssignmentHistory: [
+          {
+            agent: resolvedAssigned,
+            assignedAt: nowStr,
+            changedBy: author,
+          },
+        ],
         syncStatus: navigator.onLine ? 'synced' : 'pending',
         logs: [initialLog],
       };
@@ -660,9 +749,53 @@ class StorageService {
       }
     }
 
+    const nowUpdateIso = new Date().toISOString();
+    const prevAssignedAgent = getClientAssignedAgent(existing);
+    const requestedAssignedAgent =
+      updates.assignedAgent !== undefined
+        ? normalizeAssignableAgent(updates.assignedAgent) || prevAssignedAgent
+        : prevAssignedAgent;
+
+    let nextAssignmentHistory =
+      Array.isArray(existing.agentAssignmentHistory) && existing.agentAssignmentHistory.length > 0
+        ? existing.agentAssignmentHistory.map((h) => ({ ...h }))
+        : [
+            {
+              agent: prevAssignedAgent,
+              assignedAt: existing.createdAt || '2020-01-01T00:00:00.000Z',
+              changedBy: existing.createdBy || 'adminc',
+            },
+          ];
+
+    if (updates.assignedAgent !== undefined && requestedAssignedAgent !== prevAssignedAgent) {
+      // Close the previous open assignment entry at the exact moment of change
+      for (let i = nextAssignmentHistory.length - 1; i >= 0; i--) {
+        if (!nextAssignmentHistory[i].unassignedAt) {
+          nextAssignmentHistory[i].unassignedAt = nowUpdateIso;
+          break;
+        }
+      }
+      nextAssignmentHistory.push({
+        agent: requestedAssignedAgent,
+        assignedAt: nowUpdateIso,
+        changedBy: (updates as any).updatedBy || 'adminc',
+      });
+      updatedLogs.unshift({
+        id: 'log_' + Date.now() + '_agent_change',
+        clientId: id,
+        author: (updates as any).updatedBy || 'adminc',
+        timestamp: nowUpdateIso,
+        type: 'updated',
+        title: "Biriktirilgan agent o'zgartirildi",
+        details: `Biriktirilgan agent ${getAgentDisplayName(prevAssignedAgent)} (@${prevAssignedAgent}) dan ${getAgentDisplayName(requestedAssignedAgent)} (@${requestedAssignedAgent}) ga o'zgartirildi. Oldingi davrdagi amallar va filtrlar eski agent hisobida saqlanadi.`,
+      });
+    }
+
     const updated: Client = {
       ...existing,
       ...updates,
+      assignedAgent: requestedAssignedAgent,
+      agentAssignmentHistory: nextAssignmentHistory,
       initialDebt:
         updates.initialDebt !== undefined
           ? Math.round(Math.max(0, Number(updates.initialDebt) || 0) * 100) / 100
@@ -680,7 +813,7 @@ class StorageService {
             : existing.manualBalanceOverride,
       createdAt: newCreatedAt,
       logs: updatedLogs,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowUpdateIso,
       syncStatus: navigator.onLine ? 'synced' : 'pending',
     };
 
@@ -4554,6 +4687,17 @@ class StorageService {
         byPaymentMethod: Record<string, number>;
       }
     >();
+    const deliveredLineItems: Array<{
+      clientId: string;
+      clientName: string;
+      warehouseId: string;
+      productName: string;
+      unit: string;
+      quantity: number;
+      totalPrice: number;
+      decadeIdx: 0 | 1 | 2;
+    }> = [];
+
     let totalDeliveredOverall = 0;
     let totalDeliveredQtyOverall = 0;
     const overallDeliveredByDecade: [number, number, number] = [0, 0, 0];
@@ -4565,7 +4709,14 @@ class StorageService {
       val: number,
       qty: number,
       dt: Date,
-      paymentMethod?: string
+      paymentMethod?: string,
+      items?: Array<{
+        warehouseId?: string;
+        name: string;
+        unit?: string;
+        quantity: number;
+        totalPrice: number;
+      }>
     ) => {
       if ((val <= 0 && qty <= 0) || deletedIds.has(clientId)) return;
       const decIdx = getDecadeIndexForDate(dt);
@@ -4596,6 +4747,25 @@ class StorageService {
       cur.byPaymentMethod[methodKey] =
         Math.round(((cur.byPaymentMethod[methodKey] || 0) + safeVal) * 100) / 100;
       perClientDeliveredMap.set(clientId, cur);
+
+      if (items && items.length > 0) {
+        const cName = clientsMap.get(clientId)?.name || 'Mijoz';
+        items.forEach((it) => {
+          const itQty = Math.max(0, Number(it.quantity) || 0);
+          const itPrice = Math.max(0, Number(it.totalPrice) || 0);
+          if (itQty <= 0 && itPrice <= 0) return;
+          deliveredLineItems.push({
+            clientId,
+            clientName: cName,
+            warehouseId: it.warehouseId || '',
+            productName: (it.name || 'Mahsulot').trim(),
+            unit: (it.unit || 'dona').trim(),
+            quantity: itQty,
+            totalPrice: Math.round(itPrice * 100) / 100,
+            decadeIdx: decIdx,
+          });
+        });
+      }
     };
 
     // 1. Track all product deliveries from daily plans (whether on debt/credit, cash, card, bank, or QR)
@@ -4620,7 +4790,14 @@ class StorageService {
                   delivVal,
                   delivQty,
                   actTime,
-                  act.deliveryPayment?.paymentType || dp.deliveryPayment?.paymentType || 'qarzga'
+                  act.deliveryPayment?.paymentType || dp.deliveryPayment?.paymentType || 'qarzga',
+                  act.productsDelivered.map((p) => ({
+                    warehouseId: p.warehouseId,
+                    name: p.name,
+                    unit: p.unit,
+                    quantity: Number(p.quantity) || 0,
+                    totalPrice: p.totalPrice || (p.quantity || 0) * (p.unitPrice || 0),
+                  }))
                 );
               }
             }
@@ -4643,7 +4820,14 @@ class StorageService {
               delivVal,
               delivQty,
               compTime,
-              dp.deliveryPayment?.paymentType || 'qarzga'
+              dp.deliveryPayment?.paymentType || 'qarzga',
+              dp.productsDelivered.map((p) => ({
+                warehouseId: p.warehouseId,
+                name: p.name,
+                unit: p.unit,
+                quantity: Number(p.quantity) || 0,
+                totalPrice: p.totalPrice || (p.quantity || 0) * (p.unitPrice || 0),
+              }))
             );
           }
         }
@@ -4659,11 +4843,19 @@ class StorageService {
           if (logTime >= startDateObj && logTime <= endDateObj) {
             const val = Number(log.amountChanged) || 0;
             const qtyMatch = String(log.details || '').match(
-              /(\d+(?:\.\d+)?)\s*(?:dona|ta|sht|qop|kg|litr|metr|upakovka|karobka|kanistr|bochka|korobka)/i
+              /(\d+(?:\.\d+)?)\s*(dona|ta|sht|qop|kg|litr|metr|upakovka|karobka|kanistr|bochka|korobka)/i
             );
             const parsedQty = qtyMatch ? Number(qtyMatch[1]) || 0 : 0;
+            const parsedUnit = qtyMatch ? qtyMatch[2] : 'dona';
             if (val > 0 || parsedQty > 0) {
-              recordDelivery(client.id, val, parsedQty, logTime, 'qarzga');
+              recordDelivery(client.id, val, parsedQty, logTime, 'qarzga', [
+                {
+                  name: log.title || 'Mahsulot',
+                  unit: parsedUnit,
+                  quantity: parsedQty > 0 ? parsedQty : 1,
+                  totalPrice: val,
+                },
+              ]);
             }
           }
         }
@@ -4913,6 +5105,171 @@ class StorageService {
       },
     ];
 
+    // 3. Item-level Planned vs Delivered Matching + Extra/Unplanned Delivered Products
+    const normProdName = (s: string) =>
+      String(s || '')
+        .toLowerCase()
+        .replace(/[`'’‘ʻʼ]/g, "'")
+        .replace(/[\[\]().,/-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const plannedAggMap = new Map<
+      string,
+      {
+        key: string;
+        warehouseId: string;
+        productName: string;
+        unit: string;
+        plannedQty: number;
+        plannedAmount: number;
+        deliveredQty: number;
+        deliveredAmount: number;
+        nameNorm: string;
+      }
+    >();
+
+    clientPlanResults.forEach((cr) => {
+      (cr.plannedProducts || []).forEach((pp) => {
+        const wId = (pp.warehouseId || '').trim();
+        const nNorm = normProdName(pp.productName);
+        const key = wId ? `wh:${wId}` : `name:${nNorm}`;
+        const existing = plannedAggMap.get(key);
+        const qty = Math.max(0, Number(pp.quantity) || 0);
+        const amt = Math.max(0, Number(pp.totalPrice) || 0);
+        if (existing) {
+          existing.plannedQty = Math.round((existing.plannedQty + qty) * 100) / 100;
+          existing.plannedAmount = Math.round((existing.plannedAmount + amt) * 100) / 100;
+        } else {
+          plannedAggMap.set(key, {
+            key,
+            warehouseId: wId,
+            productName: pp.productName,
+            unit: pp.unit || 'dona',
+            plannedQty: qty,
+            plannedAmount: amt,
+            deliveredQty: 0,
+            deliveredAmount: 0,
+            nameNorm: nNorm,
+          });
+        }
+      });
+    });
+
+    const unplannedAggMap = new Map<
+      string,
+      {
+        key: string;
+        productName: string;
+        unit: string;
+        quantity: number;
+        totalPrice: number;
+        deliveriesCount: number;
+        clientNamesSet: Set<string>;
+      }
+    >();
+
+    const plannedEntries = Array.from(plannedAggMap.values());
+
+    deliveredLineItems.forEach((dl) => {
+      const dlNorm = normProdName(dl.productName);
+      // Try exact warehouseId match first, then normalized name match
+      let matchedPlanned = dl.warehouseId
+        ? plannedEntries.find((pe) => pe.warehouseId && pe.warehouseId === dl.warehouseId)
+        : undefined;
+      if (!matchedPlanned && dlNorm) {
+        matchedPlanned = plannedEntries.find(
+          (pe) =>
+            pe.nameNorm === dlNorm ||
+            (pe.nameNorm.length >= 4 && dlNorm.includes(pe.nameNorm)) ||
+            (dlNorm.length >= 4 && pe.nameNorm.includes(dlNorm))
+        );
+      }
+
+      if (matchedPlanned) {
+        matchedPlanned.deliveredQty =
+          Math.round((matchedPlanned.deliveredQty + dl.quantity) * 100) / 100;
+        matchedPlanned.deliveredAmount =
+          Math.round((matchedPlanned.deliveredAmount + dl.totalPrice) * 100) / 100;
+      } else {
+        const uKey = dl.warehouseId ? `wh:${dl.warehouseId}` : `name:${dlNorm || dl.productName}`;
+        const existingU = unplannedAggMap.get(uKey);
+        if (existingU) {
+          existingU.quantity = Math.round((existingU.quantity + dl.quantity) * 100) / 100;
+          existingU.totalPrice = Math.round((existingU.totalPrice + dl.totalPrice) * 100) / 100;
+          existingU.deliveriesCount += 1;
+          existingU.clientNamesSet.add(dl.clientName);
+        } else {
+          unplannedAggMap.set(uKey, {
+            key: uKey,
+            productName: dl.productName,
+            unit: dl.unit || 'dona',
+            quantity: dl.quantity,
+            totalPrice: dl.totalPrice,
+            deliveriesCount: 1,
+            clientNamesSet: new Set([dl.clientName]),
+          });
+        }
+      }
+    });
+
+    const plannedProductsMatchSummary = plannedEntries
+      .map((pe) => {
+        const matchedQty = Math.round(Math.min(pe.plannedQty, pe.deliveredQty) * 100) / 100;
+        const extraQty = Math.round(Math.max(0, pe.deliveredQty - pe.plannedQty) * 100) / 100;
+        const matchPct =
+          pe.plannedQty > 0
+            ? Math.min(100, Math.round(((matchedQty / pe.plannedQty) * 100) * 10) / 10)
+            : 0;
+        return {
+          key: pe.key,
+          warehouseId: pe.warehouseId,
+          productName: pe.productName,
+          unit: pe.unit,
+          plannedQty: pe.plannedQty,
+          plannedAmount: pe.plannedAmount,
+          deliveredQty: pe.deliveredQty,
+          deliveredAmount: pe.deliveredAmount,
+          matchedQty,
+          extraQty,
+          matchPercentage: matchPct,
+        };
+      })
+      .sort((a, b) => b.plannedQty - a.plannedQty);
+
+    const totalPlannedMatchQty = Math.round(
+      plannedProductsMatchSummary.reduce((s, p) => s + p.plannedQty, 0) * 100
+    ) / 100;
+    const totalMatchedQty = Math.round(
+      plannedProductsMatchSummary.reduce((s, p) => s + p.matchedQty, 0) * 100
+    ) / 100;
+    const totalMatchedDeliveredAmount = Math.round(
+      plannedProductsMatchSummary.reduce((s, p) => s + p.deliveredAmount, 0) * 100
+    ) / 100;
+    const plannedMatchPercentage =
+      totalPlannedMatchQty > 0
+        ? Math.min(100, Math.round(((totalMatchedQty / totalPlannedMatchQty) * 100) * 10) / 10)
+        : 0;
+
+    const unplannedDeliveredProducts = Array.from(unplannedAggMap.values())
+      .map((u) => ({
+        key: u.key,
+        productName: u.productName,
+        unit: u.unit,
+        quantity: u.quantity,
+        totalPrice: u.totalPrice,
+        deliveriesCount: u.deliveriesCount,
+        clientNames: Array.from(u.clientNamesSet),
+      }))
+      .sort((a, b) => b.quantity - a.quantity);
+
+    const totalUnplannedQty = Math.round(
+      unplannedDeliveredProducts.reduce((s, u) => s + u.quantity, 0) * 100
+    ) / 100;
+    const totalUnplannedAmount = Math.round(
+      unplannedDeliveredProducts.reduce((s, u) => s + u.totalPrice, 0) * 100
+    ) / 100;
+
     return {
       targetResults,
       decadeResults,
@@ -4922,6 +5279,16 @@ class StorageService {
       daysLeft,
       isExpired,
       totalDeliveriesCount,
+      plannedProductsMatchSummary,
+      plannedMatchStats: {
+        totalPlannedQty: totalPlannedMatchQty,
+        totalMatchedQty,
+        totalMatchedDeliveredAmount,
+        matchPercentage: plannedMatchPercentage,
+      },
+      unplannedDeliveredProducts,
+      totalUnplannedQty,
+      totalUnplannedAmount,
     };
   }
 

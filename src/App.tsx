@@ -87,7 +87,7 @@ import {
   syncAgentMonthlyPlanPermissionToFirestore,
   isFirestoreQuotaLimited,
 } from './services/firebase';
-import { formatDateDMY, formatMoney } from './utils/format';
+import { formatDateDMY, formatMoney, formatNumber } from './utils/format';
 import { ImportedClientPayload } from './components/ExcelClientImporter';
 import { ImportedWarehouseProductPayload } from './components/ExcelWarehouseImporter';
 import {
@@ -438,6 +438,7 @@ export default function App() {
 
       if (updatedPlan) {
         setMonthlyPlans(storageService.getMonthlyPlans());
+        setIsAdminMonthlyIndicatorOpen(true);
         syncMonthlyPlanToFirestore(updatedPlan);
         addSystemLog({
           userId: currentUsername,
@@ -472,6 +473,7 @@ export default function App() {
       notes,
     });
     setMonthlyPlans(storageService.getMonthlyPlans());
+    setIsAdminMonthlyIndicatorOpen(true);
     syncMonthlyPlanToFirestore(newPlan);
     addSystemLog({
       userId: currentUsername,
@@ -656,9 +658,13 @@ export default function App() {
   useEffect(() => {
     // 0. Auto-reconcile any client balances that drifted from initialDebt + subsequent operations
     const initiallyReconciled = storageService.reconcileClientsWithInitialDebt();
-    if (initiallyReconciled.length > 0) {
+    const initialAssignRes = storageService.ensureDefaultClientAgentAssignments();
+    const initialClientsToSyncMap = new Map<string, Client>();
+    initiallyReconciled.forEach((c) => initialClientsToSyncMap.set(c.id, c));
+    initialAssignRes.changedClients.forEach((c) => initialClientsToSyncMap.set(c.id, c));
+    if (initialClientsToSyncMap.size > 0) {
       setClients([...storageService.getClients()]);
-      syncClientsBulkToFirestore(initiallyReconciled);
+      syncClientsBulkToFirestore(Array.from(initialClientsToSyncMap.values()));
     }
 
     // 1. Initial bootstrap to Firestore if remote is empty
@@ -716,8 +722,11 @@ export default function App() {
           );
           storageService.saveClients(mergedList);
           const reconciledClients = storageService.reconcileClientsWithInitialDebt();
+          const assignRes = storageService.ensureDefaultClientAgentAssignments();
           const finalClientsList =
-            reconciledClients.length > 0 ? storageService.getClients() : mergedList;
+            reconciledClients.length > 0 || assignRes.changedClients.length > 0
+              ? storageService.getClients()
+              : mergedList;
           setClients([...finalClientsList]);
           // Keep open client modals in sync with remote changes
           setSelectedClient((prev) =>
@@ -726,8 +735,11 @@ export default function App() {
           setPaymentClient((prev) =>
             prev ? finalClientsList.find((c) => c.id === prev.id) || prev : null
           );
-          if (reconciledClients.length > 0) {
-            syncClientsBulkToFirestore(reconciledClients);
+          const clientsToResyncMap = new Map<string, Client>();
+          reconciledClients.forEach((c) => clientsToResyncMap.set(c.id, c));
+          assignRes.changedClients.forEach((c) => clientsToResyncMap.set(c.id, c));
+          if (clientsToResyncMap.size > 0) {
+            syncClientsBulkToFirestore(Array.from(clientsToResyncMap.values()));
           }
           // Re-evaluate dailyPlans so any plans belonging to removed clients disappear immediately
           setDailyPlans([...storageService.getActive24hPlans()]);
@@ -2609,13 +2621,20 @@ export default function App() {
                       })()}
 
                       {activeMonthlyProductPlan && adminMonthlyIndicator.product && (() => {
-                        const stat = adminMonthlyIndicator.product.targetResults[0] || {
+                        const prodProgress = adminMonthlyIndicator.product;
+                        const stat = prodProgress.targetResults[0] || {
                           targetAmount: 0,
                           deliveredAmount: 0,
                           remainingAmount: 0,
+                          targetQuantity: 0,
+                          deliveredQuantity: 0,
+                          remainingQuantity: 0,
                           percentage: 0,
                         };
-                        const pct = Math.min(100, Math.max(0, adminMonthlyIndicator.product.overallPercentage));
+                        const pct = Math.min(100, Math.max(0, prodProgress.overallPercentage));
+                        const matchStats = prodProgress.plannedMatchStats;
+                        const plannedList = prodProgress.plannedProductsMatchSummary || [];
+                        const unplannedList = prodProgress.unplannedDeliveredProducts || [];
                         return (
                           <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/80 via-white to-violet-50/50 border border-indigo-200/90 shadow-xs space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
@@ -2628,12 +2647,12 @@ export default function App() {
                                     Mahsulot berish indikatori
                                   </div>
                                   <div className="text-[10.5px] text-neutral-500 font-mono">
-                                    {activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate} ({adminMonthlyIndicator.product.daysLeft} kun qoldi)
+                                    {activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate} ({prodProgress.daysLeft} kun qoldi)
                                   </div>
                                 </div>
                               </div>
                               <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800 shrink-0">
-                                {adminMonthlyIndicator.product.overallPercentage}%
+                                {prodProgress.overallPercentage}%
                               </span>
                             </div>
 
@@ -2653,29 +2672,111 @@ export default function App() {
                             <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
                               <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
                                 <span className="text-[10px] font-sans text-neutral-500 block">Berildi</span>
-                                <strong className="text-emerald-700 font-extrabold">
-                                  {formatMoney(stat.deliveredAmount)}
+                                <strong className="text-emerald-700 font-extrabold block">
+                                  {formatNumber(stat.deliveredQuantity ?? 0)} dona
                                 </strong>
+                                <span className="text-[10px] text-neutral-500">
+                                  {formatMoney(stat.deliveredAmount)}
+                                </span>
                               </div>
                               <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
                                 <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
-                                <strong className="text-neutral-900 font-extrabold">
-                                  {formatMoney(stat.targetAmount)}
+                                <strong className="text-neutral-900 font-extrabold block">
+                                  {formatNumber(stat.targetQuantity ?? 0)} dona
                                 </strong>
+                                <span className="text-[10px] text-neutral-500">
+                                  {formatMoney(stat.targetAmount)}
+                                </span>
                               </div>
                               <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
                                 <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
-                                <strong className="text-indigo-700 font-extrabold">
-                                  {formatMoney(stat.remainingAmount)}
+                                <strong className="text-indigo-700 font-extrabold block">
+                                  {formatNumber(stat.remainingQuantity ?? 0)} dona
                                 </strong>
+                                <span className="text-[10px] text-neutral-500">
+                                  {formatMoney(stat.remainingAmount)}
+                                </span>
                               </div>
                             </div>
 
-                            <div className="px-2.5 py-1 rounded-lg bg-white/80 border border-indigo-100 text-[10.5px] flex items-center justify-between">
-                              <span className="text-neutral-600 font-semibold">Yetkazib berishlar soni:</span>
-                              <span className="font-mono font-extrabold text-indigo-900">
-                                {adminMonthlyIndicator.product.totalDeliveriesCount} ta amal
-                              </span>
+                            {prodProgress.decadeResults && (
+                              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                                {prodProgress.decadeResults.map((dec) => (
+                                  <div
+                                    key={dec.decadeNumber}
+                                    className="px-2 py-1 rounded-lg bg-white/80 border border-indigo-200/70 text-[10px] flex items-center justify-between gap-1"
+                                  >
+                                    <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
+                                    <span className="font-mono font-extrabold text-indigo-800">{dec.percentage}%</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Rejadagi mahsulotlarga moslik */}
+                            <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-extrabold text-emerald-950">
+                                  Rejadagi mahsulotlarga moslik:
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-[10px]">
+                                  {matchStats?.matchPercentage ?? 0}% ({formatNumber(matchStats?.totalMatchedQty ?? 0)} / {formatNumber(matchStats?.totalPlannedQty ?? 0)} dona)
+                                </span>
+                              </div>
+                              {plannedList.length > 0 ? (
+                                <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                                  {plannedList.map((pm) => (
+                                    <div
+                                      key={pm.key}
+                                      className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-emerald-100"
+                                    >
+                                      <span className="font-semibold text-neutral-800 truncate" title={pm.productName}>
+                                        {pm.productName}
+                                      </span>
+                                      <span className="font-mono font-bold text-emerald-800 shrink-0">
+                                        {formatNumber(pm.deliveredQty)}/{formatNumber(pm.plannedQty)} {pm.unit} ({pm.matchPercentage}%)
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="text-[10.5px] text-neutral-500 italic">
+                                  Rejada aniq mahsulot belgilanmagan
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Rejadan tashqari yana nimalar berilgani */}
+                            <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-extrabold text-amber-950">
+                                  Yana berilgan (rejadan tashqari):
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white font-mono font-extrabold text-[10px]">
+                                  {unplannedList.length} tur • {formatNumber(prodProgress.totalUnplannedQty ?? 0)} dona
+                                </span>
+                              </div>
+                              {unplannedList.length > 0 ? (
+                                <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                                  {unplannedList.map((u) => (
+                                    <div
+                                      key={u.key}
+                                      className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-amber-100"
+                                    >
+                                      <span className="font-semibold text-neutral-800 truncate" title={u.productName}>
+                                        {u.productName}
+                                      </span>
+                                      <span className="font-mono font-bold text-amber-900 shrink-0">
+                                        {formatNumber(u.quantity)} {u.unit} ({formatMoney(u.totalPrice)})
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="text-[10.5px] text-neutral-500 italic">
+                                  Rejadan tashqari boshqa mahsulot berilmagan
+                                </div>
+                              )}
                             </div>
                           </div>
                         );
@@ -3370,13 +3471,20 @@ export default function App() {
                   })()}
 
                   {activeMonthlyProductPlan && adminMonthlyIndicator.product && (() => {
-                    const stat = adminMonthlyIndicator.product.targetResults[0] || {
+                    const prodProgress = adminMonthlyIndicator.product;
+                    const stat = prodProgress.targetResults[0] || {
                       targetAmount: 0,
                       deliveredAmount: 0,
                       remainingAmount: 0,
+                      targetQuantity: 0,
+                      deliveredQuantity: 0,
+                      remainingQuantity: 0,
                       percentage: 0,
                     };
-                    const pct = Math.min(100, Math.max(0, adminMonthlyIndicator.product.overallPercentage));
+                    const pct = Math.min(100, Math.max(0, prodProgress.overallPercentage));
+                    const matchStats = prodProgress.plannedMatchStats;
+                    const plannedList = prodProgress.plannedProductsMatchSummary || [];
+                    const unplannedList = prodProgress.unplannedDeliveredProducts || [];
                     return (
                       <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/80 via-white to-violet-50/50 border border-indigo-200/90 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
@@ -3389,12 +3497,12 @@ export default function App() {
                                 Mahsulot berish indikatori
                               </div>
                               <div className="text-[10.5px] text-neutral-500 font-mono">
-                                {activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate} ({adminMonthlyIndicator.product.daysLeft} kun qoldi)
+                                {activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate} ({prodProgress.daysLeft} kun qoldi)
                               </div>
                             </div>
                           </div>
                           <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800 shrink-0">
-                            {adminMonthlyIndicator.product.overallPercentage}%
+                            {prodProgress.overallPercentage}%
                           </span>
                         </div>
 
@@ -3414,29 +3522,111 @@ export default function App() {
                         <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
                           <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
                             <span className="text-[10px] font-sans text-neutral-500 block">Berildi</span>
-                            <strong className="text-emerald-700 font-extrabold">
-                              {formatMoney(stat.deliveredAmount)}
+                            <strong className="text-emerald-700 font-extrabold block">
+                              {formatNumber(stat.deliveredQuantity ?? 0)} dona
                             </strong>
+                            <span className="text-[10px] text-neutral-500">
+                              {formatMoney(stat.deliveredAmount)}
+                            </span>
                           </div>
                           <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
                             <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
-                            <strong className="text-neutral-900 font-extrabold">
-                              {formatMoney(stat.targetAmount)}
+                            <strong className="text-neutral-900 font-extrabold block">
+                              {formatNumber(stat.targetQuantity ?? 0)} dona
                             </strong>
+                            <span className="text-[10px] text-neutral-500">
+                              {formatMoney(stat.targetAmount)}
+                            </span>
                           </div>
                           <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
                             <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
-                            <strong className="text-indigo-700 font-extrabold">
-                              {formatMoney(stat.remainingAmount)}
+                            <strong className="text-indigo-700 font-extrabold block">
+                              {formatNumber(stat.remainingQuantity ?? 0)} dona
                             </strong>
+                            <span className="text-[10px] text-neutral-500">
+                              {formatMoney(stat.remainingAmount)}
+                            </span>
                           </div>
                         </div>
 
-                        <div className="px-2.5 py-1 rounded-lg bg-white/80 border border-indigo-100 text-[10.5px] flex items-center justify-between">
-                          <span className="text-neutral-600 font-semibold">Yetkazib berishlar soni:</span>
-                          <span className="font-mono font-extrabold text-indigo-900">
-                            {adminMonthlyIndicator.product.totalDeliveriesCount} ta amal
-                          </span>
+                        {prodProgress.decadeResults && (
+                          <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                            {prodProgress.decadeResults.map((dec) => (
+                              <div
+                                key={dec.decadeNumber}
+                                className="px-2 py-1 rounded-lg bg-white/80 border border-indigo-200/70 text-[10px] flex items-center justify-between gap-1"
+                              >
+                                <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
+                                <span className="font-mono font-extrabold text-indigo-800">{dec.percentage}%</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Rejadagi mahsulotlarga moslik */}
+                        <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-extrabold text-emerald-950">
+                              Rejadagi mahsulotlarga moslik:
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-[10px]">
+                              {matchStats?.matchPercentage ?? 0}% ({formatNumber(matchStats?.totalMatchedQty ?? 0)} / {formatNumber(matchStats?.totalPlannedQty ?? 0)} dona)
+                            </span>
+                          </div>
+                          {plannedList.length > 0 ? (
+                            <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                              {plannedList.map((pm) => (
+                                <div
+                                  key={pm.key}
+                                  className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-emerald-100"
+                                >
+                                  <span className="font-semibold text-neutral-800 truncate" title={pm.productName}>
+                                    {pm.productName}
+                                  </span>
+                                  <span className="font-mono font-bold text-emerald-800 shrink-0">
+                                    {formatNumber(pm.deliveredQty)}/{formatNumber(pm.plannedQty)} {pm.unit} ({pm.matchPercentage}%)
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="text-[10.5px] text-neutral-500 italic">
+                              Rejada aniq mahsulot belgilanmagan
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Rejadan tashqari yana nimalar berilgani */}
+                        <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-extrabold text-amber-950">
+                              Yana berilgan (rejadan tashqari):
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white font-mono font-extrabold text-[10px]">
+                              {unplannedList.length} tur • {formatNumber(prodProgress.totalUnplannedQty ?? 0)} dona
+                            </span>
+                          </div>
+                          {unplannedList.length > 0 ? (
+                            <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                              {unplannedList.map((u) => (
+                                <div
+                                  key={u.key}
+                                  className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-amber-100"
+                                >
+                                  <span className="font-semibold text-neutral-800 truncate" title={u.productName}>
+                                    {u.productName}
+                                  </span>
+                                  <span className="font-mono font-bold text-amber-900 shrink-0">
+                                    {formatNumber(u.quantity)} {u.unit} ({formatMoney(u.totalPrice)})
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="text-[10.5px] text-neutral-500 italic">
+                              Rejadan tashqari boshqa mahsulot berilmagan
+                            </div>
+                          )}
                         </div>
                       </div>
                     );

@@ -514,6 +514,154 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
             </div>
           )}
 
+          {/* Rejadagi mahsulotlarga moslik va rejadan tashqari berilgan mahsulotlar */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
+            {/* 1. Rejadagi mahsulotlar qanchalik to'g'ri kelgani */}
+            <div className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200/90 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h4 className="text-xs font-extrabold text-emerald-950 uppercase tracking-wide">
+                    Rejadagi mahsulotlarga moslik
+                  </h4>
+                  <p className="text-[11px] text-emerald-800/80 font-medium">
+                    Berilgan mahsulotlar rejadagi aniq mahsulotlarga qanchalik to&apos;g&apos;ri kelgani
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-xs font-black font-mono shrink-0">
+                  {progress.plannedMatchStats?.matchPercentage ?? 0}% mos
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] font-bold text-emerald-900 bg-white/85 px-2.5 py-1.5 rounded-lg border border-emerald-200/70">
+                <span>
+                  Mos kelgani: {formatNum(progress.plannedMatchStats?.totalMatchedQty ?? 0)} /{' '}
+                  {formatNum(progress.plannedMatchStats?.totalPlannedQty ?? 0)} dona
+                </span>
+                <span className="font-mono">
+                  {formatNum(progress.plannedMatchStats?.totalMatchedDeliveredAmount ?? 0)} USD
+                </span>
+              </div>
+
+              {progress.plannedProductsMatchSummary && progress.plannedProductsMatchSummary.length > 0 ? (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                  {progress.plannedProductsMatchSummary.map((item) => (
+                    <div
+                      key={item.key}
+                      className="p-2 rounded-lg bg-white border border-emerald-100 text-xs space-y-1"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-bold text-slate-800 leading-snug">
+                          {item.productName}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black font-mono shrink-0 ${
+                            item.matchPercentage >= 100
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : item.matchPercentage > 0
+                                ? 'bg-indigo-100 text-indigo-800'
+                                : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {item.matchPercentage}%
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-600 font-semibold">
+                        <span>
+                          Berildi:{' '}
+                          <strong className="text-emerald-700">
+                            {formatNum(item.deliveredQty)} {item.unit}
+                          </strong>{' '}
+                          / Reja:{' '}
+                          <strong className="text-slate-800">
+                            {formatNum(item.plannedQty)} {item.unit}
+                          </strong>
+                          {item.extraQty > 0 && (
+                            <span className="ml-1 text-indigo-700">
+                              (+{formatNum(item.extraQty)} ortiqcha)
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-500">
+                          {formatNum(item.deliveredAmount)} $
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${
+                            item.matchPercentage >= 100 ? 'bg-emerald-500' : 'bg-indigo-500'
+                          }`}
+                          style={{ width: `${Math.min(100, item.matchPercentage)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500 italic py-2">
+                  Rejada aniq mahsulotlar tanlanmagan.
+                </div>
+              )}
+            </div>
+
+            {/* 2. Rejadan tashqari yana nimalar berilgani */}
+            <div className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200/90 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h4 className="text-xs font-extrabold text-amber-950 uppercase tracking-wide">
+                    Rejadan tashqari yana berilgan mahsulotlar
+                  </h4>
+                  <p className="text-[11px] text-amber-800/80 font-medium">
+                    Ushbu reja muddatida rejadagidan boshqa berilgan mahsulotlar ro&apos;yxati
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-amber-600 text-white text-xs font-black font-mono shrink-0">
+                  {progress.unplannedDeliveredProducts?.length ?? 0} tur
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] font-bold text-amber-950 bg-white/85 px-2.5 py-1.5 rounded-lg border border-amber-200/70">
+                <span>
+                  Jami qo&apos;shimcha: {formatNum(progress.totalUnplannedQty ?? 0)} dona
+                </span>
+                <span className="font-mono">
+                  {formatNum(progress.totalUnplannedAmount ?? 0)} USD
+                </span>
+              </div>
+
+              {progress.unplannedDeliveredProducts && progress.unplannedDeliveredProducts.length > 0 ? (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                  {progress.unplannedDeliveredProducts.map((u) => (
+                    <div
+                      key={u.key}
+                      className="p-2 rounded-lg bg-white border border-amber-100 text-xs space-y-0.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-bold text-slate-800 leading-snug">
+                          {u.productName}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black font-mono shrink-0">
+                          {formatNum(u.quantity)} {u.unit}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[10.5px] text-slate-500">
+                        <span className="truncate max-w-[220px]" title={u.clientNames.join(', ')}>
+                          Mijozlar: {u.clientNames.join(', ')}
+                        </span>
+                        <span className="font-mono font-bold text-amber-800 shrink-0">
+                          {formatNum(u.totalPrice)} USD
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500 italic py-4 text-center bg-white/60 rounded-lg border border-dashed border-amber-200">
+                  Hozircha rejadan tashqari boshqa mahsulot berilmagan
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* Per-Client 30-Day + 3x 10-Day Product Delivery Table */}
           {clientResults.length > 0 && (
             <div className="space-y-2.5 pt-1">

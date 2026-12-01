@@ -949,12 +949,117 @@ const normalizeName = (s: string): string =>
   s
     .trim()
     .toLowerCase()
-    .replace(/\s+/g, ' ');
+    .replace(/[`'’‘ʻʼ]/g, "'")
+    .replace(/[^\p{L}\p{N}'\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const extractCodeToken = (s: string): string => {
+  const m = s.trim().match(/(?:^|[\s(\[.,;:/-])([KkКк]\s*-?\s*\d{1,6})(?=$|[\s)\],.;:/-])/);
+  if (!m || !m[1]) return '';
+  const digits = m[1].replace(/[^\d]/g, '');
+  if (!digits) return '';
+  return `K${String(parseInt(digits, 10)).padStart(3, '0')}`;
+};
+
+const levenshteinDistance = (a: string, b: string): number => {
+  if (a === b) return 0;
+  const la = a.length;
+  const lb = b.length;
+  if (la === 0) return lb;
+  if (lb === 0) return la;
+  const prev = new Array<number>(lb + 1);
+  const curr = new Array<number>(lb + 1);
+  for (let j = 0; j <= lb; j++) prev[j] = j;
+  for (let i = 1; i <= la; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= lb; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= lb; j++) prev[j] = curr[j];
+  }
+  return prev[lb];
+};
+
+const stringSimilarity = (a: string, b: string): number => {
+  if (!a && !b) return 1;
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const maxLen = Math.max(a.length, b.length);
+  return 1 - levenshteinDistance(a, b) / maxLen;
+};
+
+/**
+ * Word-order-agnostic similarity between two client names (returns 0..1).
+ * Handles reordered words ("Olimov Anvar" vs "Anvar Olimov") and typos up to 90%+ threshold.
+ */
+const computeClientNameSimilarity = (rawExcel: string, rawDb: string): number => {
+  // Never cross-match two clients that explicitly have different K-codes (e.g. K013 vs K014)
+  const excelCode = extractCodeToken(rawExcel);
+  const dbCode = extractCodeToken(rawDb);
+  if (excelCode && dbCode && excelCode !== dbCode) {
+    return 0;
+  }
+
+  const a = normalizeName(rawExcel);
+  const b = normalizeName(rawDb);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+
+  // 1. Direct character similarity
+  let best = stringSimilarity(a, b);
+
+  // 2. Sorted-tokens similarity (handles any permutation of words)
+  const tokensA = a.split(' ').filter(Boolean);
+  const tokensB = b.split(' ').filter(Boolean);
+  const sortedA = [...tokensA].sort().join(' ');
+  const sortedB = [...tokensB].sort().join(' ');
+  best = Math.max(best, stringSimilarity(sortedA, sortedB));
+
+  // 3. Optimal greedy 1-to-1 token pairing (handles BOTH reordered words AND minor typos in tokens)
+  if (tokensA.length > 0 && tokensB.length > 0) {
+    const usedB = new Set<number>();
+    let matchedWeight = 0;
+    const totalCharsA = tokensA.reduce((s, t) => s + t.length, 0);
+    const totalCharsB = tokensB.reduce((s, t) => s + t.length, 0);
+    const denom = Math.max(totalCharsA, totalCharsB, 1);
+
+    // Pair longest tokens first for greedy accuracy
+    const indexedA = tokensA
+      .map((t, idx) => ({ t, idx }))
+      .sort((x, y) => y.t.length - x.t.length);
+
+    for (const { t: tokA } of indexedA) {
+      let bestIdx = -1;
+      let bestTokSim = 0;
+      for (let j = 0; j < tokensB.length; j++) {
+        if (usedB.has(j)) continue;
+        const sim = stringSimilarity(tokA, tokensB[j]);
+        if (sim > bestTokSim) {
+          bestTokSim = sim;
+          bestIdx = j;
+        }
+      }
+      if (bestIdx !== -1 && bestTokSim > 0) {
+        usedB.add(bestIdx);
+        const avgLen = (tokA.length + tokensB[bestIdx].length) / 2;
+        matchedWeight += bestTokSim * avgLen;
+      }
+    }
+    const tokenPairSim = Math.min(1, matchedWeight / denom);
+    best = Math.max(best, tokenPairSim);
+  }
+
+  return best;
+};
 
 /**
  * To'ldirilgan 1 oylik qarz rejasi Excel (.xlsx) faylini o'qish,
  * raqamligi, qiymat borligi va hozirgi qarz chegarasini tekshirib,
  * bo'sh qatorlarni avtomatik o'tkazib yuborish
+ * (Mijoz nomlari 90%+ o'xshash bo'lsa, so'zlar tartibi o'zgargan bo'lsa ham moslashtiriladi)
  */
 export async function parseMonthlyDebtPlanExcel(
   file: File,
@@ -1027,11 +1132,52 @@ export async function parseMonthlyDebtPlanExcel(
 
     const firstDataRowNum = subHeaderRowNum + 1;
 
-    // Index clients by normalized name
+    // Index clients by exact normalized name & sorted tokens for fast path
     const clientByNormName = new Map<string, Client>();
+    const clientBySortedTokens = new Map<string, Client>();
     allClients.forEach((c) => {
-      clientByNormName.set(normalizeName(c.name), c);
+      const norm = normalizeName(c.name);
+      if (norm) {
+        clientByNormName.set(norm, c);
+        const sortedKey = norm.split(' ').filter(Boolean).sort().join(' ');
+        if (sortedKey && !clientBySortedTokens.has(sortedKey)) {
+          clientBySortedTokens.set(sortedKey, c);
+        }
+      }
     });
+
+    const findBestMatchingClient = (excelName: string): Client | undefined => {
+      const norm = normalizeName(excelName);
+      if (!norm) return undefined;
+
+      // 1. Exact normalized match
+      const exact = clientByNormName.get(norm);
+      if (exact) return exact;
+
+      // 2. Exact word-order-independent match (100% same words in any order)
+      const sortedKey = norm.split(' ').filter(Boolean).sort().join(' ');
+      const sortedExact = clientBySortedTokens.get(sortedKey);
+      if (sortedExact) {
+        const excelCode = extractCodeToken(excelName);
+        const dbCode = extractCodeToken(sortedExact.name);
+        if (!excelCode || !dbCode || excelCode === dbCode) {
+          return sortedExact;
+        }
+      }
+
+      // 3. Fuzzy >= 90% similarity (including word-order changes & minor typos)
+      let bestClient: Client | undefined;
+      let bestScore = 0;
+      for (let i = 0; i < allClients.length; i++) {
+        const candidate = allClients[i];
+        const score = computeClientNameSimilarity(excelName, candidate.name);
+        if (score >= 0.9 && score > bestScore) {
+          bestScore = score;
+          bestClient = candidate;
+        }
+      }
+      return bestClient;
+    };
 
     const seenClientIds = new Set<string>();
 
@@ -1097,9 +1243,9 @@ export async function parseMonthlyDebtPlanExcel(
         continue;
       }
 
-      const matchedClient = clientByNormName.get(normalizeName(rawName));
+      const matchedClient = findBestMatchingClient(rawName);
       if (!matchedClient) {
-        errors.push(`${r}-qator: "${rawName}" nomli mijoz tizim ro'yxatida topilmadi.`);
+        errors.push(`${r}-qator: "${rawName}" nomli mijoz tizim ro'yxatida topilmadi (90% o'xshashlik bilan ham).`);
         continue;
       }
 
