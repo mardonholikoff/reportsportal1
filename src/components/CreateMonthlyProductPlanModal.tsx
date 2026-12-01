@@ -218,9 +218,10 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
     setError('');
     if (!newStart) return;
     const sMs = new Date(`${newStart}T00:00:00`).getTime();
+    if (!Number.isFinite(sMs)) return;
     const minEndMs = sMs + 30 * 24 * 3600 * 1000;
     const curEndMs = endDate ? new Date(`${endDate}T00:00:00`).getTime() : 0;
-    if (curEndMs < minEndMs) {
+    if (!Number.isFinite(curEndMs) || curEndMs < minEndMs) {
       setEndDate(new Date(minEndMs).toISOString().slice(0, 10));
     }
   };
@@ -1129,15 +1130,12 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
                       setEndDate(e.target.value);
                       setError('');
                     }}
-                    min={
-                      startDate
-                        ? new Date(
-                            new Date(`${startDate}T00:00:00`).getTime() + 30 * 24 * 3600 * 1000
-                          )
-                            .toISOString()
-                            .slice(0, 10)
-                        : undefined
-                    }
+                    min={(() => {
+                      if (!startDate) return undefined;
+                      const sMs = new Date(`${startDate}T00:00:00`).getTime();
+                      if (!Number.isFinite(sMs)) return undefined;
+                      return new Date(sMs + 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+                    })()}
                     className="w-full px-3 py-2 text-sm font-semibold rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white"
                     required
                   />

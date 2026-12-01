@@ -1197,7 +1197,9 @@ class StorageService {
               closeReason: extractedReason,
             };
             (resultPlans[existingIdx] as any).closedDisplayDate = closeLog.timestamp;
-            (resultPlans[existingIdx] as any).closedUpdatedAt = new Date(closeWallMs).toISOString();
+            (resultPlans[existingIdx] as any).closedUpdatedAt = Number.isFinite(closeWallMs)
+              ? new Date(closeWallMs).toISOString()
+              : new Date().toISOString();
             delete resultPlans[existingIdx].reopenedAt;
             delete resultPlans[existingIdx].reopenedBy;
             delete resultPlans[existingIdx].reopenReason;
@@ -1368,7 +1370,9 @@ class StorageService {
               ],
         };
         (recoveredPlan as any).closedDisplayDate = closeLog.timestamp;
-        (recoveredPlan as any).closedUpdatedAt = new Date(closeWallMs).toISOString();
+        (recoveredPlan as any).closedUpdatedAt = Number.isFinite(closeWallMs)
+          ? new Date(closeWallMs).toISOString()
+          : new Date().toISOString();
 
         resultPlans.push(recoveredPlan);
         recoveredAny = true;
@@ -4073,6 +4077,56 @@ class StorageService {
     return items;
   }
 
+  private isValidMonthlyPlanObject(p: any): p is MonthlyPlan {
+    if (!p || typeof p !== 'object') return false;
+    const id = typeof p.id === 'string' ? p.id : '';
+    if (!id) return false;
+    if (
+      id === 'app_setting_agent_monthly_plan' ||
+      id === 'shared_cloud_state_v1' ||
+      id === 'sync_snap_v2_meta' ||
+      id.startsWith('sync_snap_v2_')
+    ) {
+      return false;
+    }
+    if (typeof p.payloadJson === 'string' || p.monthKey === '__sync_snapshot__') {
+      return false;
+    }
+    if (typeof p.startDate !== 'string' || typeof p.endDate !== 'string') {
+      return false;
+    }
+    const sYmd = p.startDate.slice(0, 10);
+    const eYmd = p.endDate.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(sYmd) || !/^\d{4}-\d{2}-\d{2}$/.test(eYmd)) {
+      return false;
+    }
+    const sMs = new Date(`${sYmd}T00:00:00`).getTime();
+    const eMs = new Date(`${eYmd}T00:00:00`).getTime();
+    return Number.isFinite(sMs) && Number.isFinite(eMs);
+  }
+
+  private normalizeYmdDate(raw: unknown, fallbackYmd: string): string {
+    if (typeof raw === 'string' && raw.length >= 10) {
+      const candidate = raw.slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(candidate)) {
+        const ms = new Date(`${candidate}T00:00:00`).getTime();
+        if (Number.isFinite(ms)) return candidate;
+      }
+      const parsed = new Date(raw);
+      if (Number.isFinite(parsed.getTime())) {
+        return parsed.toISOString().slice(0, 10);
+      }
+    }
+    return fallbackYmd;
+  }
+
+  private safeIsoDateFromMs(ms: number, fallbackYmd: string): string {
+    if (!Number.isFinite(ms)) return fallbackYmd;
+    const d = new Date(ms);
+    if (!Number.isFinite(d.getTime())) return fallbackYmd;
+    return d.toISOString().slice(0, 10);
+  }
+
   public getMonthlyPlans(): MonthlyPlan[] {
     if (this.monthlyPlansCache) return this.monthlyPlansCache;
     try {
@@ -4082,13 +4136,20 @@ class StorageService {
         this.monthlyPlansCache = [];
         return [];
       }
-      const parsed: MonthlyPlan[] = JSON.parse(data);
+      const parsedRaw = JSON.parse(data);
+      const parsed: MonthlyPlan[] = Array.isArray(parsedRaw)
+        ? parsedRaw.filter((p) => this.isValidMonthlyPlanObject(p))
+        : [];
       const normalized = parsed.map((p) => {
         const isProductPlan = p.planType === 'product_delivery';
         const targetAmt = p.targets?.[0]?.targetAmount || p.initialTotalDebt || 0;
         const hasClientPlans = Array.isArray(p.clientPlans) && p.clientPlans.length > 0;
+        const safeStart = p.startDate.slice(0, 10);
+        const safeEnd = p.endDate.slice(0, 10);
         return {
           ...p,
+          startDate: safeStart,
+          endDate: safeEnd,
           planType: isProductPlan ? ('product_delivery' as const) : ('debt_collection' as const),
           targets: (p.targets || []).map((t) => ({ ...t, currency: 'USD' })),
           decadeTargets:
@@ -4116,8 +4177,11 @@ class StorageService {
 
   public saveMonthlyPlans(plans: MonthlyPlan[]): void {
     try {
-      this.monthlyPlansCache = plans;
-      localStorage.setItem(MONTHLY_PLANS_KEY, JSON.stringify(plans));
+      const sanitized = Array.isArray(plans)
+        ? plans.filter((p) => this.isValidMonthlyPlanObject(p))
+        : [];
+      this.monthlyPlansCache = sanitized;
+      localStorage.setItem(MONTHLY_PLANS_KEY, JSON.stringify(sanitized));
       this.notify();
     } catch (e) {
       console.error('Failed to save monthly plans:', e);
@@ -4449,15 +4513,20 @@ class StorageService {
   }
 
   public calculateMonthlyProductPlanProgress(plan: MonthlyPlan) {
-    const startDateObj = new Date(plan.startDate + 'T00:00:00');
-    const endDateObj = new Date(plan.endDate + 'T23:59:59');
-    const startMs = startDateObj.getTime();
     const DAY_MS = 24 * 3600 * 1000;
+    const todayYmd = new Date().toISOString().slice(0, 10);
+    const defaultEndYmd = new Date(Date.now() + 30 * DAY_MS).toISOString().slice(0, 10);
+    const safeStartYmd = this.normalizeYmdDate(plan?.startDate, todayYmd);
+    const safeEndYmd = this.normalizeYmdDate(plan?.endDate, defaultEndYmd);
 
-    const d1EndDateStr = new Date(startMs + 9 * DAY_MS).toISOString().slice(0, 10);
-    const d2StartDateStr = new Date(startMs + 10 * DAY_MS).toISOString().slice(0, 10);
-    const d2EndDateStr = new Date(startMs + 19 * DAY_MS).toISOString().slice(0, 10);
-    const d3StartDateStr = new Date(startMs + 20 * DAY_MS).toISOString().slice(0, 10);
+    const startDateObj = new Date(safeStartYmd + 'T00:00:00');
+    const endDateObj = new Date(safeEndYmd + 'T23:59:59');
+    const startMs = Number.isFinite(startDateObj.getTime()) ? startDateObj.getTime() : Date.now();
+
+    const d1EndDateStr = this.safeIsoDateFromMs(startMs + 9 * DAY_MS, safeStartYmd);
+    const d2StartDateStr = this.safeIsoDateFromMs(startMs + 10 * DAY_MS, safeStartYmd);
+    const d2EndDateStr = this.safeIsoDateFromMs(startMs + 19 * DAY_MS, safeEndYmd);
+    const d3StartDateStr = this.safeIsoDateFromMs(startMs + 20 * DAY_MS, safeEndYmd);
 
     const d1EndMs = new Date(d1EndDateStr + 'T23:59:59').getTime();
     const d2EndMs = new Date(d2EndDateStr + 'T23:59:59').getTime();
@@ -4859,17 +4928,23 @@ class StorageService {
   // Calculate progress strictly from pre-existing client debts at the time the plan was created,
   // including separate 1st 10-day, 2nd 10-day, and 3rd 10-day progress percentages.
   public calculateMonthlyPlanProgress(plan: MonthlyPlan) {
-    const startDateObj = new Date(plan.startDate + 'T00:00:00');
-    const endDateObj = new Date(plan.endDate + 'T23:59:59');
-    const planCreatedTime = new Date(plan.createdAt || plan.startDate + 'T00:00:00');
+    const DAY_MS = 24 * 3600 * 1000;
+    const todayYmd = new Date().toISOString().slice(0, 10);
+    const defaultEndYmd = new Date(Date.now() + 30 * DAY_MS).toISOString().slice(0, 10);
+    const safeStartYmd = this.normalizeYmdDate(plan?.startDate, todayYmd);
+    const safeEndYmd = this.normalizeYmdDate(plan?.endDate, defaultEndYmd);
+
+    const startDateObj = new Date(safeStartYmd + 'T00:00:00');
+    const endDateObj = new Date(safeEndYmd + 'T23:59:59');
+    const rawCreatedTime = new Date(plan?.createdAt || safeStartYmd + 'T00:00:00');
+    const planCreatedTime = Number.isFinite(rawCreatedTime.getTime()) ? rawCreatedTime : startDateObj;
 
     // Compute the 3 decade date boundaries based on startDate
-    const startMs = startDateObj.getTime();
-    const DAY_MS = 24 * 3600 * 1000;
-    const d1EndDateStr = new Date(startMs + 9 * DAY_MS).toISOString().slice(0, 10);
-    const d2StartDateStr = new Date(startMs + 10 * DAY_MS).toISOString().slice(0, 10);
-    const d2EndDateStr = new Date(startMs + 19 * DAY_MS).toISOString().slice(0, 10);
-    const d3StartDateStr = new Date(startMs + 20 * DAY_MS).toISOString().slice(0, 10);
+    const startMs = Number.isFinite(startDateObj.getTime()) ? startDateObj.getTime() : Date.now();
+    const d1EndDateStr = this.safeIsoDateFromMs(startMs + 9 * DAY_MS, safeStartYmd);
+    const d2StartDateStr = this.safeIsoDateFromMs(startMs + 10 * DAY_MS, safeStartYmd);
+    const d2EndDateStr = this.safeIsoDateFromMs(startMs + 19 * DAY_MS, safeEndYmd);
+    const d3StartDateStr = this.safeIsoDateFromMs(startMs + 20 * DAY_MS, safeEndYmd);
 
     const d1EndMs = new Date(d1EndDateStr + 'T23:59:59').getTime();
     const d2EndMs = new Date(d2EndDateStr + 'T23:59:59').getTime();

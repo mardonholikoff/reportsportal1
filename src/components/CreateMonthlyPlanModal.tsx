@@ -188,7 +188,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
         let initEnd = existingPlan.endDate || defaultDates.end;
         const sMs = new Date(`${initStart}T00:00:00`).getTime();
         const eMs = new Date(`${initEnd}T00:00:00`).getTime();
-        if (Math.round((eMs - sMs) / (24 * 3600 * 1000)) < 30) {
+        if (Number.isFinite(sMs) && (!Number.isFinite(eMs) || Math.round((eMs - sMs) / (24 * 3600 * 1000)) < 30)) {
           initEnd = new Date(sMs + 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
         }
         setStartDate(initStart);
@@ -221,7 +221,8 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
 
   // Compute exact 10-day window date labels
   const decadeDateRanges = useMemo(() => {
-    const sMs = startDate ? new Date(`${startDate}T00:00:00`).getTime() : Date.now();
+    const rawMs = startDate ? new Date(`${startDate}T00:00:00`).getTime() : Date.now();
+    const sMs = Number.isFinite(rawMs) ? rawMs : Date.now();
     const d1End = new Date(sMs + 9 * 24 * 3600 * 1000).toISOString().slice(0, 10);
     const d2Start = new Date(sMs + 10 * 24 * 3600 * 1000).toISOString().slice(0, 10);
     const d2End = new Date(sMs + 19 * 24 * 3600 * 1000).toISOString().slice(0, 10);
@@ -298,7 +299,8 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
     if (newStart && endDate) {
       const sMs = new Date(`${newStart}T00:00:00`).getTime();
       const eMs = new Date(`${endDate}T00:00:00`).getTime();
-      const diff = Math.round((eMs - sMs) / (24 * 3600 * 1000));
+      if (!Number.isFinite(sMs)) return;
+      const diff = Number.isFinite(eMs) ? Math.round((eMs - sMs) / (24 * 3600 * 1000)) : 0;
       if (diff < 30) {
         const autoEnd = new Date(sMs + 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
         setEndDate(autoEnd);
@@ -308,8 +310,9 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
 
   const setPresetDuration = (days: number) => {
     const validDays = Math.max(30, days);
-    const startObj = startDate ? new Date(`${startDate}T00:00:00`) : new Date();
-    const endObj = new Date(startObj.getTime() + validDays * 24 * 3600 * 1000);
+    const rawMs = startDate ? new Date(`${startDate}T00:00:00`).getTime() : Date.now();
+    const baseMs = Number.isFinite(rawMs) ? rawMs : Date.now();
+    const endObj = new Date(baseMs + validDays * 24 * 3600 * 1000);
     setEndDate(endObj.toISOString().slice(0, 10));
   };
 
