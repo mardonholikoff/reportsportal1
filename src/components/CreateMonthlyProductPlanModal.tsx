@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X,
   Calendar,
@@ -13,15 +13,13 @@ import {
   Lock,
   Users,
   Search,
-  CheckSquare,
-  Square,
   Percent,
   Plus,
   Trash2,
-  Tag,
   Info,
   AlertTriangle,
   FileSpreadsheet,
+  Columns,
 } from 'lucide-react';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { exportMonthlyProductPlanToExcel } from '../utils/exportMonthlyPlanExcel';
@@ -63,41 +61,43 @@ interface CreateMonthlyProductPlanModalProps {
   ) => void;
 }
 
-type DecadeNumber = 1 | 2 | 3;
-
-interface ClientProductRowDraft {
-  selected: boolean;
-  decade1Products: PlannedProductDeliveryItem[];
-  decade2Products: PlannedProductDeliveryItem[];
-  decade3Products: PlannedProductDeliveryItem[];
+interface ProductColumnDef {
+  colId: string;
+  warehouseId: string; // '' when empty/unselected
+  fallbackItem?: {
+    productName: string;
+    brand?: string;
+    unit: string;
+    unitPrice: number;
+  };
 }
 
-const EMPTY_CLIENT_DRAFT: ClientProductRowDraft = {
-  selected: false,
-  decade1Products: [],
-  decade2Products: [],
-  decade3Products: [],
-};
+interface ResolvedColumnProduct {
+  warehouseId: string;
+  productName: string;
+  brand?: string;
+  unit: string;
+  unitPrice: number;
+  stockPieces?: number;
+}
 
-const getDecadeKey = (
-  decade: DecadeNumber
-): 'decade1Products' | 'decade2Products' | 'decade3Products' => {
-  if (decade === 1) return 'decade1Products';
-  if (decade === 2) return 'decade2Products';
-  return 'decade3Products';
-};
+const DEFAULT_INITIAL_COLUMNS = 3;
 
-const getDecadeLabel = (decade: DecadeNumber): string => {
-  if (decade === 1) return '1-chi 10 kunlik';
-  if (decade === 2) return '2-chi 10 kunlik';
-  return '3-chi 10 kunlik';
-};
+const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-const sumProducts = (items: PlannedProductDeliveryItem[]): number =>
-  Math.round(items.reduce((s, p) => s + (p.totalPrice || 0), 0) * 100) / 100;
+const createEmptyColumn = (seq: number): ProductColumnDef => ({
+  colId: `col_${Date.now()}_${seq}_${Math.random().toString(36).slice(2, 6)}`,
+  warehouseId: '',
+});
 
-const sumProductsQty = (items: PlannedProductDeliveryItem[]): number =>
-  Math.round(items.reduce((s, p) => s + (Number(p.quantity) || 0), 0) * 100) / 100;
+const getWarehouseDisplayName = (wp: WarehouseProduct): string =>
+  wp.brand ? `${wp.brand} - ${wp.name}` : wp.name;
+
+const getWarehouseUnitPrice = (wp: WarehouseProduct): number =>
+  round2(Number(wp.price || wp.minSellingPrice || 0));
+
+const getWarehouseUnit = (wp: WarehouseProduct): string =>
+  wp.pieceUnitName || wp.baseUnit || 'dona';
 
 export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanModalProps> = ({
   isOpen,
@@ -112,6 +112,19 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
     () => (Array.isArray(clientsProp) ? clientsProp : storageService.getClients()),
     [clientsProp, isOpen]
   );
+
+  const warehouseMap = useMemo(() => {
+    const map = new Map<string, WarehouseProduct>();
+    warehouseProducts.forEach((wp) => map.set(wp.id, wp));
+    return map;
+  }, [warehouseProducts]);
+
+  const sortedWarehouseProducts = useMemo(() => {
+    return [...warehouseProducts].sort((a, b) =>
+      getWarehouseDisplayName(a).localeCompare(getWarehouseDisplayName(b), 'uz')
+    );
+  }, [warehouseProducts]);
+
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
@@ -119,28 +132,22 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
   const [error, setError] = useState<string>('');
   const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
 
-  // Multi-client state
-  const [clientDrafts, setClientDrafts] = useState<Record<string, ClientProductRowDraft>>({});
+  // Dynamic product columns & per-client quantity matrix: clientId -> { colId -> number | '' }
+  const [productColumns, setProductColumns] = useState<ProductColumnDef[]>([]);
+  const [cellQuantities, setCellQuantities] = useState<
+    Record<string, Record<string, number | ''>>
+  >({});
+
   const [clientSearch, setClientSearch] = useState<string>('');
-  const [showOnlySelected, setShowOnlySelected] = useState<boolean>(false);
-
-  // Active client & decade being edited in the warehouse product picker overlay
-  const [activePickerTarget, setActivePickerTarget] = useState<{
-    clientId: string;
-    decade: DecadeNumber;
+  const [showOnlyPlanned, setShowOnlyPlanned] = useState<boolean>(false);
+  const [confirmDeleteColumn, setConfirmDeleteColumn] = useState<{
+    colId: string;
+    colLabel: string;
+    nonZeroCount: number;
+    totalQty: number;
   } | null>(null);
-  const [warehouseSearch, setWarehouseSearch] = useState<string>('');
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>('');
-  const [pickerQuantity, setPickerQuantity] = useState<string>('1');
-  const [pickerError, setPickerError] = useState<string>('');
 
-  const [confirmDeleteProduct, setConfirmDeleteProduct] = useState<{
-    clientId: string;
-    clientName: string;
-    decade: DecadeNumber;
-    prodId: string;
-    prodName: string;
-  } | null>(null);
+  const colSeqRef = useRef<number>(1);
 
   const isEditMode = useMemo(() => {
     if (!existingPlan) return false;
@@ -148,18 +155,12 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
     return existingPlan.status === 'active' && endMs >= Date.now();
   }, [existingPlan]);
 
+  // Initialize modal state whenever opened
   useEffect(() => {
     if (!isOpen) return;
 
-    const initialDrafts: Record<string, ClientProductRowDraft> = {};
-    clients.forEach((c) => {
-      initialDrafts[c.id] = {
-        selected: false,
-        decade1Products: [],
-        decade2Products: [],
-        decade3Products: [],
-      };
-    });
+    const initCols: ProductColumnDef[] = [];
+    const initMatrix: Record<string, Record<string, number | ''>> = {};
 
     if (existingPlan && isEditMode) {
       setStartDate(existingPlan.startDate);
@@ -167,34 +168,79 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
       setNotes(existingPlan.notes || '');
       setEditReason('');
 
-      if (
-        Array.isArray(existingPlan.productClientPlans) &&
-        existingPlan.productClientPlans.length > 0
-      ) {
-        existingPlan.productClientPlans.forEach((cp) => {
-          const hasDecadeProducts =
-            (Array.isArray(cp.decade1Products) && cp.decade1Products.length > 0) ||
-            (Array.isArray(cp.decade2Products) && cp.decade2Products.length > 0) ||
-            (Array.isArray(cp.decade3Products) && cp.decade3Products.length > 0);
+      const prodKeyToColId = new Map<string, string>();
+      const getProdKey = (pp: PlannedProductDeliveryItem) => {
+        const wId = (pp.warehouseId || '').trim();
+        if (wId) return `wh:${wId}`;
+        return `name:${String(pp.productName || '').trim().toLowerCase()}`;
+      };
 
-          if (hasDecadeProducts) {
-            initialDrafts[cp.clientId] = {
-              selected: true,
-              decade1Products: Array.isArray(cp.decade1Products) ? [...cp.decade1Products] : [],
-              decade2Products: Array.isArray(cp.decade2Products) ? [...cp.decade2Products] : [],
-              decade3Products: Array.isArray(cp.decade3Products) ? [...cp.decade3Products] : [],
-            };
-          } else {
-            // Backwards compatibility for legacy plans that only stored plannedProducts
-            initialDrafts[cp.clientId] = {
-              selected: true,
-              decade1Products: Array.isArray(cp.plannedProducts) ? [...cp.plannedProducts] : [],
-              decade2Products: [],
-              decade3Products: [],
-            };
+      const clientPlans = Array.isArray(existingPlan.productClientPlans)
+        ? existingPlan.productClientPlans
+        : [];
+
+      clientPlans.forEach((cp) => {
+        const hasLegacyDecades =
+          (Array.isArray(cp.decade1Products) && cp.decade1Products.length > 0) ||
+          (Array.isArray(cp.decade2Products) && cp.decade2Products.length > 0) ||
+          (Array.isArray(cp.decade3Products) && cp.decade3Products.length > 0);
+
+        const items: PlannedProductDeliveryItem[] = hasLegacyDecades
+          ? [
+              ...(cp.decade1Products || []),
+              ...(cp.decade2Products || []),
+              ...(cp.decade3Products || []),
+            ]
+          : Array.isArray(cp.plannedProducts)
+            ? cp.plannedProducts
+            : [];
+
+        items.forEach((pp) => {
+          const qty = Math.max(0, Number(pp.quantity) || 0);
+          if (qty <= 0) return;
+
+          const pKey = getProdKey(pp);
+          let colId = prodKeyToColId.get(pKey);
+          if (!colId) {
+            // Try matching warehouse product by ID or display name
+            let matchedWhId = (pp.warehouseId || '').trim();
+            if (matchedWhId && !warehouseMap.has(matchedWhId)) {
+              const byName = warehouseProducts.find(
+                (wp) =>
+                  getWarehouseDisplayName(wp).toLowerCase() ===
+                    String(pp.productName || '').trim().toLowerCase() ||
+                  wp.name.toLowerCase() === String(pp.productName || '').trim().toLowerCase()
+              );
+              if (byName) matchedWhId = byName.id;
+            } else if (!matchedWhId) {
+              const byName = warehouseProducts.find(
+                (wp) =>
+                  getWarehouseDisplayName(wp).toLowerCase() ===
+                    String(pp.productName || '').trim().toLowerCase() ||
+                  wp.name.toLowerCase() === String(pp.productName || '').trim().toLowerCase()
+              );
+              if (byName) matchedWhId = byName.id;
+            }
+
+            colId = `col_init_${colSeqRef.current++}`;
+            prodKeyToColId.set(pKey, colId);
+            initCols.push({
+              colId,
+              warehouseId: matchedWhId || `__legacy_${colId}`,
+              fallbackItem: {
+                productName: pp.productName,
+                brand: pp.brand,
+                unit: pp.unit || 'dona',
+                unitPrice: round2(Number(pp.unitPrice || pp.originalUnitPrice || 0)),
+              },
+            });
           }
+
+          if (!initMatrix[cp.clientId]) initMatrix[cp.clientId] = {};
+          const prevQty = Number(initMatrix[cp.clientId][colId]) || 0;
+          initMatrix[cp.clientId][colId] = round2(prevQty + qty);
         });
-      }
+      });
     } else {
       const today = new Date();
       const after30Days = new Date(today.getTime() + 30 * 24 * 3600 * 1000);
@@ -204,14 +250,18 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
       setEditReason('');
     }
 
-    setClientDrafts(initialDrafts);
+    // Ensure at least 3 columns are shown by default
+    while (initCols.length < DEFAULT_INITIAL_COLUMNS) {
+      initCols.push(createEmptyColumn(colSeqRef.current++));
+    }
+
+    setProductColumns(initCols);
+    setCellQuantities(initMatrix);
     setClientSearch('');
-    setShowOnlySelected(false);
-    setActivePickerTarget(null);
-    setWarehouseSearch('');
+    setShowOnlyPlanned(false);
+    setConfirmDeleteColumn(null);
     setError('');
-    setPickerError('');
-  }, [isOpen, existingPlan, isEditMode, clients]);
+  }, [isOpen, existingPlan, isEditMode, warehouseProducts, warehouseMap]);
 
   const handleStartDateChange = (newStart: string) => {
     setStartDate(newStart);
@@ -230,71 +280,55 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
     if (!startDate || !endDate) return 0;
     const s = new Date(`${startDate}T00:00:00`).getTime();
     const e = new Date(`${endDate}T23:59:59`).getTime();
+    if (!Number.isFinite(s) || !Number.isFinite(e)) return 0;
     return Math.round((e - s) / (24 * 3600 * 1000));
   }, [startDate, endDate]);
 
-  // 3x 10-day windows derived from startDate..endDate (matching storageService logic)
-  const decadeDateRanges = useMemo(() => {
-    if (!startDate || !endDate) {
-      return [
-        { decade: 1 as DecadeNumber, label: '1-chi 10 kunlik', startStr: '', endStr: '', startMs: 0, endMs: 0 },
-        { decade: 2 as DecadeNumber, label: '2-chi 10 kunlik', startStr: '', endStr: '', startMs: 0, endMs: 0 },
-        { decade: 3 as DecadeNumber, label: '3-chi 10 kunlik', startStr: '', endStr: '', startMs: 0, endMs: 0 },
-      ];
-    }
-
-    const startObj = new Date(`${startDate}T00:00:00`);
-    const endObj = new Date(`${endDate}T23:59:59`);
-    const dayMs = 24 * 3600 * 1000;
-
-    const d1Start = new Date(startObj.getTime());
-    const d1End = new Date(Math.min(endObj.getTime(), d1Start.getTime() + 10 * dayMs - 1));
-    const d2Start = new Date(Math.min(endObj.getTime(), d1Start.getTime() + 10 * dayMs));
-    const d2End = new Date(Math.min(endObj.getTime(), d1Start.getTime() + 20 * dayMs - 1));
-    const d3Start = new Date(Math.min(endObj.getTime(), d1Start.getTime() + 20 * dayMs));
-    const d3End = new Date(endObj.getTime());
-
-    const fmt = (d: Date) => (isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10));
-
-    return [
-      {
-        decade: 1 as DecadeNumber,
-        label: '1-chi 10 kunlik',
-        startStr: fmt(d1Start),
-        endStr: fmt(d1End),
-        startMs: d1Start.getTime(),
-        endMs: d1End.getTime(),
-      },
-      {
-        decade: 2 as DecadeNumber,
-        label: '2-chi 10 kunlik',
-        startStr: fmt(d2Start),
-        endStr: fmt(d2End),
-        startMs: d2Start.getTime(),
-        endMs: d2End.getTime(),
-      },
-      {
-        decade: 3 as DecadeNumber,
-        label: '3-chi 10 kunlik',
-        startStr: fmt(d3Start),
-        endStr: fmt(d3End),
-        startMs: d3Start.getTime(),
-        endMs: d3End.getTime(),
-      },
-    ];
-  }, [startDate, endDate]);
-
-  // Live delivered product amounts (USD) and quantities (soni) per client overall and per decade
-  const liveDeliveredByClientMap = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        total: number;
-        totalQty: number;
-        byDecade: [number, number, number];
-        byDecadeQty: [number, number, number];
+  // Resolve each column's product details (warehouse lookup with fallback for legacy items)
+  const resolvedColumnProducts = useMemo(() => {
+    const map = new Map<string, ResolvedColumnProduct | null>();
+    productColumns.forEach((col) => {
+      if (!col.warehouseId) {
+        map.set(col.colId, null);
+        return;
       }
-    >();
+      const wp = warehouseMap.get(col.warehouseId);
+      if (wp) {
+        map.set(col.colId, {
+          warehouseId: wp.id,
+          productName: getWarehouseDisplayName(wp),
+          brand: wp.brand,
+          unit: getWarehouseUnit(wp),
+          unitPrice: getWarehouseUnitPrice(wp),
+          stockPieces: wp.totalPieces,
+        });
+      } else if (col.fallbackItem) {
+        map.set(col.colId, {
+          warehouseId: col.warehouseId.startsWith('__legacy_') ? '' : col.warehouseId,
+          productName: col.fallbackItem.productName,
+          brand: col.fallbackItem.brand,
+          unit: col.fallbackItem.unit || 'dona',
+          unitPrice: col.fallbackItem.unitPrice || 0,
+        });
+      } else {
+        map.set(col.colId, null);
+      }
+    });
+    return map;
+  }, [productColumns, warehouseMap]);
+
+  // Track which warehouse IDs are already selected in other columns
+  const usedWarehouseIds = useMemo(() => {
+    const set = new Set<string>();
+    productColumns.forEach((col) => {
+      if (col.warehouseId) set.add(col.warehouseId);
+    });
+    return set;
+  }, [productColumns]);
+
+  // Live delivered product amounts (USD) and quantities (soni) per client during selected period
+  const liveDeliveredByClientMap = useMemo(() => {
+    const map = new Map<string, { total: number; totalQty: number }>();
     if (!startDate || !endDate) return map;
     const startObj = new Date(`${startDate}T00:00:00`);
     const endObj = new Date(`${endDate}T23:59:59`);
@@ -306,20 +340,9 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
       if (ms < startObj.getTime() || ms > endObj.getTime()) return;
       const safeVal = Math.max(0, val);
       const safeQty = Math.max(0, qty);
-      const cur = map.get(clientId) || {
-        total: 0,
-        totalQty: 0,
-        byDecade: [0, 0, 0] as [number, number, number],
-        byDecadeQty: [0, 0, 0] as [number, number, number],
-      };
-      cur.total = Math.round((cur.total + safeVal) * 100) / 100;
-      cur.totalQty = Math.round((cur.totalQty + safeQty) * 100) / 100;
-      decadeDateRanges.forEach((dr, idx) => {
-        if (ms >= dr.startMs && ms <= dr.endMs) {
-          cur.byDecade[idx] = Math.round((cur.byDecade[idx] + safeVal) * 100) / 100;
-          cur.byDecadeQty[idx] = Math.round((cur.byDecadeQty[idx] + safeQty) * 100) / 100;
-        }
-      });
+      const cur = map.get(clientId) || { total: 0, totalQty: 0 };
+      cur.total = round2(cur.total + safeVal);
+      cur.totalQty = round2(cur.totalQty + safeQty);
       map.set(clientId, cur);
     };
 
@@ -367,422 +390,308 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
     });
 
     return map;
-  }, [startDate, endDate, clients, decadeDateRanges]);
+  }, [startDate, endDate, clients]);
 
-  const toggleSelectClient = (clientId: string) => {
+  // Column operations
+  const handleAddColumn = () => {
     setError('');
-    setClientDrafts((prev) => {
-      const cur = prev[clientId] || { ...EMPTY_CLIENT_DRAFT };
-      return {
-        ...prev,
-        [clientId]: { ...cur, selected: !cur.selected },
-      };
-    });
+    setProductColumns((prev) => [...prev, createEmptyColumn(colSeqRef.current++)]);
   };
 
-  // Filtered warehouse products for picker modal
-  const filteredWarehouseProducts = useMemo(() => {
-    const q = warehouseSearch.trim().toLowerCase();
-    if (!q) return warehouseProducts;
-    return warehouseProducts.filter(
-      (wp) =>
-        wp.name.toLowerCase().includes(q) ||
-        (wp.brand || '').toLowerCase().includes(q)
+  const handleSelectColumnProduct = (colId: string, newWarehouseId: string) => {
+    setError('');
+    setProductColumns((prev) =>
+      prev.map((col) =>
+        col.colId === colId
+          ? {
+              ...col,
+              warehouseId: newWarehouseId,
+              fallbackItem: newWarehouseId ? undefined : undefined,
+            }
+          : col
+      )
     );
-  }, [warehouseProducts, warehouseSearch]);
-
-  const activeWarehouseProduct = useMemo(() => {
-    return warehouseProducts.find((w) => w.id === selectedWarehouseId) || null;
-  }, [warehouseProducts, selectedWarehouseId]);
-
-  const baseWarehousePrice = useMemo(() => {
-    if (!activeWarehouseProduct) return 0;
-    return activeWarehouseProduct.price || activeWarehouseProduct.minSellingPrice || 0;
-  }, [activeWarehouseProduct]);
-
-  const handleSelectWarehouseProduct = (wId: string) => {
-    setSelectedWarehouseId(wId);
-    setPickerQuantity('1');
-    setPickerError('');
   };
 
-  const pickerCalculatedTotal = useMemo(() => {
-    const qty = Math.max(0, Number(pickerQuantity) || 0);
-    return Math.round(qty * baseWarehousePrice * 100) / 100;
-  }, [pickerQuantity, baseWarehousePrice]);
-
-  const openProductPicker = (clientId: string, decade: DecadeNumber) => {
-    setActivePickerTarget({ clientId, decade });
-    setWarehouseSearch('');
-    setPickerError('');
-    if (warehouseProducts.length > 0 && !selectedWarehouseId) {
-      handleSelectWarehouseProduct(warehouseProducts[0].id);
-    }
+  const executeRemoveColumn = (colId: string) => {
+    setProductColumns((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((c) => c.colId !== colId);
+    });
+    setCellQuantities((prev) => {
+      const next: Record<string, Record<string, number | ''>> = {};
+      Object.entries(prev).forEach(([cId, rowMap]) => {
+        if (colId in rowMap) {
+          const copy = { ...rowMap };
+          delete copy[colId];
+          next[cId] = copy;
+        } else {
+          next[cId] = rowMap;
+        }
+      });
+      return next;
+    });
   };
 
-  const handleAddPlannedProductToClient = () => {
-    if (!activePickerTarget || !activeWarehouseProduct) return;
-    const qty = Number(pickerQuantity) || 0;
-    const unitPrice = Math.round(baseWarehousePrice * 100) / 100;
-
-    if (qty <= 0) {
-      setPickerError('Mahsulot miqdorini 0 dan katta kiriting!');
-      return;
-    }
-
-    const newItem: PlannedProductDeliveryItem = {
-      id: `pp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      warehouseId: activeWarehouseProduct.id,
-      productName: `${activeWarehouseProduct.brand} - ${activeWarehouseProduct.name}`,
-      brand: activeWarehouseProduct.brand,
-      unit: activeWarehouseProduct.pieceUnitName || activeWarehouseProduct.baseUnit || 'dona',
-      quantity: qty,
-      originalUnitPrice: unitPrice,
-      discountPercent: 0,
-      discountAmount: 0,
-      unitPrice,
-      totalPrice: Math.round(qty * unitPrice * 100) / 100,
-    };
-
-    const decKey = getDecadeKey(activePickerTarget.decade);
-    setClientDrafts((prev) => {
-      const cur = prev[activePickerTarget.clientId] || { ...EMPTY_CLIENT_DRAFT };
-      return {
-        ...prev,
-        [activePickerTarget.clientId]: {
-          ...cur,
-          selected: true,
-          [decKey]: [...cur[decKey], newItem],
-        },
-      };
+  const handleRequestRemoveColumn = (col: ProductColumnDef, colIdx: number) => {
+    if (productColumns.length <= 1) return;
+    let nonZeroCount = 0;
+    let totalQty = 0;
+    Object.values(cellQuantities).forEach((rowMap) => {
+      const v = Number(rowMap[col.colId]) || 0;
+      if (v > 0) {
+        nonZeroCount++;
+        totalQty = round2(totalQty + v);
+      }
     });
 
-    setPickerQuantity('1');
-    setPickerError('');
+    if (nonZeroCount > 0) {
+      const resolved = resolvedColumnProducts.get(col.colId);
+      setConfirmDeleteColumn({
+        colId: col.colId,
+        colLabel: resolved?.productName || `${colIdx + 1}-ustun`,
+        nonZeroCount,
+        totalQty,
+      });
+    } else {
+      executeRemoveColumn(col.colId);
+    }
+  };
+
+  const handleCellQuantityChange = (clientId: string, colId: string, rawVal: string) => {
     setError('');
+    let parsed: number | '' = '';
+    if (rawVal !== '') {
+      const num = parseFloat(rawVal);
+      if (Number.isFinite(num) && num >= 0) {
+        parsed = round2(num);
+      } else {
+        parsed = 0;
+      }
+    }
+    setCellQuantities((prev) => ({
+      ...prev,
+      [clientId]: {
+        ...(prev[clientId] || {}),
+        [colId]: parsed,
+      },
+    }));
   };
 
-  const handleRemovePlannedProduct = (clientId: string, decade: DecadeNumber, itemId: string) => {
-    const decKey = getDecadeKey(decade);
-    setClientDrafts((prev) => {
-      const cur = prev[clientId];
-      if (!cur) return prev;
-      return {
-        ...prev,
-        [clientId]: {
-          ...cur,
-          [decKey]: cur[decKey].filter((p) => p.id !== itemId),
-        },
-      };
+  // Compute per-client row stats, per-column totals, and overall aggregates
+  const { clientStatsMap, columnTotalsMap, aggregates } = useMemo(() => {
+    const cStats = new Map<
+      string,
+      {
+        totalQty: number;
+        totalUsd: number;
+        productsCount: number;
+        deliveredQty: number;
+        deliveredUsd: number;
+        pct: number;
+        plannedItems: PlannedProductDeliveryItem[];
+      }
+    >();
+
+    const colTots = new Map<string, { totalQty: number; totalUsd: number; clientsCount: number }>();
+    productColumns.forEach((col) => {
+      colTots.set(col.colId, { totalQty: 0, totalUsd: 0, clientsCount: 0 });
     });
-  };
 
-  const getClientRowStats = (clientId: string) => {
-    const draft = clientDrafts[clientId] || EMPTY_CLIENT_DRAFT;
-    const d1Sum = sumProducts(draft.decade1Products);
-    const d2Sum = sumProducts(draft.decade2Products);
-    const d3Sum = sumProducts(draft.decade3Products);
-    const totalSum = Math.round((d1Sum + d2Sum + d3Sum) * 100) / 100;
-
-    const d1Qty = sumProductsQty(draft.decade1Products);
-    const d2Qty = sumProductsQty(draft.decade2Products);
-    const d3Qty = sumProductsQty(draft.decade3Products);
-    const totalQty = Math.round((d1Qty + d2Qty + d3Qty) * 100) / 100;
-
-    const live = liveDeliveredByClientMap.get(clientId) || {
-      total: 0,
-      totalQty: 0,
-      byDecade: [0, 0, 0] as [number, number, number],
-      byDecadeQty: [0, 0, 0] as [number, number, number],
-    };
     const calcPct = (deliv: number, tar: number) =>
       tar > 0 ? Math.min(100, Math.round((deliv / tar) * 1000) / 10) : 0;
 
-    const totalProductsCount =
-      draft.decade1Products.length + draft.decade2Products.length + draft.decade3Products.length;
+    let plannedClientsCount = 0;
+    let total30DayQty = 0;
+    let total30DayUsd = 0;
+    let total30DayDeliveredQty = 0;
+    let total30DayDeliveredUsd = 0;
+
+    clients.forEach((client) => {
+      const rowCells = cellQuantities[client.id] || {};
+      let rowQty = 0;
+      let rowUsd = 0;
+      const plannedItems: PlannedProductDeliveryItem[] = [];
+
+      productColumns.forEach((col) => {
+        const prod = resolvedColumnProducts.get(col.colId);
+        if (!prod) return;
+        const qty = Math.max(0, Number(rowCells[col.colId]) || 0);
+        if (qty <= 0) return;
+
+        const itemTotal = round2(qty * prod.unitPrice);
+        rowQty = round2(rowQty + qty);
+        rowUsd = round2(rowUsd + itemTotal);
+
+        plannedItems.push({
+          id: `pp_${col.colId}_${client.id}`,
+          warehouseId: prod.warehouseId,
+          productName: prod.productName,
+          brand: prod.brand,
+          unit: prod.unit,
+          quantity: qty,
+          originalUnitPrice: prod.unitPrice,
+          discountPercent: 0,
+          discountAmount: 0,
+          unitPrice: prod.unitPrice,
+          totalPrice: itemTotal,
+        });
+
+        const ct = colTots.get(col.colId);
+        if (ct) {
+          ct.totalQty = round2(ct.totalQty + qty);
+          ct.totalUsd = round2(ct.totalUsd + itemTotal);
+          ct.clientsCount += 1;
+        }
+      });
+
+      const live = liveDeliveredByClientMap.get(client.id) || { total: 0, totalQty: 0 };
+      const pct =
+        rowQty > 0 && rowUsd <= 0
+          ? calcPct(live.totalQty, rowQty)
+          : calcPct(live.total, rowUsd);
+
+      cStats.set(client.id, {
+        totalQty: rowQty,
+        totalUsd: rowUsd,
+        productsCount: plannedItems.length,
+        deliveredQty: live.totalQty,
+        deliveredUsd: live.total,
+        pct,
+        plannedItems,
+      });
+
+      if (rowQty > 0) {
+        plannedClientsCount++;
+        total30DayQty = round2(total30DayQty + rowQty);
+        total30DayUsd = round2(total30DayUsd + rowUsd);
+        total30DayDeliveredQty = round2(total30DayDeliveredQty + live.totalQty);
+        total30DayDeliveredUsd = round2(total30DayDeliveredUsd + live.total);
+      }
+    });
+
+    const selectedProductColumns = productColumns
+      .map((col) => {
+        const prod = resolvedColumnProducts.get(col.colId);
+        const tot = colTots.get(col.colId) || { totalQty: 0, totalUsd: 0, clientsCount: 0 };
+        if (!prod) return null;
+        return {
+          colId: col.colId,
+          warehouseId: prod.warehouseId,
+          productName: prod.productName,
+          unit: prod.unit,
+          unitPrice: prod.unitPrice,
+          totalQty: tot.totalQty,
+          totalUsd: tot.totalUsd,
+          clientsCount: tot.clientsCount,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    const overallPercentage =
+      total30DayUsd > 0
+        ? calcPct(total30DayDeliveredUsd, total30DayUsd)
+        : calcPct(total30DayDeliveredQty, total30DayQty);
 
     return {
-      totalSum,
-      deliveredTotal: live.total,
-      totalQty,
-      deliveredQtyTotal: live.totalQty,
-      pctTotal:
-        totalQty > 0 && totalSum <= 0
-          ? calcPct(live.totalQty, totalQty)
-          : calcPct(live.total, totalSum),
-      totalProductsCount,
-      d1: {
-        target: d1Sum,
-        delivered: live.byDecade[0],
-        targetQty: d1Qty,
-        deliveredQty: live.byDecadeQty[0],
-        pct:
-          d1Qty > 0 && d1Sum <= 0
-            ? calcPct(live.byDecadeQty[0], d1Qty)
-            : calcPct(live.byDecade[0], d1Sum),
-        products: draft.decade1Products,
-      },
-      d2: {
-        target: d2Sum,
-        delivered: live.byDecade[1],
-        targetQty: d2Qty,
-        deliveredQty: live.byDecadeQty[1],
-        pct:
-          d2Qty > 0 && d2Sum <= 0
-            ? calcPct(live.byDecadeQty[1], d2Qty)
-            : calcPct(live.byDecade[1], d2Sum),
-        products: draft.decade2Products,
-      },
-      d3: {
-        target: d3Sum,
-        delivered: live.byDecade[2],
-        targetQty: d3Qty,
-        deliveredQty: live.byDecadeQty[2],
-        pct:
-          d3Qty > 0 && d3Sum <= 0
-            ? calcPct(live.byDecadeQty[2], d3Qty)
-            : calcPct(live.byDecade[2], d3Sum),
-        products: draft.decade3Products,
+      clientStatsMap: cStats,
+      columnTotalsMap: colTots,
+      aggregates: {
+        plannedClientsCount,
+        selectedProductsCount: selectedProductColumns.length,
+        activeProductsCount: selectedProductColumns.filter((p) => p.totalQty > 0).length,
+        selectedProductColumns,
+        total30DayQty,
+        total30DayUsd,
+        total30DayDeliveredQty,
+        total30DayDeliveredUsd,
+        overallPercentage,
       },
     };
-  };
+  }, [clients, productColumns, cellQuantities, resolvedColumnProducts, liveDeliveredByClientMap]);
 
   const filteredClients = useMemo(() => {
     const q = clientSearch.trim().toLowerCase();
     return clients.filter((c) => {
-      const draft = clientDrafts[c.id];
-      if (showOnlySelected && !draft?.selected) return false;
+      const st = clientStatsMap.get(c.id);
+      if (showOnlyPlanned && (!st || st.totalQty <= 0)) return false;
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
+        (c.clientCode || '').toLowerCase().includes(q) ||
         (c.phone || '').toLowerCase().includes(q) ||
         (c.region || '').toLowerCase().includes(q) ||
         (c.address || '').toLowerCase().includes(q)
       );
     });
-  }, [clients, clientSearch, showOnlySelected, clientDrafts]);
-
-  // Automatic 30-day & 3x 10-day totals (both USD and Soni/Dona) calculated strictly from clients below
-  const clientAggregates = useMemo(() => {
-    let selectedCount = 0;
-    let total30DayTarget = 0;
-    let total30DayDelivered = 0;
-    let total30DayTargetQty = 0;
-    let total30DayDeliveredQty = 0;
-    let d1Target = 0;
-    let d1Delivered = 0;
-    let d1TargetQty = 0;
-    let d1DeliveredQty = 0;
-    let d2Target = 0;
-    let d2Delivered = 0;
-    let d2TargetQty = 0;
-    let d2DeliveredQty = 0;
-    let d3Target = 0;
-    let d3Delivered = 0;
-    let d3TargetQty = 0;
-    let d3DeliveredQty = 0;
-    let totalProductsItemsCount = 0;
-
-    Object.entries(clientDrafts).forEach(([cId, draft]) => {
-      if (!draft.selected) return;
-      const st = getClientRowStats(cId);
-      if (st.totalSum > 0 || st.totalQty > 0) {
-        selectedCount++;
-        total30DayTarget += st.totalSum;
-        total30DayDelivered += st.deliveredTotal;
-        total30DayTargetQty += st.totalQty;
-        total30DayDeliveredQty += st.deliveredQtyTotal;
-        d1Target += st.d1.target;
-        d1Delivered += st.d1.delivered;
-        d1TargetQty += st.d1.targetQty;
-        d1DeliveredQty += st.d1.deliveredQty;
-        d2Target += st.d2.target;
-        d2Delivered += st.d2.delivered;
-        d2TargetQty += st.d2.targetQty;
-        d2DeliveredQty += st.d2.deliveredQty;
-        d3Target += st.d3.target;
-        d3Delivered += st.d3.delivered;
-        d3TargetQty += st.d3.targetQty;
-        d3DeliveredQty += st.d3.deliveredQty;
-        totalProductsItemsCount += st.totalProductsCount;
-      }
-    });
-
-    const round2 = (n: number) => Math.round(n * 100) / 100;
-    const calcPct = (deliv: number, tar: number) =>
-      tar > 0 ? Math.min(100, Math.round((deliv / tar) * 1000) / 10) : 0;
-
-    const r30T = round2(total30DayTarget);
-    const r30D = round2(total30DayDelivered);
-    const r30TQty = round2(total30DayTargetQty);
-    const r30DQty = round2(total30DayDeliveredQty);
-
-    const rD1T = round2(d1Target);
-    const rD1D = round2(d1Delivered);
-    const rD1TQty = round2(d1TargetQty);
-    const rD1DQty = round2(d1DeliveredQty);
-
-    const rD2T = round2(d2Target);
-    const rD2D = round2(d2Delivered);
-    const rD2TQty = round2(d2TargetQty);
-    const rD2DQty = round2(d2DeliveredQty);
-
-    const rD3T = round2(d3Target);
-    const rD3D = round2(d3Delivered);
-    const rD3TQty = round2(d3TargetQty);
-    const rD3DQty = round2(d3DeliveredQty);
-
-    return {
-      selectedCount,
-      totalProductsItemsCount,
-      total30DayTarget: r30T,
-      total30DayDelivered: r30D,
-      total30DayTargetQty: r30TQty,
-      total30DayDeliveredQty: r30DQty,
-      overallPercentage: r30T > 0 ? calcPct(r30D, r30T) : calcPct(r30DQty, r30TQty),
-      d1Target: rD1T,
-      d1Delivered: rD1D,
-      d1TargetQty: rD1TQty,
-      d1DeliveredQty: rD1DQty,
-      d1Percentage: rD1T > 0 ? calcPct(rD1D, rD1T) : calcPct(rD1DQty, rD1TQty),
-      d2Target: rD2T,
-      d2Delivered: rD2D,
-      d2TargetQty: rD2TQty,
-      d2DeliveredQty: rD2DQty,
-      d2Percentage: rD2T > 0 ? calcPct(rD2D, rD2T) : calcPct(rD2DQty, rD2TQty),
-      d3Target: rD3T,
-      d3Delivered: rD3D,
-      d3TargetQty: rD3TQty,
-      d3DeliveredQty: rD3DQty,
-      d3Percentage: rD3T > 0 ? calcPct(rD3D, rD3T) : calcPct(rD3DQty, rD3TQty),
-    };
-  }, [clientDrafts, liveDeliveredByClientMap]);
+  }, [clients, clientSearch, showOnlyPlanned, clientStatsMap]);
 
   if (!isOpen) return null;
 
   const handleExportExcel = async () => {
     setIsExportingExcel(true);
     try {
-      const selectedRows = clients.filter((c) => clientDrafts[c.id]?.selected);
-      const sourceClients = selectedRows.length > 0 ? selectedRows : filteredClients;
+      const plannedClients = clients.filter((c) => (clientStatsMap.get(c.id)?.totalQty || 0) > 0);
+      const sourceClients = plannedClients.length > 0 ? plannedClients : filteredClients;
+
+      const exportCols = productColumns
+        .map((col) => {
+          const prod = resolvedColumnProducts.get(col.colId);
+          if (!prod) return null;
+          return {
+            key: prod.warehouseId
+              ? `wh:${prod.warehouseId}`
+              : `name:${prod.productName.trim().toLowerCase()}`,
+            warehouseId: prod.warehouseId,
+            productName: prod.productName,
+            unit: prod.unit,
+            unitPrice: prod.unitPrice,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
       const clientRows = sourceClients.map((c) => {
-        const st = getClientRowStats(c.id);
+        const st = clientStatsMap.get(c.id) || {
+          totalQty: 0,
+          totalUsd: 0,
+          productsCount: 0,
+          deliveredQty: 0,
+          deliveredUsd: 0,
+          pct: 0,
+          plannedItems: [],
+        };
         return {
           clientName: c.name,
-          plannedProducts: [...st.d1.products, ...st.d2.products, ...st.d3.products],
-          targetAmount: st.totalSum,
-          deliveredAmount: st.deliveredTotal,
-          remainingAmount: Math.max(0, Math.round((st.totalSum - st.deliveredTotal) * 100) / 100),
+          plannedProducts: st.plannedItems,
+          targetAmount: st.totalUsd,
+          deliveredAmount: st.deliveredUsd,
+          remainingAmount: Math.max(0, round2(st.totalUsd - st.deliveredUsd)),
           targetQuantity: st.totalQty,
-          deliveredQuantity: st.deliveredQtyTotal,
-          remainingQuantity: Math.max(
-            0,
-            Math.round((st.totalQty - st.deliveredQtyTotal) * 100) / 100
-          ),
-          percentage: st.pctTotal,
-          decade1: {
-            products: st.d1.products,
-            target: st.d1.target,
-            delivered: st.d1.delivered,
-            targetQuantity: st.d1.targetQty,
-            deliveredQuantity: st.d1.deliveredQty,
-            percentage: st.d1.pct,
-          },
-          decade2: {
-            products: st.d2.products,
-            target: st.d2.target,
-            delivered: st.d2.delivered,
-            targetQuantity: st.d2.targetQty,
-            deliveredQuantity: st.d2.deliveredQty,
-            percentage: st.d2.pct,
-          },
-          decade3: {
-            products: st.d3.products,
-            target: st.d3.target,
-            delivered: st.d3.delivered,
-            targetQuantity: st.d3.targetQty,
-            deliveredQuantity: st.d3.deliveredQty,
-            percentage: st.d3.pct,
-          },
+          deliveredQuantity: st.deliveredQty,
+          remainingQuantity: Math.max(0, round2(st.totalQty - st.deliveredQty)),
+          percentage: st.pct,
         };
       });
-
-      const decadesSummary = [
-        {
-          label: '1-chi 10 kunlik',
-          dateRange: `${decadeDateRanges[0].startStr} — ${decadeDateRanges[0].endStr}`,
-          target: clientAggregates.d1Target,
-          delivered: clientAggregates.d1Delivered,
-          remaining: Math.max(
-            0,
-            Math.round((clientAggregates.d1Target - clientAggregates.d1Delivered) * 100) / 100
-          ),
-          targetQuantity: clientAggregates.d1TargetQty,
-          deliveredQuantity: clientAggregates.d1DeliveredQty,
-          remainingQuantity: Math.max(
-            0,
-            Math.round((clientAggregates.d1TargetQty - clientAggregates.d1DeliveredQty) * 100) / 100
-          ),
-          percentage: clientAggregates.d1Percentage,
-        },
-        {
-          label: '2-chi 10 kunlik',
-          dateRange: `${decadeDateRanges[1].startStr} — ${decadeDateRanges[1].endStr}`,
-          target: clientAggregates.d2Target,
-          delivered: clientAggregates.d2Delivered,
-          remaining: Math.max(
-            0,
-            Math.round((clientAggregates.d2Target - clientAggregates.d2Delivered) * 100) / 100
-          ),
-          targetQuantity: clientAggregates.d2TargetQty,
-          deliveredQuantity: clientAggregates.d2DeliveredQty,
-          remainingQuantity: Math.max(
-            0,
-            Math.round((clientAggregates.d2TargetQty - clientAggregates.d2DeliveredQty) * 100) / 100
-          ),
-          percentage: clientAggregates.d2Percentage,
-        },
-        {
-          label: '3-chi 10 kunlik',
-          dateRange: `${decadeDateRanges[2].startStr} — ${decadeDateRanges[2].endStr}`,
-          target: clientAggregates.d3Target,
-          delivered: clientAggregates.d3Delivered,
-          remaining: Math.max(
-            0,
-            Math.round((clientAggregates.d3Target - clientAggregates.d3Delivered) * 100) / 100
-          ),
-          targetQuantity: clientAggregates.d3TargetQty,
-          deliveredQuantity: clientAggregates.d3DeliveredQty,
-          remainingQuantity: Math.max(
-            0,
-            Math.round((clientAggregates.d3TargetQty - clientAggregates.d3DeliveredQty) * 100) / 100
-          ),
-          percentage: clientAggregates.d3Percentage,
-        },
-      ];
 
       await exportMonthlyProductPlanToExcel({
         startDate,
         endDate,
         totalDays: Math.max(30, selectedDaysCount),
         notes: notes.trim() || undefined,
-        overallTarget: clientAggregates.total30DayTarget,
-        overallDelivered: clientAggregates.total30DayDelivered,
+        overallTarget: aggregates.total30DayUsd,
+        overallDelivered: aggregates.total30DayDeliveredUsd,
         overallRemaining: Math.max(
           0,
-          Math.round((clientAggregates.total30DayTarget - clientAggregates.total30DayDelivered) * 100) /
-            100
+          round2(aggregates.total30DayUsd - aggregates.total30DayDeliveredUsd)
         ),
-        overallTargetQuantity: clientAggregates.total30DayTargetQty,
-        overallDeliveredQuantity: clientAggregates.total30DayDeliveredQty,
+        overallTargetQuantity: aggregates.total30DayQty,
+        overallDeliveredQuantity: aggregates.total30DayDeliveredQty,
         overallRemainingQuantity: Math.max(
           0,
-          Math.round(
-            (clientAggregates.total30DayTargetQty - clientAggregates.total30DayDeliveredQty) * 100
-          ) / 100
+          round2(aggregates.total30DayQty - aggregates.total30DayDeliveredQty)
         ),
-        overallPercentage: clientAggregates.overallPercentage,
-        decades: decadesSummary,
+        overallPercentage: aggregates.overallPercentage,
+        productColumns: exportCols,
         clients: clientRows,
       });
     } finally {
@@ -805,66 +714,61 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
 
     if (diffDays < 30) {
       setError(
-        `30 kunlik mahsulot rejasi uchun muddat eng kamida 30 kun bo'lishi shart! (Hozir tanlangan: ${diffDays} kun)`
+        `1 oylik mahsulot rejasi uchun muddat eng kamida 30 kun bo'lishi shart! (Hozir tanlangan: ${diffDays} kun)`
+      );
+      return;
+    }
+
+    if (aggregates.selectedProductsCount === 0) {
+      setError(
+        "Avval jadval ustunlarining tepasidan kamida bitta ombordagi mahsulotni tanlang!"
       );
       return;
     }
 
     const builtProductClientPlans: MonthlyProductPlanClientItem[] = [];
     clients.forEach((c) => {
-      const draft = clientDrafts[c.id];
-      if (!draft || !draft.selected) return;
-      const st = getClientRowStats(c.id);
-      if (st.totalSum <= 0 && st.totalQty <= 0) return;
+      const st = clientStatsMap.get(c.id);
+      if (!st || st.totalQty <= 0 || st.plannedItems.length === 0) return;
 
       builtProductClientPlans.push({
         clientId: c.id,
         clientName: c.name,
-        clientCode: c.region || '',
+        clientCode: c.clientCode || c.region || '',
         clientPhone: c.phone,
-        targetAmount: st.totalSum,
-        decade1: st.d1.target,
-        decade2: st.d2.target,
-        decade3: st.d3.target,
-        decade1Products: st.d1.products,
-        decade2Products: st.d2.products,
-        decade3Products: st.d3.products,
-        plannedProducts: [...st.d1.products, ...st.d2.products, ...st.d3.products],
+        targetAmount: st.totalUsd,
+        plannedProducts: st.plannedItems,
       });
     });
 
-    if (
-      builtProductClientPlans.length === 0 ||
-      (clientAggregates.total30DayTarget <= 0 && clientAggregates.total30DayTargetQty <= 0)
-    ) {
+    if (builtProductClientPlans.length === 0 || aggregates.total30DayQty <= 0) {
       setError(
-        "Kamida bitta mijozni tanlab, 1-chi, 2-chi yoki 3-chi 10 kunlik ostida ombordan mahsulot biriktiring! (30 kunlik summa va soni avtomatik hisoblanadi)"
+        "Kamida bitta mijoz to'g'risida tanlangan mahsulot ustuniga 0 dan katta son (miqdor) kiriting!"
       );
       return;
     }
 
     if (isEditMode && !editReason.trim()) {
       setError(
-        'Mavjud 30 kunlik mahsulot rejasini tahrirlash uchun tahrir izohini (sababini) yozish majburiy!'
+        'Mavjud 1 oylik mahsulot rejasini tahrirlash uchun tahrir izohini (sababini) yozish majburiy!'
       );
       return;
     }
 
-    const autoTargetAmount = clientAggregates.total30DayTarget;
     const validTargets: MonthlyPlanTarget[] = [
-      { currency: 'USD', targetAmount: autoTargetAmount },
+      { currency: 'USD', targetAmount: aggregates.total30DayUsd },
     ];
-    const decadeTargetsPayload: MonthlyPlanDecadeTargets = {
-      decade1: clientAggregates.d1Target,
-      decade2: clientAggregates.d2Target,
-      decade3: clientAggregates.d3Target,
+    const emptyDecadesPayload: MonthlyPlanDecadeTargets = {
+      decade1: 0,
+      decade2: 0,
+      decade3: 0,
     };
 
     const saveHandler = onSavePlan || onSave;
     if (saveHandler) {
       saveHandler(
         validTargets,
-        decadeTargetsPayload,
+        emptyDecadesPayload,
         builtProductClientPlans,
         startDate,
         endDate,
@@ -873,119 +777,6 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
       );
     }
     onClose();
-  };
-
-  const activeClientObj = activePickerTarget
-    ? clients.find((c) => c.id === activePickerTarget.clientId) || null
-    : null;
-  const activeDecadeProducts =
-    activePickerTarget && clientDrafts[activePickerTarget.clientId]
-      ? clientDrafts[activePickerTarget.clientId][getDecadeKey(activePickerTarget.decade)]
-      : [];
-
-  const renderDecadeCell = (
-    client: Client,
-    decade: DecadeNumber,
-    decData: {
-      target: number;
-      delivered: number;
-      targetQty: number;
-      deliveredQty: number;
-      pct: number;
-      products: PlannedProductDeliveryItem[];
-    },
-    accentClasses: {
-      cellBg: string;
-      btnActive: string;
-      btnIdle: string;
-      sumText: string;
-      badgeBg: string;
-    }
-  ) => {
-    const isTargetOpen =
-      activePickerTarget?.clientId === client.id && activePickerTarget?.decade === decade;
-
-    return (
-      <td className={`py-2.5 px-2.5 align-top border-l border-slate-200/80 ${accentClasses.cellBg}`}>
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-1.5 flex-wrap">
-            <button
-              type="button"
-              onClick={() => openProductPicker(client.id, decade)}
-              className={`px-2 py-1 rounded-lg text-[11px] font-extrabold border flex items-center gap-1 transition-colors cursor-pointer ${
-                isTargetOpen ? accentClasses.btnActive : accentClasses.btnIdle
-              }`}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Mahsulot tanlash
-            </button>
-            <div className="text-right leading-tight">
-              <div className={`text-[11px] font-black ${accentClasses.sumText}`}>
-                {decData.targetQty.toLocaleString('uz-UZ')} dona
-              </div>
-              <div className="text-[10px] font-bold text-slate-500">
-                {decData.target.toLocaleString('uz-UZ')} USD
-              </div>
-            </div>
-          </div>
-
-          {decData.products.length > 0 ? (
-            <div className="space-y-1.5">
-              {decData.products.map((prod) => (
-                <div
-                  key={prod.id}
-                  className="p-1.5 rounded-lg bg-white border border-slate-200 flex items-start justify-between gap-1 text-[11px] shadow-2xs"
-                >
-                  <div className="min-w-0">
-                    <div className="font-bold text-slate-800 leading-snug break-words">
-                      {prod.productName}
-                    </div>
-                    <div className="text-[10px] text-slate-600 font-semibold mt-0.5">
-                      <span className="font-black text-indigo-800">
-                        {prod.quantity} {prod.unit}
-                      </span>{' '}
-                      • {prod.totalPrice.toLocaleString('uz-UZ')} USD
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmDeleteProduct({
-                        clientId: client.id,
-                        clientName: client.name,
-                        decade,
-                        prodId: prod.id,
-                        prodName: prod.productName || 'Mahsulot',
-                      })
-                    }
-                    className="p-1 text-rose-500 hover:bg-rose-50 rounded shrink-0 cursor-pointer"
-                    title="O'chirish"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-[10px] text-slate-400 italic font-medium py-1">
-              Mahsulot tanlanmagan (0)
-            </div>
-          )}
-
-          {(decData.target > 0 || decData.targetQty > 0) && (
-            <div className="flex items-center justify-between text-[10px] pt-1 border-t border-slate-200/70 gap-1">
-              <span className="font-semibold text-emerald-700">
-                Berildi: {decData.deliveredQty.toLocaleString('uz-UZ')} dona /{' '}
-                {decData.delivered.toLocaleString('uz-UZ')} $
-              </span>
-              <span className={`px-1.5 py-0.5 rounded-full font-black shrink-0 ${accentClasses.badgeBg}`}>
-                {decData.pct}%
-              </span>
-            </div>
-          )}
-        </div>
-      </td>
-    );
   };
 
   return (
@@ -1007,8 +798,8 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-lg font-extrabold tracking-tight">
                   {isEditMode
-                    ? 'Mavjud 1 Oylik (30 Kunlik) Mahsulot Rejasini Tahrirlash'
-                    : 'Yangi 1 Oylik (30 Kunlik) Mahsulot Berish Rejasi'}
+                    ? 'Mavjud 1 Oylik Mahsulot Rejasini Tahrirlash'
+                    : 'Yangi 1 Oylik Mahsulot Berish Rejasi'}
                 </h2>
                 {isEditMode && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-300 text-amber-950">
@@ -1019,8 +810,8 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
               </div>
               <p className="text-xs text-indigo-100 font-medium">
                 {isEditMode
-                  ? "Muddat yakunlanmaguncha yangi mahsulot rejasi ochilmaydi — o'zgarishlar izoh bilan xronologiyaga yoziladi"
-                  : "1-chi, 2-chi va 3-chi 10 kunlik ustunlarida ombordan mahsulot tanlang — 30 kunlik reja va umumiy ko'rsatkichlar avtomatik shakllanadi"}
+                  ? "Ustunlardan mahsulotlarni tanlab, har bir mijoz to'g'risida sonini kiriting — o'zgarishlar izoh bilan saqlanadi"
+                  : "Ustun nomini ombordagi mahsulotlardan tanlang va pastda har bir mijoz to'g'risida donalab sonini kiriting"}
               </p>
             </div>
           </div>
@@ -1047,7 +838,7 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
           </div>
         </div>
 
-        {/* Body */}
+        {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
           {error && (
             <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-rose-700 text-xs font-bold">
@@ -1056,17 +847,18 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
             </div>
           )}
 
-          {/* Reminder */}
+          {/* Indicator-only Reminder */}
           <div className="p-3 rounded-xl bg-indigo-50/90 border border-indigo-200 flex items-start gap-2.5 text-xs text-indigo-950">
             <Info className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
             <div>
-              <span className="font-extrabold">Eslatma:</span> Reja uchun tanlangan mahsulotlar{' '}
+              <span className="font-extrabold">Eslatma:</span> Bu reja faqat indikator — tanlangan
+              mahsulotlar{' '}
               <span className="font-extrabold underline decoration-indigo-400">
                 ombordan ketmaydi (zaxiradan kamaymaydi)
               </span>
-              . 1-chi, 2-chi va 3-chi 10 kunlik ustunlarida mahsulotlarni tanlang —{' '}
-              <span className="font-extrabold">30 kunlik reja</span> va tepadagi jami ko&apos;rsatkichlar
-              avtomatik hisoblanadi.
+              . Bo&apos;sh ustunlar tepasidan ombordagi mahsulot nomini tanlang (kerak bo&apos;lsa{' '}
+              <span className="font-extrabold">+ Yangi ustun qo&apos;shish</span> bosing) va har bir
+              mijoz to&apos;g&apos;risida donalab sonini kiriting.
             </div>
           </div>
 
@@ -1075,7 +867,7 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
               <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div>
                 <p className="font-extrabold text-amber-950">
-                  Faol 30 kunlik mahsulot rejasi mavjud ({existingPlan?.startDate} —{' '}
+                  Faol 1 oylik mahsulot rejasi mavjud ({existingPlan?.startDate} —{' '}
                   {existingPlan?.endDate})
                 </p>
                 <p className="mt-0.5 text-amber-800">
@@ -1086,7 +878,7 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
             </div>
           )}
 
-          {/* Step 1 & Step 2: Date Range + Grey Read-Only Automatic 30-day & 3x 10-day Summary */}
+          {/* Step 1: Date Range + Step 2: Automatic 30-day Overall Summary (NO 10-day decades) */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
             {/* Step 1: Date Range */}
             <div className="xl:col-span-4 bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
@@ -1143,104 +935,116 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
               </div>
             </div>
 
-            {/* Step 2: Grey Read-Only Automatic 30-day & 3x 10-day Summary */}
+            {/* Step 2: Grey Read-Only Automatic 30-day Summary */}
             <div className="xl:col-span-8 bg-slate-100/90 p-4 rounded-xl border border-slate-300 flex flex-col justify-between gap-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 text-xs font-extrabold text-slate-700 uppercase tracking-wider">
                   <Lock className="w-3.5 h-3.5 text-slate-500" />
-                  2. Umumiy 30 kunlik va 3 ta 10 kunlik reja (Pastdan avtomatik to&apos;ldiriladi)
+                  2. Umumiy 1 oylik mahsulot rejasi (Pastdan avtomatik shakllanadi)
                 </div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-600 text-white shadow-xs">
                   <Percent className="w-3 h-3" />
-                  Umumiy: {clientAggregates.overallPercentage}% ({clientAggregates.selectedCount} mijoz,{' '}
-                  {clientAggregates.totalProductsItemsCount} mahsulot)
+                  Bajarilish: {aggregates.overallPercentage}%
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-                <div className="bg-slate-200/80 rounded-lg p-2.5 border border-slate-300 select-none cursor-not-allowed">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="bg-slate-200/80 rounded-lg p-2.5 border border-slate-300 select-none">
                   <div className="text-[10px] font-extrabold text-slate-600 uppercase">
-                    30 kunlik reja (Jami)
+                    Jami reja (soni)
                   </div>
-                  <div className="text-sm sm:text-base font-black text-slate-900 mt-0.5">
-                    {clientAggregates.total30DayTargetQty.toLocaleString('uz-UZ')} dona
-                  </div>
-                  <div className="text-xs font-bold text-slate-700">
-                    {clientAggregates.total30DayTarget.toLocaleString('uz-UZ')} USD
+                  <div className="text-base font-black text-slate-900 mt-0.5 font-mono">
+                    {aggregates.total30DayQty.toLocaleString('uz-UZ')} dona
                   </div>
                   <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
-                    Berildi: {clientAggregates.total30DayDeliveredQty.toLocaleString('uz-UZ')} dona /{' '}
-                    {clientAggregates.total30DayDelivered.toLocaleString('uz-UZ')} $ (
-                    {clientAggregates.overallPercentage}%)
+                    Berildi: {aggregates.total30DayDeliveredQty.toLocaleString('uz-UZ')} dona
                   </div>
                 </div>
 
-                <div className="bg-slate-200/70 rounded-lg p-2.5 border border-slate-300 select-none cursor-not-allowed">
+                <div className="bg-slate-200/80 rounded-lg p-2.5 border border-slate-300 select-none">
                   <div className="text-[10px] font-extrabold text-slate-600 uppercase">
-                    1-chi 10 kunlik
+                    Jami reja (USD)
                   </div>
-                  <div className="text-sm sm:text-base font-black text-slate-900 mt-0.5">
-                    {clientAggregates.d1TargetQty.toLocaleString('uz-UZ')} dona
+                  <div className="text-base font-black text-slate-900 mt-0.5 font-mono">
+                    {aggregates.total30DayUsd.toLocaleString('uz-UZ')} $
                   </div>
-                  <div className="text-xs font-bold text-slate-700">
-                    {clientAggregates.d1Target.toLocaleString('uz-UZ')} USD
-                  </div>
-                  <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
-                    {decadeDateRanges[0].startStr} — {decadeDateRanges[0].endStr}
+                  <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
+                    Berildi: {aggregates.total30DayDeliveredUsd.toLocaleString('uz-UZ')} $
                   </div>
                 </div>
 
-                <div className="bg-slate-200/70 rounded-lg p-2.5 border border-slate-300 select-none cursor-not-allowed">
+                <div className="bg-slate-200/70 rounded-lg p-2.5 border border-slate-300 select-none">
                   <div className="text-[10px] font-extrabold text-slate-600 uppercase">
-                    2-chi 10 kunlik
+                    Rejadagi mijozlar
                   </div>
-                  <div className="text-sm sm:text-base font-black text-slate-900 mt-0.5">
-                    {clientAggregates.d2TargetQty.toLocaleString('uz-UZ')} dona
-                  </div>
-                  <div className="text-xs font-bold text-slate-700">
-                    {clientAggregates.d2Target.toLocaleString('uz-UZ')} USD
+                  <div className="text-base font-black text-indigo-900 mt-0.5 font-mono">
+                    {aggregates.plannedClientsCount} ta
                   </div>
                   <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
-                    {decadeDateRanges[1].startStr} — {decadeDateRanges[1].endStr}
+                    Jami ro&apos;yxat: {clients.length} ta
                   </div>
                 </div>
 
-                <div className="bg-slate-200/70 rounded-lg p-2.5 border border-slate-300 select-none cursor-not-allowed">
+                <div className="bg-slate-200/70 rounded-lg p-2.5 border border-slate-300 select-none">
                   <div className="text-[10px] font-extrabold text-slate-600 uppercase">
-                    3-chi 10 kunlik
+                    Tanlangan mahsulotlar
                   </div>
-                  <div className="text-sm sm:text-base font-black text-slate-900 mt-0.5">
-                    {clientAggregates.d3TargetQty.toLocaleString('uz-UZ')} dona
-                  </div>
-                  <div className="text-xs font-bold text-slate-700">
-                    {clientAggregates.d3Target.toLocaleString('uz-UZ')} USD
+                  <div className="text-base font-black text-indigo-900 mt-0.5 font-mono">
+                    {aggregates.selectedProductsCount} xil
                   </div>
                   <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
-                    {decadeDateRanges[2].startStr} — {decadeDateRanges[2].endStr}
+                    Ustunlar soni: {productColumns.length} ta
                   </div>
                 </div>
               </div>
+
+              {aggregates.selectedProductColumns.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-300/70">
+                  {aggregates.selectedProductColumns.map((pc) => (
+                    <span
+                      key={pc.colId}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-indigo-200 text-[11px] font-bold text-slate-800"
+                    >
+                      <span className="truncate max-w-[180px]" title={pc.productName}>
+                        {pc.productName}
+                      </span>
+                      <span className="font-mono font-black text-indigo-700">
+                        {pc.totalQty.toLocaleString('uz-UZ')} {pc.unit}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Step 3: Multi-client 30-day + 3x 10-day product planning table */}
+          {/* Step 3: Dynamic Product-Column Matrix Table */}
           <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800 uppercase tracking-wider">
                 <Users className="w-4 h-4 text-indigo-600" />
-                3. Mijozlar ro&apos;yxati va 3 ta 10 kunlik mahsulot rejasi
+                3. Mijozlar va mahsulot ustunlari bo&apos;yicha reja jadvali
               </div>
-              <div className="flex items-center gap-2 flex-wrap text-xs">
-                <span className="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 font-extrabold">
-                  Tanlangan mijozlar: {clientAggregates.selectedCount} ta
-                </span>
-                <span className="px-2.5 py-1 rounded-full border font-extrabold bg-emerald-100 text-emerald-800 border-emerald-300">
-                  Jami 30 kunlik reja: {clientAggregates.total30DayTargetQty.toLocaleString('uz-UZ')} dona /{' '}
-                  {clientAggregates.total30DayTarget.toLocaleString('uz-UZ')} USD (
-                  {clientAggregates.overallPercentage}%)
-                </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleAddColumn}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Yangi ustun qo&apos;shish
+                </button>
               </div>
             </div>
+
+            {warehouseProducts.length === 0 && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Omborda hozircha mahsulotlar mavjud emas. Avval omborga mahsulot kiriting.
+                </span>
+              </div>
+            )}
 
             {/* Search & Filter */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
@@ -1256,182 +1060,317 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
               </div>
               <button
                 type="button"
-                onClick={() => setShowOnlySelected((prev) => !prev)}
+                onClick={() => setShowOnlyPlanned((prev) => !prev)}
                 className={`px-3 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
-                  showOnlySelected
+                  showOnlyPlanned
                     ? 'bg-indigo-600 text-white border-indigo-600'
                     : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                 }`}
               >
-                {showOnlySelected
-                  ? `Faqat tanlanganlar (${clientAggregates.selectedCount})`
-                  : "Faqat tanlanganlarni ko'rsatish"}
+                {showOnlyPlanned
+                  ? `Faqat qiymat kiritilganlar (${aggregates.plannedClientsCount})`
+                  : `Faqat qiymat kiritilganlarni ko'rsatish (${aggregates.plannedClientsCount})`}
               </button>
             </div>
 
-            {/* Clients Table: Tanlash | Mijozlar ro'yxati | 30 kunlik reja (auto) | 1-chi 10 kunlik | 2-chi 10 kunlik | 3-chi 10 kunlik */}
+            {/* Matrix Table: № | Mijozlar ro'yxati | 30 kunlik jami | [Product Col 1] | [Product Col 2] | ... | [+ Ustun] */}
             <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
               <StickyTableWrapper maxHeightClassName="max-h-[52vh]">
-                <table className="w-full text-left border-collapse min-w-[1180px]">
-                  <thead className="bg-slate-100 sticky top-0 z-20 border-b border-slate-300 text-[11px] font-extrabold text-slate-700 uppercase">
+                <table className="w-full text-left border-collapse">
+                  <thead className="bg-slate-100 sticky top-0 z-20 border-b-2 border-slate-300 text-[11px] font-extrabold text-slate-700">
                     <tr>
-                      <th className="py-2.5 px-2.5 w-12 text-center">Tanlash</th>
-                      <th className="py-2.5 px-3 w-52">Mijozlar ro&apos;yxati</th>
-                      <th className="py-2.5 px-3 w-44 bg-slate-200/80 text-slate-800 border-l border-slate-300">
-                        <div>30 kunlik reja</div>
-                        <div className="text-[9px] font-bold text-slate-500 normal-case">
-                          Avtomatik shakllanadi
+                      <th className="py-2.5 px-2.5 w-10 text-center uppercase bg-slate-100">№</th>
+                      <th className="py-2.5 px-3 min-w-[210px] w-56 uppercase bg-slate-100 border-l border-slate-200">
+                        Mijozlar ro&apos;yxati
+                      </th>
+                      <th className="py-2.5 px-3 min-w-[155px] w-40 bg-slate-200/90 text-slate-800 border-l border-slate-300">
+                        <div className="uppercase">Jami reja</div>
+                        <div className="text-[9.5px] font-bold text-slate-500 mt-0.5">
+                          Avtomatik hisoblanadi
                         </div>
                       </th>
-                      <th className="py-2.5 px-3 min-w-[235px] bg-indigo-50 text-indigo-900 border-l border-slate-300">
-                        <div>1-chi 10 kunlik</div>
-                        <div className="text-[9px] font-semibold text-indigo-600 normal-case">
-                          {decadeDateRanges[0].startStr} — {decadeDateRanges[0].endStr} • Mahsulot
-                          tanlanadi
-                        </div>
-                      </th>
-                      <th className="py-2.5 px-3 min-w-[235px] bg-blue-50 text-blue-900 border-l border-slate-300">
-                        <div>2-chi 10 kunlik</div>
-                        <div className="text-[9px] font-semibold text-blue-600 normal-case">
-                          {decadeDateRanges[1].startStr} — {decadeDateRanges[1].endStr} • Mahsulot
-                          tanlanadi
-                        </div>
-                      </th>
-                      <th className="py-2.5 px-3 min-w-[235px] bg-teal-50 text-teal-900 border-l border-slate-300">
-                        <div>3-chi 10 kunlik</div>
-                        <div className="text-[9px] font-semibold text-teal-600 normal-case">
-                          {decadeDateRanges[2].startStr} — {decadeDateRanges[2].endStr} • Mahsulot
-                          tanlanadi
-                        </div>
+
+                      {productColumns.map((col, colIdx) => {
+                        const resolved = resolvedColumnProducts.get(col.colId);
+                        const colTot = columnTotalsMap.get(col.colId) || {
+                          totalQty: 0,
+                          totalUsd: 0,
+                          clientsCount: 0,
+                        };
+                        const isLegacyOnly =
+                          Boolean(col.warehouseId) && !warehouseMap.has(col.warehouseId) && Boolean(col.fallbackItem);
+
+                        return (
+                          <th
+                            key={col.colId}
+                            className={`py-2 px-2.5 min-w-[215px] w-[220px] align-top border-l border-slate-300 ${
+                              resolved ? 'bg-indigo-50/95 text-indigo-950' : 'bg-amber-50/60 text-slate-700'
+                            }`}
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
+                                  <Columns className="w-3 h-3 text-indigo-500" />
+                                  {colIdx + 1}-ustun
+                                </span>
+                                {productColumns.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRequestRemoveColumn(col, colIdx)}
+                                    className="p-1 rounded hover:bg-rose-100 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                                    title="Ustunni o'chirish"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+
+                              <select
+                                value={col.warehouseId}
+                                onChange={(e) => handleSelectColumnProduct(col.colId, e.target.value)}
+                                className={`w-full px-2 py-1.5 rounded-lg border text-[11px] font-bold outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer ${
+                                  resolved
+                                    ? 'bg-white border-indigo-300 text-indigo-950'
+                                    : 'bg-white border-amber-300 text-slate-600'
+                                }`}
+                              >
+                                <option value="">-- Ombordan mahsulot tanlang --</option>
+                                {isLegacyOnly && col.fallbackItem && (
+                                  <option value={col.warehouseId}>
+                                    {col.fallbackItem.productName} (saqlangan)
+                                  </option>
+                                )}
+                                {sortedWarehouseProducts.map((wp) => {
+                                  const alreadyUsedElsewhere =
+                                    usedWarehouseIds.has(wp.id) && col.warehouseId !== wp.id;
+                                  return (
+                                    <option
+                                      key={wp.id}
+                                      value={wp.id}
+                                      disabled={alreadyUsedElsewhere}
+                                    >
+                                      {getWarehouseDisplayName(wp)} ({getWarehouseUnitPrice(wp)} $ |{' '}
+                                      {wp.totalPieces} {getWarehouseUnit(wp)})
+                                      {alreadyUsedElsewhere ? ' [tanlangan]' : ''}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+
+                              {resolved ? (
+                                <div className="flex items-center justify-between gap-1 text-[10px] font-bold pt-0.5">
+                                  <span className="text-slate-600">
+                                    1 {resolved.unit} ={' '}
+                                    <strong className="font-mono text-slate-800">
+                                      {resolved.unitPrice} $
+                                    </strong>
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 font-mono font-black">
+                                    {colTot.totalQty.toLocaleString('uz-UZ')} {resolved.unit}
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="text-[10px] text-amber-700 font-semibold">
+                                  Mahsulot tanlangach pastga son kiritiladi
+                                </div>
+                              )}
+                            </div>
+                          </th>
+                        );
+                      })}
+
+                      {/* Quick "+ Add Column" header cell */}
+                      <th className="py-2 px-2 w-24 text-center align-middle bg-slate-100 border-l border-slate-300">
+                        <button
+                          type="button"
+                          onClick={handleAddColumn}
+                          className="w-full py-2 px-2 rounded-lg border-2 border-dashed border-indigo-300 bg-white hover:bg-indigo-50 text-indigo-700 text-[11px] font-extrabold flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer"
+                          title="Yangi bo'sh mahsulot ustuni qo'shish"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Ustun</span>
+                        </button>
                       </th>
                     </tr>
                   </thead>
+
                   <tbody className="divide-y divide-slate-200 text-xs">
                     {filteredClients.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-10 text-center text-slate-400 font-semibold">
+                        <td
+                          colSpan={4 + productColumns.length}
+                          className="py-10 text-center text-slate-400 font-semibold"
+                        >
                           Mijozlar topilmadi
                         </td>
                       </tr>
                     ) : (
-                      filteredClients.map((client) => {
-                        const draft = clientDrafts[client.id] || EMPTY_CLIENT_DRAFT;
-                        const st = getClientRowStats(client.id);
+                      filteredClients.map((client, rowIdx) => {
+                        const st = clientStatsMap.get(client.id) || {
+                          totalQty: 0,
+                          totalUsd: 0,
+                          productsCount: 0,
+                          deliveredQty: 0,
+                          deliveredUsd: 0,
+                          pct: 0,
+                          plannedItems: [],
+                        };
+                        const hasPlan = st.totalQty > 0;
+                        const rowCells = cellQuantities[client.id] || {};
 
                         return (
                           <tr
                             key={client.id}
-                            className={`transition-colors align-top ${
-                              draft.selected ? 'bg-indigo-50/15' : 'hover:bg-slate-50'
+                            className={`transition-colors ${
+                              hasPlan ? 'bg-indigo-50/20' : 'hover:bg-slate-50/90'
                             }`}
                           >
-                            <td className="py-2.5 px-2.5 text-center">
-                              <button
-                                type="button"
-                                onClick={() => toggleSelectClient(client.id)}
-                                className="text-indigo-600 hover:text-indigo-700 focus:outline-none mt-1 cursor-pointer"
-                              >
-                                {draft.selected ? (
-                                  <CheckSquare className="w-4 h-4 text-indigo-600" />
-                                ) : (
-                                  <Square className="w-4 h-4 text-slate-400" />
-                                )}
-                              </button>
+                            <td className="py-2 px-2 text-center font-mono text-[11px] font-bold text-slate-500">
+                              {rowIdx + 1}
                             </td>
 
-                            <td
-                              className="py-2.5 px-3 cursor-pointer"
-                              onClick={() => !draft.selected && toggleSelectClient(client.id)}
-                            >
-                              <div className="font-bold text-slate-800">{client.name}</div>
-                              <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap mt-0.5">
-                                {client.region && <span>Kod: {client.region}</span>}
+                            <td className="py-2 px-3 border-l border-slate-200">
+                              <div className="font-bold text-slate-800 leading-snug">
+                                {client.name}
+                              </div>
+                              <div className="text-[10.5px] text-slate-500 flex items-center gap-1.5 flex-wrap mt-0.5">
+                                {(client.clientCode || client.region) && (
+                                  <span>Kod: {client.clientCode || client.region}</span>
+                                )}
                                 {client.phone && <span>• {client.phone}</span>}
                               </div>
-                              <div className="mt-1">
-                                {(client.currentDebt || 0) > 0 ? (
-                                  <span className="inline-block px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-extrabold text-[10px]">
-                                    Qarz: {(client.currentDebt || 0).toLocaleString('uz-UZ')}
-                                  </span>
-                                ) : (client.currentAdvance || 0) > 0 ? (
-                                  <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-extrabold text-[10px]">
-                                    Haqdor: {(client.currentAdvance || 0).toLocaleString('uz-UZ')}
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-400 text-[10px] font-semibold">
-                                    Balans: 0
-                                  </span>
-                                )}
-                              </div>
                             </td>
 
-                            {/* 30 kunlik reja (grey / auto-calculated: Soni & USD) */}
-                            <td className="py-2.5 px-3 bg-slate-100/90 border-l border-slate-200 select-none">
-                              <div className="rounded-lg bg-slate-200/75 border border-slate-300 px-2.5 py-2 space-y-1">
+                            {/* Auto-calculated 30-day client total */}
+                            <td className="py-2 px-2.5 bg-slate-100/85 border-l border-slate-200 select-none">
+                              <div className="rounded-lg bg-slate-200/70 border border-slate-300/90 px-2 py-1.5 space-y-0.5">
                                 <div className="flex items-center justify-between gap-1">
-                                  <span className="text-[10px] font-bold text-slate-500 uppercase">
-                                    Avto-reja
+                                  <span className="font-mono font-black text-slate-900 text-xs">
+                                    {st.totalQty.toLocaleString('uz-UZ')} dona
                                   </span>
-                                  <Lock className="w-3 h-3 text-slate-400" />
+                                  {hasPlan && (
+                                    <span className="px-1.5 py-0.2 rounded-full bg-indigo-100 text-indigo-800 font-black text-[10px]">
+                                      {st.pct}%
+                                    </span>
+                                  )}
                                 </div>
-                                <div className="font-black text-slate-900 text-sm">
-                                  {st.totalQty.toLocaleString('uz-UZ')} dona
+                                <div className="text-[10.5px] font-mono font-bold text-slate-600">
+                                  {st.totalUsd.toLocaleString('uz-UZ')} USD
+                                  {st.productsCount > 0 ? ` (${st.productsCount} xil)` : ''}
                                 </div>
-                                <div className="text-[11px] font-bold text-slate-700">
-                                  {st.totalSum.toLocaleString('uz-UZ')} USD ({st.totalProductsCount} xil)
-                                </div>
-                                <div className="flex items-center justify-between pt-1 border-t border-slate-300/70 gap-1">
-                                  <span className="text-[10px] font-bold text-emerald-700">
-                                    Berildi: {st.deliveredQtyTotal.toLocaleString('uz-UZ')} dona /{' '}
-                                    {st.deliveredTotal.toLocaleString('uz-UZ')} $
-                                  </span>
-                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-900 font-black text-[10px] shrink-0">
-                                    {st.pctTotal}%
-                                  </span>
-                                </div>
-                                {(st.totalSum > 0 || st.totalQty > 0) && (
-                                  <div className="w-full h-1.5 bg-slate-300 rounded-full overflow-hidden">
-                                    <div
-                                      className="h-full bg-emerald-500 rounded-full transition-all"
-                                      style={{ width: `${Math.min(100, st.pctTotal)}%` }}
-                                    />
-                                  </div>
-                                )}
                               </div>
                             </td>
 
-                            {/* 1-chi 10 kunlik */}
-                            {renderDecadeCell(client, 1, st.d1, {
-                              cellBg: 'bg-indigo-50/25',
-                              btnActive: 'bg-indigo-600 text-white border-indigo-600 shadow-xs',
-                              btnIdle:
-                                'bg-white text-indigo-700 border-indigo-300 hover:bg-indigo-50',
-                              sumText: 'text-indigo-900',
-                              badgeBg: 'bg-indigo-100 text-indigo-800',
+                            {/* Dynamic Product Quantity Cells */}
+                            {productColumns.map((col) => {
+                              const resolved = resolvedColumnProducts.get(col.colId);
+                              const cellVal = rowCells[col.colId];
+                              const numVal = Number(cellVal) || 0;
+                              const isPositive = numVal > 0;
+                              const cellUsd = resolved ? round2(numVal * resolved.unitPrice) : 0;
+
+                              return (
+                                <td
+                                  key={col.colId}
+                                  className={`py-2 px-2.5 border-l border-slate-200 align-middle ${
+                                    !resolved
+                                      ? 'bg-slate-50/70'
+                                      : isPositive
+                                        ? 'bg-indigo-50/50'
+                                        : 'bg-white'
+                                  }`}
+                                >
+                                  {resolved ? (
+                                    <div className="space-y-1">
+                                      <div className="relative">
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          step="any"
+                                          value={cellVal === undefined ? '' : cellVal}
+                                          onChange={(e) =>
+                                            handleCellQuantityChange(
+                                              client.id,
+                                              col.colId,
+                                              e.target.value
+                                            )
+                                          }
+                                          placeholder="0"
+                                          className={`w-full pl-2.5 pr-12 py-1.5 rounded-lg border text-right font-mono text-xs sm:text-sm outline-none transition-colors focus:ring-2 focus:ring-indigo-500 ${
+                                            isPositive
+                                              ? 'border-indigo-400 bg-white text-indigo-950 font-black shadow-2xs'
+                                              : 'border-slate-300 bg-white text-slate-700 font-semibold'
+                                          }`}
+                                        />
+                                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400 pointer-events-none">
+                                          {resolved.unit}
+                                        </span>
+                                      </div>
+                                      {isPositive && (
+                                        <div className="text-[10px] font-mono font-bold text-indigo-700 text-right pr-0.5">
+                                          = {cellUsd.toLocaleString('uz-UZ')} $
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <div className="py-1.5 px-2 rounded-lg border border-dashed border-slate-200 bg-slate-100/60 text-center text-[10.5px] font-semibold text-slate-400 select-none">
+                                      Avval mahsulot tanlang
+                                    </div>
+                                  )}
+                                </td>
+                              );
                             })}
 
-                            {/* 2-chi 10 kunlik */}
-                            {renderDecadeCell(client, 2, st.d2, {
-                              cellBg: 'bg-blue-50/25',
-                              btnActive: 'bg-blue-600 text-white border-blue-600 shadow-xs',
-                              btnIdle: 'bg-white text-blue-700 border-blue-300 hover:bg-blue-50',
-                              sumText: 'text-blue-900',
-                              badgeBg: 'bg-blue-100 text-blue-800',
-                            })}
-
-                            {/* 3-chi 10 kunlik */}
-                            {renderDecadeCell(client, 3, st.d3, {
-                              cellBg: 'bg-teal-50/25',
-                              btnActive: 'bg-teal-600 text-white border-teal-600 shadow-xs',
-                              btnIdle: 'bg-white text-teal-700 border-teal-300 hover:bg-teal-50',
-                              sumText: 'text-teal-900',
-                              badgeBg: 'bg-teal-100 text-teal-800',
-                            })}
+                            {/* Spacer cell under "+ Ustun" */}
+                            <td className="py-2 px-2 border-l border-slate-200 bg-slate-50/40" />
                           </tr>
                         );
                       })
                     )}
                   </tbody>
+
+                  {/* Sticky/Bottom Grand Total Footer Row */}
+                  <tfoot className="bg-indigo-50 border-t-2 border-indigo-200 text-xs font-extrabold">
+                    <tr>
+                      <td colSpan={2} className="py-2.5 px-3 text-indigo-950">
+                        JAMI ({aggregates.plannedClientsCount} ta rejadagi mijoz)
+                      </td>
+                      <td className="py-2.5 px-2.5 border-l border-indigo-200 text-indigo-950 font-mono">
+                        <div>{aggregates.total30DayQty.toLocaleString('uz-UZ')} dona</div>
+                        <div className="text-[10.5px] text-indigo-700">
+                          {aggregates.total30DayUsd.toLocaleString('uz-UZ')} USD
+                        </div>
+                      </td>
+                      {productColumns.map((col) => {
+                        const resolved = resolvedColumnProducts.get(col.colId);
+                        const colTot = columnTotalsMap.get(col.colId) || {
+                          totalQty: 0,
+                          totalUsd: 0,
+                          clientsCount: 0,
+                        };
+                        return (
+                          <td
+                            key={col.colId}
+                            className="py-2.5 px-2.5 border-l border-indigo-200 text-right font-mono"
+                          >
+                            {resolved ? (
+                              <>
+                                <div className="text-indigo-950">
+                                  {colTot.totalQty.toLocaleString('uz-UZ')} {resolved.unit}
+                                </div>
+                                <div className="text-[10.5px] text-indigo-700">
+                                  {colTot.totalUsd.toLocaleString('uz-UZ')} $ ({colTot.clientsCount} ta)
+                                </div>
+                              </>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td className="py-2.5 px-2 border-l border-indigo-200" />
+                    </tr>
+                  </tfoot>
                 </table>
               </StickyTableWrapper>
             </div>
@@ -1451,7 +1390,7 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
                   setEditReason(e.target.value);
                   setError('');
                 }}
-                placeholder="30 kunlik mahsulot rejasiga nima uchun o'zgartirish kiritilayotganini yozing..."
+                placeholder="1 oylik mahsulot rejasiga nima uchun o'zgartirish kiritilayotganini yozing..."
                 className="w-full px-3.5 py-2.5 text-sm font-medium rounded-xl border border-amber-300 focus:ring-2 focus:ring-amber-500 outline-none resize-none bg-white"
                 required
               />
@@ -1467,7 +1406,7 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="30 kunlik mahsulot berish rejasi bo'yicha umumiy eslatma..."
+              placeholder="1 oylik mahsulot berish rejasi bo'yicha umumiy eslatma..."
               className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none resize-none"
             />
           </div>
@@ -1524,7 +1463,7 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
               ) : (
                 <>
                   <Save className="w-4 h-4" />
-                  30 Kunlik Mahsulot Rejasini Saqlash
+                  1 Oylik Mahsulot Rejasini Saqlash
                 </>
               )}
             </button>
@@ -1532,237 +1471,8 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
         </form>
       </div>
 
-      {/* Overlay Modal: Warehouse Product Picker for Selected Client & 10-day Decade */}
-      {activePickerTarget && activeClientObj && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-60 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-fadeIn"
-        >
-          <div className="bg-white rounded-2xl shadow-2xl border border-indigo-200 w-full max-w-3xl overflow-hidden flex flex-col max-h-[90vh]">
-            {/* Picker Header */}
-            <div className="px-5 py-3.5 bg-gradient-to-r from-indigo-600 to-violet-700 text-white flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
-                  <Tag className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm sm:text-base font-extrabold truncate">
-                    Ombordan mahsulot tanlash: {activeClientObj.name}
-                  </h3>
-                  <p className="text-[11px] text-indigo-100 font-medium">
-                    {getDecadeLabel(activePickerTarget.decade)} (
-                    {decadeDateRanges[activePickerTarget.decade - 1].startStr} —{' '}
-                    {decadeDateRanges[activePickerTarget.decade - 1].endStr}) • Zaxira kamaymaydi
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActivePickerTarget(null)}
-                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
-              {/* Quick Decade Switcher Tabs */}
-              <div className="grid grid-cols-3 gap-2">
-                {([1, 2, 3] as DecadeNumber[]).map((dec) => {
-                  const isAct = activePickerTarget.decade === dec;
-                  const decProds =
-                    clientDrafts[activePickerTarget.clientId]?.[getDecadeKey(dec)] || [];
-                  return (
-                    <button
-                      key={dec}
-                      type="button"
-                      onClick={() =>
-                        setActivePickerTarget({
-                          clientId: activePickerTarget.clientId,
-                          decade: dec,
-                        })
-                      }
-                      className={`px-3 py-2 rounded-xl border text-xs font-extrabold transition-all cursor-pointer text-center ${
-                        isAct
-                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      <div>{getDecadeLabel(dec)}</div>
-                      <div
-                        className={`text-[10px] font-semibold ${
-                          isAct ? 'text-indigo-100' : 'text-slate-500'
-                        }`}
-                      >
-                        {decProds.length} xil • {sumProducts(decProds).toLocaleString('uz-UZ')}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {pickerError && (
-                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{pickerError}</span>
-                </div>
-              )}
-
-              {warehouseProducts.length === 0 ? (
-                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800">
-                  Omborda hozircha mahsulotlar mavjud emas. Avval omborga mahsulot kiriting.
-                </div>
-              ) : (
-                <div className="p-4 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-3">
-                  {/* Search inside warehouse */}
-                  <div className="relative">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={warehouseSearch}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setWarehouseSearch(val);
-                        const matches = warehouseProducts.filter(
-                          (wp) =>
-                            wp.name.toLowerCase().includes(val.trim().toLowerCase()) ||
-                            (wp.brand || '').toLowerCase().includes(val.trim().toLowerCase())
-                        );
-                        if (matches.length > 0 && !matches.some((m) => m.id === selectedWarehouseId)) {
-                          handleSelectWarehouseProduct(matches[0].id);
-                        }
-                      }}
-                      placeholder="Ombordagi mahsulot nomi yoki brendi bo'yicha qidirish..."
-                      className="w-full pl-9 pr-3 py-2 text-xs font-semibold rounded-lg border border-indigo-200 bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-indigo-950 mb-1">
-                      Ombordagi mahsulotni tanlang ({filteredWarehouseProducts.length} ta)
-                    </label>
-                    <select
-                      value={selectedWarehouseId}
-                      onChange={(e) => handleSelectWarehouseProduct(e.target.value)}
-                      className="w-full px-3 py-2 text-xs font-bold rounded-lg border border-indigo-300 bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                    >
-                      {filteredWarehouseProducts.map((wp) => (
-                        <option key={wp.id} value={wp.id}>
-                          {wp.brand} - {wp.name} (Ombor narxi:{' '}
-                          {(wp.price || wp.minSellingPrice || 0).toLocaleString('uz-UZ')} | Qoldiq:{' '}
-                          {wp.totalPieces} {wp.pieceUnitName || 'dona'})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-                    <div>
-                      <label className="block text-[11px] font-bold text-indigo-950 mb-1">
-                        Miqdori ({activeWarehouseProduct?.pieceUnitName || 'dona'}) *
-                      </label>
-                      <input
-                        type="number"
-                        min="0.01"
-                        step="any"
-                        value={pickerQuantity}
-                        onChange={(e) => setPickerQuantity(e.target.value)}
-                        className="w-full px-3 py-2 text-sm font-extrabold rounded-lg border border-indigo-300 bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 bg-white/80 rounded-xl border border-indigo-200 px-3 py-2">
-                      <div>
-                        <div className="text-[10px] font-bold text-slate-500 uppercase">
-                          Reja qiymati (Avto):
-                        </div>
-                        <div className="text-sm font-black text-indigo-900">
-                          {Number(pickerQuantity) || 0} {activeWarehouseProduct?.pieceUnitName || 'dona'} •{' '}
-                          {pickerCalculatedTotal.toLocaleString('uz-UZ')} USD
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleAddPlannedProductToClient}
-                        className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0"
-                      >
-                        <Plus className="w-4 h-4" />
-                        Qo&apos;shish
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Already selected products for this client & decade */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs font-extrabold text-slate-700">
-                  <span>
-                    {getDecadeLabel(activePickerTarget.decade)} uchun tanlangan mahsulotlar (
-                    {activeDecadeProducts.length} xil)
-                  </span>
-                  <span className="text-indigo-800">
-                    Jami: {sumProductsQty(activeDecadeProducts).toLocaleString('uz-UZ')} dona /{' '}
-                    {sumProducts(activeDecadeProducts).toLocaleString('uz-UZ')} USD
-                  </span>
-                </div>
-                {activeDecadeProducts.length === 0 ? (
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">
-                    Hali ushbu 10 kunlikka mahsulot qo&apos;shilmagan
-                  </div>
-                ) : (
-                  <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                    {activeDecadeProducts.map((prod) => (
-                      <div
-                        key={prod.id}
-                        className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-bold text-slate-800">{prod.productName}</div>
-                          <div className="text-[11px] text-slate-600 font-semibold">
-                            <strong className="text-indigo-800">
-                              {prod.quantity} {prod.unit}
-                            </strong>{' '}
-                            • {prod.totalPrice.toLocaleString('uz-UZ')} USD
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleRemovePlannedProduct(
-                              activePickerTarget.clientId,
-                              activePickerTarget.decade,
-                              prod.id
-                            )
-                          }
-                          className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg shrink-0 cursor-pointer"
-                          title="O'chirish"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex justify-end pt-2 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setActivePickerTarget(null)}
-                  className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer"
-                >
-                  Tayyor (Yopish)
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Mahsulotni rejadan o'chirish tasdiqlash modali */}
-      {confirmDeleteProduct && (
+      {/* In-app Confirmation Modal for Deleting a Non-Empty Product Column */}
+      {confirmDeleteColumn && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1775,27 +1485,29 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
               </div>
               <div>
                 <h3 className="text-base font-bold font-display text-neutral-900">
-                  Rostanmi? Mahsulotni o&apos;chirish
+                  Ustunni o&apos;chirishni tasdiqlang
                 </h3>
                 <p className="text-xs text-neutral-500">
-                  Haqiqatan ham ushbu rejadagi mahsulotni o&apos;chirmoqchimisiz?
+                  Ushbu ustunda kiritilgan reja miqdorlari bor
                 </p>
               </div>
             </div>
 
             <div className="p-3 rounded-2xl bg-rose-50/70 border border-rose-200 text-xs text-rose-950 space-y-1">
               <div className="font-bold text-neutral-900">
-                Mijoz: {confirmDeleteProduct.clientName} ({getDecadeLabel(confirmDeleteProduct.decade)})
+                Mahsulot: {confirmDeleteColumn.colLabel}
               </div>
               <div className="text-neutral-700">
-                Mahsulot: <strong>{confirmDeleteProduct.prodName}</strong>
+                {confirmDeleteColumn.nonZeroCount} ta mijozda jami{' '}
+                <strong>{confirmDeleteColumn.totalQty.toLocaleString('uz-UZ')}</strong> birlik
+                kiritilgan. Ustun o&apos;chirilsa bu qiymatlar ham olib tashlanadi.
               </div>
             </div>
 
             <div className="flex items-center justify-end gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={() => setConfirmDeleteProduct(null)}
+                onClick={() => setConfirmDeleteColumn(null)}
                 className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 min-h-[40px] cursor-pointer"
               >
                 Bekor qilish
@@ -1803,17 +1515,13 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
               <button
                 type="button"
                 onClick={() => {
-                  handleRemovePlannedProduct(
-                    confirmDeleteProduct.clientId,
-                    confirmDeleteProduct.decade,
-                    confirmDeleteProduct.prodId
-                  );
-                  setConfirmDeleteProduct(null);
+                  executeRemoveColumn(confirmDeleteColumn.colId);
+                  setConfirmDeleteColumn(null);
                 }}
                 className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold shadow-xs min-h-[40px] flex items-center gap-1.5 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Ha, o&apos;chirish</span>
+                <span>Ha, ustunni o&apos;chirish</span>
               </button>
             </div>
           </div>

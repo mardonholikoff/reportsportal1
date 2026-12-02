@@ -4892,27 +4892,24 @@ class StorageService {
           byPaymentMethod: {},
         };
 
-        const hasExplicitDecades =
-          Array.isArray(cp.decade1Products) ||
-          Array.isArray(cp.decade2Products) ||
-          Array.isArray(cp.decade3Products);
+        const hasNonEmptyDecades =
+          (Array.isArray(cp.decade1Products) && cp.decade1Products.length > 0) ||
+          (Array.isArray(cp.decade2Products) && cp.decade2Products.length > 0) ||
+          (Array.isArray(cp.decade3Products) && cp.decade3Products.length > 0);
 
-        const d1Prods = hasExplicitDecades
-          ? cp.decade1Products || []
+        const d1Prods = hasNonEmptyDecades ? cp.decade1Products || [] : [];
+        const d2Prods = hasNonEmptyDecades ? cp.decade2Products || [] : [];
+        const d3Prods = hasNonEmptyDecades ? cp.decade3Products || [] : [];
+
+        const mergedPlannedProducts = hasNonEmptyDecades
+          ? [...d1Prods, ...d2Prods, ...d3Prods]
           : Array.isArray(cp.plannedProducts)
             ? cp.plannedProducts
             : [];
-        const d2Prods = hasExplicitDecades ? cp.decade2Products || [] : [];
-        const d3Prods = hasExplicitDecades ? cp.decade3Products || [] : [];
 
-        const mergedPlannedProducts =
-          d1Prods.length + d2Prods.length + d3Prods.length > 0
-            ? [...d1Prods, ...d2Prods, ...d3Prods]
-            : cp.plannedProducts || [];
-
-        const sumProds = (arr: typeof d1Prods) =>
+        const sumProds = (arr: typeof mergedPlannedProducts) =>
           Math.round(arr.reduce((s, p) => s + (Number(p.totalPrice) || 0), 0) * 100) / 100;
-        const sumQty = (arr: typeof d1Prods) =>
+        const sumQty = (arr: typeof mergedPlannedProducts) =>
           Math.round(arr.reduce((s, p) => s + (Number(p.quantity) || 0), 0) * 100) / 100;
 
         const d1Target = d1Prods.length > 0 ? sumProds(d1Prods) : Number(cp.decade1) || 0;
@@ -4923,10 +4920,11 @@ class StorageService {
         const d2TargetQty = sumQty(d2Prods);
         const d3TargetQty = sumQty(d3Prods);
 
-        const productsSum = Math.round((d1Target + d2Target + d3Target) * 100) / 100;
+        const mergedSum = sumProds(mergedPlannedProducts);
+        const mergedQty = sumQty(mergedPlannedProducts);
         const tTotal =
-          Math.round((productsSum > 0 ? productsSum : Number(cp.targetAmount) || 0) * 100) / 100;
-        const tTotalQty = Math.round((d1TargetQty + d2TargetQty + d3TargetQty) * 100) / 100;
+          Math.round((mergedSum > 0 ? mergedSum : Number(cp.targetAmount) || 0) * 100) / 100;
+        const tTotalQty = mergedQty;
         const dTotal = prog.totalDelivered;
         const dTotalQty = prog.totalDeliveredQty;
         const pctTotal = tTotalQty > 0 && tTotal <= 0 ? calcPct(dTotalQty, tTotalQty) : calcPct(dTotal, tTotal);
@@ -4934,7 +4932,7 @@ class StorageService {
         return {
           clientId: cp.clientId,
           clientName: cObj?.name || cp.clientName,
-          clientCode: cp.clientCode || cObj?.region || '',
+          clientCode: cp.clientCode || cObj?.clientCode || cObj?.region || '',
           clientPhone: cObj?.phone || cp.clientPhone,
           targetAmount: tTotal,
           deliveredAmount: dTotal,

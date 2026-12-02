@@ -81,6 +81,26 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
         remainingQuantity: 0,
         percentage: 0,
       };
+      const prodColsMap = new Map<
+        string,
+        { key: string; warehouseId?: string; productName: string; unit?: string; unitPrice?: number }
+      >();
+      (progress.clientPlanResults || []).forEach((cr) => {
+        (cr.plannedProducts || []).forEach((pp) => {
+          const wId = (pp.warehouseId || '').trim();
+          const k = wId ? `wh:${wId}` : `name:${String(pp.productName || '').trim().toLowerCase()}`;
+          if (!prodColsMap.has(k)) {
+            prodColsMap.set(k, {
+              key: k,
+              warehouseId: pp.warehouseId,
+              productName: pp.productName,
+              unit: pp.unit || 'dona',
+              unitPrice: pp.unitPrice,
+            });
+          }
+        });
+      });
+
       await exportMonthlyProductPlanToExcel({
         startDate: plan.startDate,
         endDate: plan.endDate,
@@ -94,17 +114,7 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
         overallDeliveredQuantity: mStat.deliveredQuantity ?? 0,
         overallRemainingQuantity: mStat.remainingQuantity ?? 0,
         overallPercentage: progress.overallPercentage,
-        decades: (progress.decadeResults || []).map((dr) => ({
-          label: dr.label,
-          dateRange: `${dr.startDate} — ${dr.endDate}`,
-          target: dr.targetAmount,
-          delivered: dr.deliveredAmount,
-          remaining: dr.remainingAmount,
-          targetQuantity: dr.targetQuantity ?? 0,
-          deliveredQuantity: dr.deliveredQuantity ?? 0,
-          remainingQuantity: dr.remainingQuantity ?? 0,
-          percentage: dr.percentage,
-        })),
+        productColumns: Array.from(prodColsMap.values()),
         clients: (progress.clientPlanResults || []).map((cr) => ({
           clientName: cr.clientName,
           plannedProducts: cr.plannedProducts || [],
@@ -115,36 +125,49 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
           deliveredQuantity: cr.deliveredQuantity ?? 0,
           remainingQuantity: cr.remainingQuantity ?? 0,
           percentage: cr.percentage,
-          decade1: {
-            products: cr.decade1?.products || [],
-            target: cr.decade1?.target || 0,
-            delivered: cr.decade1?.delivered || 0,
-            targetQuantity: cr.decade1?.targetQuantity ?? 0,
-            deliveredQuantity: cr.decade1?.deliveredQuantity ?? 0,
-            percentage: cr.decade1?.percentage || 0,
-          },
-          decade2: {
-            products: cr.decade2?.products || [],
-            target: cr.decade2?.target || 0,
-            delivered: cr.decade2?.delivered || 0,
-            targetQuantity: cr.decade2?.targetQuantity ?? 0,
-            deliveredQuantity: cr.decade2?.deliveredQuantity ?? 0,
-            percentage: cr.decade2?.percentage || 0,
-          },
-          decade3: {
-            products: cr.decade3?.products || [],
-            target: cr.decade3?.target || 0,
-            delivered: cr.decade3?.delivered || 0,
-            targetQuantity: cr.decade3?.targetQuantity ?? 0,
-            deliveredQuantity: cr.decade3?.deliveredQuantity ?? 0,
-            percentage: cr.decade3?.percentage || 0,
-          },
         })),
       });
     } finally {
       setIsExportingExcel(false);
     }
   };
+
+  const productColumns = useMemo(() => {
+    const cols: Array<{
+      key: string;
+      warehouseId: string;
+      productName: string;
+      unit: string;
+      totalQty: number;
+      totalUsd: number;
+    }> = [];
+    const map = new Map<string, (typeof cols)[number]>();
+    (progress?.clientPlanResults || []).forEach((cr) => {
+      (cr.plannedProducts || []).forEach((pp) => {
+        const wId = (pp.warehouseId || '').trim();
+        const key = wId ? `wh:${wId}` : `name:${String(pp.productName || '').trim().toLowerCase()}`;
+        const existing = map.get(key);
+        const qty = Number(pp.quantity) || 0;
+        const usd = Number(pp.totalPrice) || 0;
+        if (existing) {
+          existing.totalQty = Math.round((existing.totalQty + qty) * 100) / 100;
+          existing.totalUsd = Math.round((existing.totalUsd + usd) * 100) / 100;
+        } else {
+          const entry = {
+            key,
+            warehouseId: wId,
+            productName: pp.productName,
+            unit: pp.unit || 'dona',
+            totalQty: Math.round(qty * 100) / 100,
+            totalUsd: Math.round(usd * 100) / 100,
+          };
+          map.set(key, entry);
+          cols.push(entry);
+        }
+      });
+    });
+    return cols;
+  }, [progress]);
 
   if (!plan || !progress) {
     return (
@@ -158,8 +181,8 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
               1 Oylik (30 Kunlik) Mahsulot Berish Rejasi Hali Tuzilmagan
             </h3>
             <p className="text-xs text-slate-600 mt-0.5">
-              Mijozlarni tanlab, 1-chi, 2-chi va 3-chi 10 kunlik kesimida ombordagi mahsulotlardan
-              reja tuzing — 30 kunlik summa va foizlar (%) avtomatik hisoblanadi.
+              Ombordagi mahsulotlarni ustun sifatida tanlab, mijozlar bo&apos;yicha donalab sonini
+              kiriting — 30 kunlik reja va indikatorlar avtomatik shakllanadi.
             </p>
           </div>
         </div>
@@ -188,66 +211,6 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
     remainingQuantity: 0,
   };
   const clientResults = progress.clientPlanResults || [];
-  const decadeResults = progress.decadeResults || [];
-
-  const renderDecadeBreakdownCell = (
-    dec: {
-      target: number;
-      delivered: number;
-      targetQuantity?: number;
-      deliveredQuantity?: number;
-      percentage: number;
-      products: PlannedProductDeliveryItem[];
-    },
-    accentBg: string,
-    badgeClass: string
-  ) => (
-    <td className={`py-2.5 px-2.5 align-top border-l border-slate-200/80 ${accentBg}`}>
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-slate-200/70">
-          <div>
-            <div className="font-extrabold text-slate-900 text-xs">
-              Reja: {formatNum(dec.targetQuantity ?? 0)} dona ({formatNum(dec.target)} $)
-            </div>
-            <div className="text-[10px] font-bold text-emerald-700">
-              Berildi: {formatNum(dec.deliveredQuantity ?? 0)} dona ({formatNum(dec.delivered)} $)
-            </div>
-          </div>
-          <span
-            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-black text-[10px] shrink-0 ${
-              dec.percentage >= 100 ? 'bg-emerald-100 text-emerald-800' : badgeClass
-            }`}
-          >
-            {dec.percentage}%
-          </span>
-        </div>
-
-        {dec.products && dec.products.length > 0 ? (
-          <div className="space-y-1">
-            {dec.products.map((p) => (
-              <div
-                key={p.id}
-                className="p-1.5 rounded-lg bg-white border border-slate-200 text-[11px]"
-              >
-                <div className="font-bold text-slate-800 flex items-start gap-1 leading-snug">
-                  <Tag className="w-3 h-3 text-indigo-500 shrink-0 mt-0.5" />
-                  <span className="break-words">{p.productName}</span>
-                </div>
-                <div className="text-[10px] text-slate-600 font-semibold mt-0.5">
-                  <strong className="text-indigo-800">
-                    {p.quantity} {p.unit}
-                  </strong>{' '}
-                  • {formatNum(p.totalPrice)} USD
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <span className="text-slate-400 text-[10px] italic">Mahsulot belgilanmagan</span>
-        )}
-      </div>
-    </td>
-  );
 
   return (
     <div className="bg-white border border-indigo-200/90 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
@@ -407,8 +370,7 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
             <span>
               <span className="font-extrabold">Eslatma:</span> Reja uchun tanlangan mahsulotlar
               ombordan ketmaydi (zaxiradan kamaymaydi). Mijozga haqiqiy mahsulot berilganda (qarzga,
-              naqd, karta, bank yoki QR) tegishli 10 kunlik va umumiy 30 kunlik foizlar (%)
-              avtomatik yangilanadi.
+              naqd, karta, bank yoki QR) reja indikatorlari va foizlar (%) avtomatik yangilanadi.
             </span>
           </div>
 
@@ -468,67 +430,6 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
               </span>
             </div>
           </div>
-
-          {/* 3x 10-Day Decade Summary Cards */}
-          {decadeResults.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {decadeResults.map((dr) => (
-                <div
-                  key={dr.decadeNumber}
-                  className={`p-3.5 rounded-xl border space-y-2 ${
-                    dr.isCurrent
-                      ? 'bg-indigo-50/80 border-indigo-300 shadow-2xs'
-                      : 'bg-slate-50/80 border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
-                        <span>{dr.label}</span>
-                        {dr.isCurrent && (
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-bold uppercase">
-                            Joriy
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] font-semibold text-slate-500">
-                        {dr.startDate} — {dr.endDate}
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-xs font-black ${
-                        dr.percentage >= 100
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : dr.percentage > 0
-                            ? 'bg-indigo-100 text-indigo-800'
-                            : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {dr.percentage}%
-                    </span>
-                  </div>
-
-                  <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${
-                        dr.percentage >= 100 ? 'bg-emerald-500' : 'bg-indigo-600'
-                      }`}
-                      style={{ width: `${Math.min(100, dr.percentage)}%` }}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] font-bold gap-1 flex-wrap">
-                    <span className="text-slate-700">
-                      Reja: {formatNum(dr.targetQuantity ?? 0)} dona ({formatNum(dr.targetAmount)} $)
-                    </span>
-                    <span className="text-emerald-700">
-                      Berildi: {formatNum(dr.deliveredQuantity ?? 0)} dona ({formatNum(dr.deliveredAmount)} $)
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
 
           {/* Rejadagi mahsulotlarga moslik va rejadan tashqari berilgan mahsulotlar */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
@@ -678,14 +579,14 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
             </div>
           </div>
 
-          {/* Per-Client 30-Day + 3x 10-Day Product Delivery Table */}
+          {/* Per-Client Product-Column Matrix Table */}
           {clientResults.length > 0 && (
             <div className="space-y-2.5 pt-1">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 text-xs font-extrabold text-slate-700 uppercase tracking-wider">
                   <Users className="w-4 h-4 text-indigo-600" />
-                  Mijozlar bo&apos;yicha 30 kunlik va 3 ta 10 kunlik mahsulot rejasi (
-                  {clientResults.length} ta mijoz)
+                  Mijozlar va mahsulotlar bo&apos;yicha 1 oylik reja (
+                  {clientResults.length} ta mijoz, {productColumns.length} xil mahsulot)
                 </div>
                 <button
                   type="button"
@@ -707,22 +608,29 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
               {showClientsBreakdown && (
                 <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs">
                   <StickyTableWrapper maxHeightClassName="max-h-[480px]">
-                    <table className="w-full text-left border-collapse min-w-[1120px]">
-                      <thead className="bg-slate-100 sticky top-0 z-20 border-b border-slate-300 text-[11px] font-extrabold text-slate-700 uppercase">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="bg-slate-100 sticky top-0 z-20 border-b border-slate-300 text-[11px] font-extrabold text-slate-700">
                         <tr>
-                          <th className="py-2.5 px-3 w-48">Mijozlar ro&apos;yxati</th>
-                          <th className="py-2.5 px-3 w-48 bg-slate-200/80 text-slate-800 border-l border-slate-300">
-                            30 kunlik reja (Avto)
+                          <th className="py-2.5 px-3 min-w-[190px] w-48 uppercase">
+                            Mijozlar ro&apos;yxati
                           </th>
-                          <th className="py-2.5 px-3 min-w-[225px] bg-indigo-50 text-indigo-900 border-l border-slate-300">
-                            1-chi 10 kunlik
+                          <th className="py-2.5 px-3 min-w-[195px] w-52 bg-slate-200/80 text-slate-800 border-l border-slate-300 uppercase">
+                            30 kunlik jami
                           </th>
-                          <th className="py-2.5 px-3 min-w-[225px] bg-blue-50 text-blue-900 border-l border-slate-300">
-                            2-chi 10 kunlik
-                          </th>
-                          <th className="py-2.5 px-3 min-w-[225px] bg-teal-50 text-teal-900 border-l border-slate-300">
-                            3-chi 10 kunlik
-                          </th>
+                          {productColumns.map((pc) => (
+                            <th
+                              key={pc.key}
+                              className="py-2.5 px-3 min-w-[155px] bg-indigo-50 text-indigo-950 border-l border-slate-300 align-top"
+                            >
+                              <div className="flex items-start gap-1 leading-snug">
+                                <Tag className="w-3 h-3 text-indigo-500 shrink-0 mt-0.5" />
+                                <span className="break-words">{pc.productName}</span>
+                              </div>
+                              <div className="text-[10px] font-mono font-bold text-indigo-700 mt-1">
+                                Jami: {formatNum(pc.totalQty)} {pc.unit}
+                              </div>
+                            </th>
+                          ))}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 text-xs">
@@ -730,6 +638,27 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                           const paymentMethodsEntries = Object.entries(
                             cr.byPaymentMethod || {}
                           ).filter(([, amt]) => amt > 0);
+
+                          const prodQtyMap = new Map<string, { qty: number; usd: number; unit: string }>();
+                          (cr.plannedProducts || []).forEach((pp) => {
+                            const wId = (pp.warehouseId || '').trim();
+                            const k = wId
+                              ? `wh:${wId}`
+                              : `name:${String(pp.productName || '').trim().toLowerCase()}`;
+                            const prev = prodQtyMap.get(k);
+                            const q = Number(pp.quantity) || 0;
+                            const u = Number(pp.totalPrice) || 0;
+                            if (prev) {
+                              prev.qty = Math.round((prev.qty + q) * 100) / 100;
+                              prev.usd = Math.round((prev.usd + u) * 100) / 100;
+                            } else {
+                              prodQtyMap.set(k, {
+                                qty: Math.round(q * 100) / 100,
+                                usd: Math.round(u * 100) / 100,
+                                unit: pp.unit || 'dona',
+                              });
+                            }
+                          });
 
                           return (
                             <tr
@@ -744,7 +673,7 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                                 </div>
                               </td>
 
-                              {/* 30 kunlik reja */}
+                              {/* 30 kunlik jami */}
                               <td className="py-2.5 px-3 bg-slate-100/75 border-l border-slate-200">
                                 <div className="flex items-center justify-between gap-2">
                                   <div>
@@ -794,30 +723,61 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                                 )}
                               </td>
 
-                              {/* 1-chi 10 kunlik */}
-                              {renderDecadeBreakdownCell(
-                                cr.decade1,
-                                'bg-indigo-50/25',
-                                'bg-indigo-100 text-indigo-800'
-                              )}
-
-                              {/* 2-chi 10 kunlik */}
-                              {renderDecadeBreakdownCell(
-                                cr.decade2,
-                                'bg-blue-50/25',
-                                'bg-blue-100 text-blue-800'
-                              )}
-
-                              {/* 3-chi 10 kunlik */}
-                              {renderDecadeBreakdownCell(
-                                cr.decade3,
-                                'bg-teal-50/25',
-                                'bg-teal-100 text-teal-800'
-                              )}
+                              {/* Per-product cells */}
+                              {productColumns.map((pc) => {
+                                const entry = prodQtyMap.get(pc.key);
+                                return (
+                                  <td
+                                    key={pc.key}
+                                    className={`py-2.5 px-3 border-l border-slate-200/80 text-right font-mono ${
+                                      entry && entry.qty > 0 ? 'bg-indigo-50/35' : ''
+                                    }`}
+                                  >
+                                    {entry && entry.qty > 0 ? (
+                                      <div>
+                                        <div className="font-black text-indigo-950 text-xs">
+                                          {formatNum(entry.qty)} {entry.unit}
+                                        </div>
+                                        <div className="text-[10px] font-bold text-slate-500">
+                                          {formatNum(entry.usd)} $
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <span className="text-slate-300 font-semibold">—</span>
+                                    )}
+                                  </td>
+                                );
+                              })}
                             </tr>
                           );
                         })}
                       </tbody>
+                      <tfoot className="bg-indigo-50 border-t-2 border-indigo-200 text-xs font-extrabold">
+                        <tr>
+                          <td className="py-2.5 px-3 text-indigo-950">
+                            JAMI ({clientResults.length} ta mijoz)
+                          </td>
+                          <td className="py-2.5 px-3 border-l border-indigo-200 text-indigo-950 font-mono">
+                            <div>Reja: {formatNum(mainStat.targetQuantity ?? 0)} dona</div>
+                            <div className="text-[10.5px] text-indigo-700">
+                              {formatNum(mainStat.targetAmount)} USD
+                            </div>
+                          </td>
+                          {productColumns.map((pc) => (
+                            <td
+                              key={pc.key}
+                              className="py-2.5 px-3 border-l border-indigo-200 text-right font-mono text-indigo-950"
+                            >
+                              <div>
+                                {formatNum(pc.totalQty)} {pc.unit}
+                              </div>
+                              <div className="text-[10px] text-indigo-700">
+                                {formatNum(pc.totalUsd)} $
+                              </div>
+                            </td>
+                          ))}
+                        </tr>
+                      </tfoot>
                     </table>
                   </StickyTableWrapper>
                 </div>

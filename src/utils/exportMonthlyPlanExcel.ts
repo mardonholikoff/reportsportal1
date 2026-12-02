@@ -120,9 +120,17 @@ export interface MonthlyProductPlanExportClientRow {
   deliveredQuantity?: number;
   remainingQuantity?: number;
   percentage: number;
-  decade1: MonthlyProductPlanExportClientDecade;
-  decade2: MonthlyProductPlanExportClientDecade;
-  decade3: MonthlyProductPlanExportClientDecade;
+  decade1?: MonthlyProductPlanExportClientDecade;
+  decade2?: MonthlyProductPlanExportClientDecade;
+  decade3?: MonthlyProductPlanExportClientDecade;
+}
+
+export interface MonthlyProductPlanExportColumn {
+  key: string;
+  warehouseId?: string;
+  productName: string;
+  unit?: string;
+  unitPrice?: number;
 }
 
 export interface MonthlyProductPlanExportParams {
@@ -138,7 +146,8 @@ export interface MonthlyProductPlanExportParams {
   overallDeliveredQuantity?: number;
   overallRemainingQuantity?: number;
   overallPercentage: number;
-  decades: MonthlyProductPlanExportDecade[];
+  decades?: MonthlyProductPlanExportDecade[];
+  productColumns?: MonthlyProductPlanExportColumn[];
   clients: MonthlyProductPlanExportClientRow[];
 }
 
@@ -1468,10 +1477,21 @@ export async function parseMonthlyDebtPlanExcel(
   }
 }
 
+function colNumberToLetter(colNum: number): string {
+  let n = colNum;
+  let letters = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letters || 'A';
+}
+
 /**
- * 1 oylik mahsulot berish rejasini (30 kunlik + 1-chi, 2-chi, 3-chi 10 kunlik)
+ * 1 oylik mahsulot berish rejasini mahsulot ustunlari matritsasi ko'rinishida
  * chiroyli dizayn va aniq borderlar bilan .xlsx formatida eksport qilish
- * (Hudud / Kod va Telefon ustunlarisiz; Reja va Berildi ham SONIDA ham USD da ko'rsatiladi)
+ * (10 kunliklarsiz, Hudud/Kod va Telefon ustunlarisiz; Reja va Berildi ham SONIDA ham USD da)
  */
 export async function exportMonthlyProductPlanToExcel(
   params: MonthlyProductPlanExportParams
@@ -1491,56 +1511,53 @@ export async function exportMonthlyProductPlanToExcel(
     },
   });
 
-  // 25 columns (A..Y): No Hudud/Kod, No Telefon, includes BOTH Soni (dona) and USD for Reja & Berildi
-  const totalCols = 25;
-  const lastCol = 'Y';
+  // Derive distinct product columns (from params.productColumns or from clients' plannedProducts)
+  const productCols: MonthlyProductPlanExportColumn[] = [];
+  const seenProdKeys = new Set<string>();
+  const getProdKey = (wId?: string, name?: string) =>
+    wId && wId.trim() ? `wh:${wId.trim()}` : `name:${String(name || '').trim().toLowerCase()}`;
 
-  const colWidths = [
-    5,  // A: №
-    26, // B: Mijozlar ro'yxati
-    // 30 kunlik reja (C..G)
-    11, // C: 30k Reja (soni)
-    11, // D: 30k Berildi (soni)
-    13, // E: 30k Reja (USD)
-    13, // F: 30k Berildi (USD)
-    9,  // G: 30k Foiz (%)
-    // 1-chi 10 kunlik (H..M)
-    28, // H: 1-chi Mahsulotlar
-    11, // I: 1-chi Reja (soni)
-    11, // J: 1-chi Berildi (soni)
-    12, // K: 1-chi Reja (USD)
-    12, // L: 1-chi Berildi (USD)
-    9,  // M: 1-chi Foiz (%)
-    // 2-chi 10 kunlik (N..S)
-    28, // N: 2-chi Mahsulotlar
-    11, // O: 2-chi Reja (soni)
-    11, // P: 2-chi Berildi (soni)
-    12, // Q: 2-chi Reja (USD)
-    12, // R: 2-chi Berildi (USD)
-    9,  // S: 2-chi Foiz (%)
-    // 3-chi 10 kunlik (T..Y)
-    28, // T: 3-chi Mahsulotlar
-    11, // U: 3-chi Reja (soni)
-    11, // V: 3-chi Berildi (soni)
-    12, // W: 3-chi Reja (USD)
-    12, // X: 3-chi Berildi (USD)
-    9,  // Y: 3-chi Foiz (%)
-  ];
-  colWidths.forEach((w, idx) => {
+  if (Array.isArray(params.productColumns) && params.productColumns.length > 0) {
+    params.productColumns.forEach((pc) => {
+      const k = pc.key || getProdKey(pc.warehouseId, pc.productName);
+      if (!seenProdKeys.has(k)) {
+        seenProdKeys.add(k);
+        productCols.push({ ...pc, key: k });
+      }
+    });
+  } else {
+    params.clients.forEach((cl) => {
+      (cl.plannedProducts || []).forEach((pp) => {
+        const k = getProdKey(pp.warehouseId, pp.productName);
+        if (!seenProdKeys.has(k)) {
+          seenProdKeys.add(k);
+          productCols.push({
+            key: k,
+            warehouseId: pp.warehouseId,
+            productName: pp.productName,
+            unit: pp.unit || 'dona',
+            unitPrice: pp.unitPrice,
+          });
+        }
+      });
+    });
+  }
+
+  // Static left columns (A..G = 7 cols):
+  // A: №, B: Mijozlar ro'yxati, C: Reja (soni), D: Berildi (soni), E: Reja (USD), F: Berildi (USD), G: Foiz (%)
+  // Dynamic right columns (8..7+productCols.length): 1 column per product showing planned quantity (dona)
+  const staticColsCount = 7;
+  const totalCols = Math.max(staticColsCount + productCols.length, 9);
+  const lastCol = colNumberToLetter(totalCols);
+
+  const baseWidths = [5, 28, 13, 13, 14, 14, 10];
+  baseWidths.forEach((w, idx) => {
     sheet.getColumn(idx + 1).width = w;
   });
+  for (let i = 0; i < Math.max(productCols.length, totalCols - staticColsCount); i++) {
+    sheet.getColumn(staticColsCount + 1 + i).width = 18;
+  }
 
-  const formatProductsText = (items: PlannedProductDeliveryItem[]) => {
-    if (!items || items.length === 0) return '—';
-    return items
-      .map(
-        (p) =>
-          `• ${p.productName}: ${p.quantity} ${p.unit} (${round2(p.totalPrice || 0)} USD)`
-      )
-      .join('\n');
-  };
-
-  // Compute overall / decade quantities if caller omitted optional fields
   const overallTargetQty =
     params.overallTargetQuantity !== undefined
       ? round2(params.overallTargetQuantity)
@@ -1562,7 +1579,7 @@ export async function exportMonthlyProductPlanToExcel(
   // 1. Title Banner
   sheet.mergeCells(`A1:${lastCol}1`);
   const titleCell = sheet.getCell('A1');
-  titleCell.value = `1 OYLIK MAHSULOT BERISH REJASI VA 10 KUNLIKLAR HISOBOTI (${params.startDate} — ${params.endDate})`;
+  titleCell.value = `1 OYLIK MAHSULOT BERISH REJASI (${params.startDate} — ${params.endDate})`;
   titleCell.font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
   titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF3730A3' } };
   titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -1576,7 +1593,8 @@ export async function exportMonthlyProductPlanToExcel(
   const subCell = sheet.getCell('A2');
   const metaParts = [
     `Muddat: ${params.startDate} — ${params.endDate} (${params.totalDays} kun)`,
-    `Tanlangan mijozlar: ${params.clients.length} ta`,
+    `Mijozlar: ${params.clients.length} ta`,
+    `Mahsulot turlari: ${productCols.length} xil`,
     `Jami reja: ${overallTargetQty} dona / ${round2(params.overallTarget)} USD`,
     `Berildi: ${overallDeliveredQty} dona / ${round2(params.overallDelivered)} USD (${params.overallPercentage}%)`,
     params.agentLabel ? `Mas'ul: ${params.agentLabel}` : '',
@@ -1593,32 +1611,29 @@ export async function exportMonthlyProductPlanToExcel(
 
   sheet.getRow(3).height = 8;
 
-  // 3. Summary KPI Section (Rows 4..9, cols A..L)
-  sheet.mergeCells('A4:L4');
+  // 3. Summary KPI Section (Rows 4..6, cols A..I)
+  sheet.mergeCells('A4:I4');
   const kpiBanner = sheet.getCell('A4');
-  kpiBanner.value =
-    "UMUMIY 30 KUNLIK VA 3 TA 10 KUNLIK MAHSULOT REJASI KO'RSATKICHLARI (SONI VA USD)";
+  kpiBanner.value = "UMUMIY 30 KUNLIK MAHSULOT REJASI KO'RSATKICHLARI (SONI VA USD)";
   kpiBanner.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
   kpiBanner.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
   kpiBanner.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-  for (let c = 1; c <= 12; c++) {
+  for (let c = 1; c <= 9; c++) {
     sheet.getRow(4).getCell(c).border = ALL_THIN_BORDERS;
   }
   sheet.getRow(4).height = 24;
 
   sheet.mergeCells('A5:B5');
-  sheet.mergeCells('C5:E5');
-  sheet.getCell('A5').value = "Davr / Ko'rsatkich";
-  sheet.getCell('C5').value = 'Sana oralig‘i';
-  sheet.getCell('F5').value = 'Reja (soni)';
-  sheet.getCell('G5').value = 'Berildi (soni)';
-  sheet.getCell('H5').value = 'Qoldiq (soni)';
-  sheet.getCell('I5').value = 'Reja (USD)';
-  sheet.getCell('J5').value = 'Berildi (USD)';
-  sheet.getCell('K5').value = 'Qoldiq (USD)';
-  sheet.getCell('L5').value = 'Bajarilish (%)';
+  sheet.getCell('A5').value = 'Davr';
+  sheet.getCell('C5').value = 'Reja (soni)';
+  sheet.getCell('D5').value = 'Berildi (soni)';
+  sheet.getCell('E5').value = 'Qoldiq (soni)';
+  sheet.getCell('F5').value = 'Reja (USD)';
+  sheet.getCell('G5').value = 'Berildi (USD)';
+  sheet.getCell('H5').value = 'Qoldiq (USD)';
+  sheet.getCell('I5').value = 'Bajarilish (%)';
   sheet.getRow(5).height = 24;
-  for (let c = 1; c <= 12; c++) {
+  for (let c = 1; c <= 9; c++) {
     const cell = sheet.getRow(5).getCell(c);
     cell.font = { name: 'Arial', size: 9.5, bold: true, color: { argb: 'FF0F172A' } };
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
@@ -1626,138 +1641,77 @@ export async function exportMonthlyProductPlanToExcel(
     cell.border = ALL_THIN_BORDERS;
   }
 
-  const summaryRows = [
-    {
-      label: 'Umumiy 30 kunlik reja',
-      range: `${params.startDate} — ${params.endDate}`,
-      targetQty: overallTargetQty,
-      deliveredQty: overallDeliveredQty,
-      remainingQty: overallRemainingQty,
-      target: params.overallTarget,
-      delivered: params.overallDelivered,
-      remaining: params.overallRemaining,
-      pct: params.overallPercentage,
-      isMain: true,
-    },
-    ...(params.decades || []).map((d, dIdx) => {
-      const decKey = dIdx === 0 ? 'decade1' : dIdx === 1 ? 'decade2' : 'decade3';
-      const tQty =
-        d.targetQuantity !== undefined
-          ? round2(d.targetQuantity)
-          : round2(
-              params.clients.reduce(
-                (s, cl) => s + (cl[decKey].targetQuantity ?? sumItemsQty(cl[decKey].products)),
-                0
-              )
-            );
-      const dQty =
-        d.deliveredQuantity !== undefined
-          ? round2(d.deliveredQuantity)
-          : round2(params.clients.reduce((s, cl) => s + (cl[decKey].deliveredQuantity ?? 0), 0));
-      const rQty =
-        d.remainingQuantity !== undefined ? round2(d.remainingQuantity) : round2(Math.max(0, tQty - dQty));
-      return {
-        label: d.label,
-        range: d.dateRange,
-        targetQty: tQty,
-        deliveredQty: dQty,
-        remainingQty: rQty,
-        target: d.target,
-        delivered: d.delivered,
-        remaining: d.remaining,
-        pct: d.percentage,
-        isMain: false,
-      };
-    }),
-  ];
+  sheet.mergeCells('A6:B6');
+  const kpiRow = sheet.getRow(6);
+  kpiRow.getCell(1).value = `30 kunlik reja (${params.startDate} — ${params.endDate})`;
+  kpiRow.getCell(3).value = overallTargetQty;
+  kpiRow.getCell(4).value = overallDeliveredQty;
+  kpiRow.getCell(5).value = overallRemainingQty;
+  kpiRow.getCell(6).value = round2(params.overallTarget);
+  kpiRow.getCell(7).value = round2(params.overallDelivered);
+  kpiRow.getCell(8).value = round2(params.overallRemaining);
+  kpiRow.getCell(9).value = params.overallPercentage;
+  kpiRow.height = 24;
 
-  summaryRows.forEach((sr, idx) => {
-    const rNum = 6 + idx;
-    sheet.mergeCells(`A${rNum}:B${rNum}`);
-    sheet.mergeCells(`C${rNum}:E${rNum}`);
-    const row = sheet.getRow(rNum);
-    row.getCell(1).value = sr.label;
-    row.getCell(3).value = sr.range;
-    row.getCell(6).value = sr.targetQty;
-    row.getCell(7).value = sr.deliveredQty;
-    row.getCell(8).value = sr.remainingQty;
-    row.getCell(9).value = sr.target;
-    row.getCell(10).value = sr.delivered;
-    row.getCell(11).value = sr.remaining;
-    row.getCell(12).value = sr.pct;
-    row.height = 22;
-
-    const bgColor = sr.isMain ? 'FFEEF2FF' : idx % 2 === 1 ? 'FFFFFFFF' : 'FFF8FAFC';
-    for (let c = 1; c <= 12; c++) {
-      const cell = row.getCell(c);
-      cell.border = sr.isMain ? TOTAL_ROW_BORDERS : ALL_THIN_BORDERS;
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgColor } };
-      cell.font = {
-        name: 'Arial',
-        size: 10,
-        bold: sr.isMain || c === 1 || c === 6 || c === 12,
-        color: {
-          argb:
-            c === 7 || c === 10
-              ? 'FF047857'
-              : c === 8 || c === 11
-                ? 'FF4338CA'
-                : c === 12 && sr.pct >= 100
-                  ? 'FF047857'
-                  : 'FF0F172A',
-        },
-      };
-      if (c === 1) {
-        cell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-      } else if (c === 3) {
-        cell.alignment = { horizontal: 'center', vertical: 'middle' };
-      } else if (c === 12) {
-        cell.alignment = { horizontal: 'center', vertical: 'middle' };
-        cell.numFmt = '0.0"%"';
-      } else if (c >= 6 && c <= 8) {
-        cell.alignment = { horizontal: 'right', vertical: 'middle' };
-        cell.numFmt = '#,##0.##';
-      } else {
-        cell.alignment = { horizontal: 'right', vertical: 'middle' };
-        cell.numFmt = '#,##0.00';
-      }
-    }
-  });
-
-  if (params.notes) {
-    sheet.mergeCells('N4:Y4');
-    const noteHeader = sheet.getCell('N4');
-    noteHeader.value = "REJA BO'YICHA ESLATMA";
-    noteHeader.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF78350F' } };
-    noteHeader.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
-    noteHeader.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-    for (let c = 14; c <= totalCols; c++) {
-      sheet.getRow(4).getCell(c).border = ALL_THIN_BORDERS;
-    }
-
-    sheet.mergeCells('N5:Y9');
-    const noteBody = sheet.getCell('N5');
-    noteBody.value = params.notes;
-    noteBody.font = { name: 'Arial', size: 10, italic: true, color: { argb: 'FF1E293B' } };
-    noteBody.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFBEB' } };
-    noteBody.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
-    for (let r = 5; r <= 9; r++) {
-      for (let c = 14; c <= totalCols; c++) {
-        sheet.getRow(r).getCell(c).border = ALL_THIN_BORDERS;
-      }
+  for (let c = 1; c <= 9; c++) {
+    const cell = kpiRow.getCell(c);
+    cell.border = TOTAL_ROW_BORDERS;
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } };
+    cell.font = {
+      name: 'Arial',
+      size: 10,
+      bold: true,
+      color: {
+        argb:
+          c === 4 || c === 7
+            ? 'FF047857'
+            : c === 5 || c === 8
+              ? 'FF4338CA'
+              : c === 9 && params.overallPercentage >= 100
+                ? 'FF047857'
+                : 'FF0F172A',
+      },
+    };
+    if (c === 1) {
+      cell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+    } else if (c === 9) {
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      cell.numFmt = '0.0"%"';
+    } else if (c >= 3 && c <= 5) {
+      cell.alignment = { horizontal: 'right', vertical: 'middle' };
+      cell.numFmt = '#,##0.##';
+    } else {
+      cell.alignment = { horizontal: 'right', vertical: 'middle' };
+      cell.numFmt = '#,##0.00';
     }
   }
 
-  // 4. Client Breakdown Section Title
-  const tableStartRow = 11;
-  sheet.getRow(10).height = 10;
-  sheet.mergeCells(`A${tableStartRow}:${lastCol}${tableStartRow}`);
+  let tableStartRow = 8;
+  if (params.notes) {
+    sheet.mergeCells(`A8:${lastCol}8`);
+    const noteCell = sheet.getCell('A8');
+    noteCell.value = `ESLATMA: ${params.notes}`;
+    noteCell.font = { name: 'Arial', size: 10, italic: true, color: { argb: 'FF78350F' } };
+    noteCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFBEB' } };
+    noteCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1, wrapText: true };
+    for (let c = 1; c <= totalCols; c++) {
+      sheet.getRow(8).getCell(c).border = ALL_THIN_BORDERS;
+    }
+    sheet.getRow(8).height = 24;
+    tableStartRow = 10;
+  }
+
+  // 4. Client Matrix Section Title
+  const matrixColsCount = staticColsCount + productCols.length;
+  const matrixLastCol = colNumberToLetter(matrixColsCount);
+
+  sheet.mergeCells(`A${tableStartRow}:${matrixLastCol}${tableStartRow}`);
   const secBanner = sheet.getCell(`A${tableStartRow}`);
-  secBanner.value = `MIJOZLAR KESIMIDA 30 KUNLIK VA 3 TA 10 KUNLIK MAHSULOT BERISH REJASI — SONI VA USD (${params.clients.length} TA MIJOZ)`;
+  secBanner.value = `MIJOZLAR VA MAHSULOTLAR KESIMIDA 1 OYLIK REJA (${params.clients.length} TA MIJOZ, ${productCols.length} XIL MAHSULOT)`;
   secBanner.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
   secBanner.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF065F46' } };
   secBanner.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-  for (let c = 1; c <= totalCols; c++) {
+  for (let c = 1; c <= matrixColsCount; c++) {
     sheet.getRow(tableStartRow).getCell(c).border = ALL_THIN_BORDERS;
   }
   sheet.getRow(tableStartRow).height = 26;
@@ -1766,75 +1720,51 @@ export async function exportMonthlyProductPlanToExcel(
   const groupRowNum = tableStartRow + 1;
   const subRowNum = tableStartRow + 2;
 
-  ['A', 'B'].forEach((col) => {
-    sheet.mergeCells(`${col}${groupRowNum}:${col}${subRowNum}`);
-  });
+  sheet.mergeCells(`A${groupRowNum}:A${subRowNum}`);
+  sheet.mergeCells(`B${groupRowNum}:B${subRowNum}`);
   sheet.mergeCells(`C${groupRowNum}:G${groupRowNum}`);
-  sheet.mergeCells(`H${groupRowNum}:M${groupRowNum}`);
-  sheet.mergeCells(`N${groupRowNum}:S${groupRowNum}`);
-  sheet.mergeCells(`T${groupRowNum}:Y${groupRowNum}`);
-
-  const d1Range = params.decades?.[0]?.dateRange ? `\n(${params.decades[0].dateRange})` : '';
-  const d2Range = params.decades?.[1]?.dateRange ? `\n(${params.decades[1].dateRange})` : '';
-  const d3Range = params.decades?.[2]?.dateRange ? `\n(${params.decades[2].dateRange})` : '';
+  if (productCols.length > 0) {
+    const firstProdLetter = colNumberToLetter(staticColsCount + 1);
+    const lastProdLetter = colNumberToLetter(matrixColsCount);
+    if (productCols.length > 1) {
+      sheet.mergeCells(`${firstProdLetter}${groupRowNum}:${lastProdLetter}${groupRowNum}`);
+    }
+  }
 
   const groupRow = sheet.getRow(groupRowNum);
   groupRow.getCell(1).value = '№';
   groupRow.getCell(2).value = 'Mijozlar ro‘yxati';
-  groupRow.getCell(3).value = '30 kunlik reja (Avtomatik)';
-  groupRow.getCell(8).value = `1-chi 10 kunlik${d1Range}`;
-  groupRow.getCell(14).value = `2-chi 10 kunlik${d2Range}`;
-  groupRow.getCell(20).value = `3-chi 10 kunlik${d3Range}`;
-  groupRow.height = 28;
+  groupRow.getCell(3).value = '30 kunlik jami reja (Avtomatik)';
+  if (productCols.length > 0) {
+    groupRow.getCell(staticColsCount + 1).value =
+      'Tanlangan mahsulotlar kesimida reja (dona / birlik)';
+  }
+  groupRow.height = 26;
 
   const subRow = sheet.getRow(subRowNum);
-  const subLabels: Record<number, string> = {
-    3: 'Reja (soni)',
-    4: 'Berildi (soni)',
-    5: 'Reja (USD)',
-    6: 'Berildi (USD)',
-    7: 'Foiz (%)',
-    8: 'Tanlangan mahsulotlar',
-    9: 'Reja (soni)',
-    10: 'Berildi (soni)',
-    11: 'Reja (USD)',
-    12: 'Berildi (USD)',
-    13: 'Foiz (%)',
-    14: 'Tanlangan mahsulotlar',
-    15: 'Reja (soni)',
-    16: 'Berildi (soni)',
-    17: 'Reja (USD)',
-    18: 'Berildi (USD)',
-    19: 'Foiz (%)',
-    20: 'Tanlangan mahsulotlar',
-    21: 'Reja (soni)',
-    22: 'Berildi (soni)',
-    23: 'Reja (USD)',
-    24: 'Berildi (USD)',
-    25: 'Foiz (%)',
-  };
-  Object.entries(subLabels).forEach(([cIdx, txt]) => {
-    subRow.getCell(Number(cIdx)).value = txt;
+  subRow.getCell(3).value = 'Reja (soni)';
+  subRow.getCell(4).value = 'Berildi (soni)';
+  subRow.getCell(5).value = 'Reja (USD)';
+  subRow.getCell(6).value = 'Berildi (USD)';
+  subRow.getCell(7).value = 'Foiz (%)';
+  productCols.forEach((pc, idx) => {
+    const unitTag = pc.unit ? `\n(${pc.unit})` : '';
+    subRow.getCell(staticColsCount + 1 + idx).value = `${pc.productName}${unitTag}`;
   });
-  subRow.height = 24;
+  subRow.height = 36;
 
-  for (let c = 1; c <= totalCols; c++) {
+  for (let c = 1; c <= matrixColsCount; c++) {
     const gCell = groupRow.getCell(c);
     const sCell = subRow.getCell(c);
+
     let gFill = 'FF1E293B';
     let sFill = 'FF334155';
     if (c >= 3 && c <= 7) {
       gFill = 'FF475569';
       sFill = 'FF64748B';
-    } else if (c >= 8 && c <= 13) {
+    } else if (c > 7) {
       gFill = 'FF3730A3';
       sFill = 'FF4338CA';
-    } else if (c >= 14 && c <= 19) {
-      gFill = 'FF1D4ED8';
-      sFill = 'FF2563EB';
-    } else if (c >= 20 && c <= 25) {
-      gFill = 'FF0F766E';
-      sFill = 'FF0D9488';
     }
 
     gCell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -1853,21 +1783,7 @@ export async function exportMonthlyProductPlanToExcel(
   let sum30DelivQty = 0;
   let sum30Target = 0;
   let sum30Deliv = 0;
-
-  let sumD1TQty = 0;
-  let sumD1DQty = 0;
-  let sumD1T = 0;
-  let sumD1D = 0;
-
-  let sumD2TQty = 0;
-  let sumD2DQty = 0;
-  let sumD2T = 0;
-  let sumD2D = 0;
-
-  let sumD3TQty = 0;
-  let sumD3DQty = 0;
-  let sumD3T = 0;
-  let sumD3D = 0;
+  const prodColSums = productCols.map(() => 0);
 
   const firstDataRowNum = subRowNum + 1;
 
@@ -1875,44 +1791,26 @@ export async function exportMonthlyProductPlanToExcel(
     const rNum = firstDataRowNum + idx;
     const row = sheet.getRow(rNum);
 
-    const d1TQty = cl.decade1.targetQuantity ?? sumItemsQty(cl.decade1.products);
-    const d1DQty = cl.decade1.deliveredQuantity ?? 0;
-    const d2TQty = cl.decade2.targetQuantity ?? sumItemsQty(cl.decade2.products);
-    const d2DQty = cl.decade2.deliveredQuantity ?? 0;
-    const d3TQty = cl.decade3.targetQuantity ?? sumItemsQty(cl.decade3.products);
-    const d3DQty = cl.decade3.deliveredQuantity ?? 0;
-    const c30TQty = cl.targetQuantity ?? round2(d1TQty + d2TQty + d3TQty);
-    const c30DQty = cl.deliveredQuantity ?? round2(d1DQty + d2DQty + d3DQty);
+    const c30TQty = cl.targetQuantity ?? sumItemsQty(cl.plannedProducts);
+    const c30DQty = cl.deliveredQuantity ?? 0;
 
     sum30TargetQty += c30TQty;
     sum30DelivQty += c30DQty;
     sum30Target += cl.targetAmount || 0;
     sum30Deliv += cl.deliveredAmount || 0;
 
-    sumD1TQty += d1TQty;
-    sumD1DQty += d1DQty;
-    sumD1T += cl.decade1.target || 0;
-    sumD1D += cl.decade1.delivered || 0;
+    // Aggregate client's quantities per product key
+    const qtyByProdKey = new Map<string, number>();
+    (cl.plannedProducts || []).forEach((pp) => {
+      const k = getProdKey(pp.warehouseId, pp.productName);
+      qtyByProdKey.set(k, round2((qtyByProdKey.get(k) || 0) + (Number(pp.quantity) || 0)));
+    });
 
-    sumD2TQty += d2TQty;
-    sumD2DQty += d2DQty;
-    sumD2T += cl.decade2.target || 0;
-    sumD2D += cl.decade2.delivered || 0;
-
-    sumD3TQty += d3TQty;
-    sumD3DQty += d3DQty;
-    sumD3T += cl.decade3.target || 0;
-    sumD3D += cl.decade3.delivered || 0;
-
-    const d1Text = formatProductsText(cl.decade1.products);
-    const d2Text = formatProductsText(cl.decade2.products);
-    const d3Text = formatProductsText(cl.decade3.products);
-    const maxLines = Math.max(
-      1,
-      cl.decade1.products?.length || 0,
-      cl.decade2.products?.length || 0,
-      cl.decade3.products?.length || 0
-    );
+    const prodValues = productCols.map((pc, pIdx) => {
+      const q = round2(qtyByProdKey.get(pc.key) || 0);
+      prodColSums[pIdx] = round2(prodColSums[pIdx] + q);
+      return q;
+    });
 
     row.values = [
       idx + 1,
@@ -1922,72 +1820,53 @@ export async function exportMonthlyProductPlanToExcel(
       round2(cl.targetAmount || 0),
       round2(cl.deliveredAmount || 0),
       cl.percentage || 0,
-      d1Text,
-      round2(d1TQty),
-      round2(d1DQty),
-      round2(cl.decade1.target || 0),
-      round2(cl.decade1.delivered || 0),
-      cl.decade1.percentage || 0,
-      d2Text,
-      round2(d2TQty),
-      round2(d2DQty),
-      round2(cl.decade2.target || 0),
-      round2(cl.decade2.delivered || 0),
-      cl.decade2.percentage || 0,
-      d3Text,
-      round2(d3TQty),
-      round2(d3DQty),
-      round2(cl.decade3.target || 0),
-      round2(cl.decade3.delivered || 0),
-      cl.decade3.percentage || 0,
+      ...prodValues,
     ];
-    row.height = Math.max(24, maxLines * 17 + 8);
+    row.height = 22;
 
     const isOdd = idx % 2 === 1;
-    const pctCols = new Set([7, 13, 19, 25]);
-    const qtyCols = new Set([3, 4, 9, 10, 15, 16, 21, 22]);
-    const moneyCols = new Set([5, 6, 11, 12, 17, 18, 23, 24]);
-    const delivCols = new Set([4, 6, 10, 12, 16, 18, 22, 24]);
-    const prodCols = new Set([8, 14, 20]);
-
-    for (let c = 1; c <= totalCols; c++) {
+    for (let c = 1; c <= matrixColsCount; c++) {
       const cell = row.getCell(c);
       cell.border = ALL_THIN_BORDERS;
 
       let fillHex = isOdd ? 'FFF8FAFC' : 'FFFFFFFF';
       if (c >= 3 && c <= 7) fillHex = isOdd ? 'FFF1F5F9' : 'FFF8FAFC';
-      else if (c >= 8 && c <= 13) fillHex = isOdd ? 'FFEEF2FF' : 'FFF5F7FF';
-      else if (c >= 14 && c <= 19) fillHex = isOdd ? 'FFEFF6FF' : 'FFF5F9FF';
-      else if (c >= 20 && c <= 25) fillHex = isOdd ? 'FFF0FDFA' : 'FFF6FEFC';
+      else if (c > 7) {
+        const val = Number(cell.value) || 0;
+        fillHex = val > 0 ? 'FFEEF2FF' : isOdd ? 'FFF8FAFC' : 'FFFFFFFF';
+      }
 
       const valNum = Number(cell.value) || 0;
-      if (pctCols.has(c) && valNum >= 100) fillHex = 'FFDCFCE7';
+      if (c === 7 && valNum >= 100) fillHex = 'FFDCFCE7';
 
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fillHex } };
       cell.font = {
         name: 'Arial',
-        size: prodCols.has(c) ? 9 : 10,
-        bold: c === 2 || c === 3 || c === 5 || pctCols.has(c),
+        size: 10,
+        bold: c === 2 || c === 3 || c === 5 || c === 7 || (c > 7 && valNum > 0),
         color: {
-          argb: delivCols.has(c)
-            ? 'FF047857'
-            : pctCols.has(c) && valNum >= 100
-              ? 'FF065F46'
-              : 'FF0F172A',
+          argb:
+            c === 4 || c === 6
+              ? 'FF047857'
+              : c === 7 && valNum >= 100
+                ? 'FF065F46'
+                : c > 7 && valNum === 0
+                  ? 'FF94A3B8'
+                  : 'FF0F172A',
         },
       };
 
       if (c === 1) {
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
-      } else if (c === 2 || prodCols.has(c)) {
+      } else if (c === 2) {
         cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
-      } else if (pctCols.has(c)) {
+      } else if (c === 7) {
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
         cell.numFmt = '0.0"%"';
-      } else if (qtyCols.has(c)) {
+      } else if (c === 3 || c === 4 || c > 7) {
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
         cell.numFmt = '#,##0.##';
-      } else if (moneyCols.has(c)) {
+      } else {
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
         cell.numFmt = '#,##0.00';
       }
@@ -2008,47 +1887,26 @@ export async function exportMonthlyProductPlanToExcel(
     round2(sum30Target),
     round2(sum30Deliv),
     sum30Target > 0 ? calcPct(sum30Deliv, sum30Target) : calcPct(sum30DelivQty, sum30TargetQty),
-    '',
-    round2(sumD1TQty),
-    round2(sumD1DQty),
-    round2(sumD1T),
-    round2(sumD1D),
-    sumD1T > 0 ? calcPct(sumD1D, sumD1T) : calcPct(sumD1DQty, sumD1TQty),
-    '',
-    round2(sumD2TQty),
-    round2(sumD2DQty),
-    round2(sumD2T),
-    round2(sumD2D),
-    sumD2T > 0 ? calcPct(sumD2D, sumD2T) : calcPct(sumD2DQty, sumD2TQty),
-    '',
-    round2(sumD3TQty),
-    round2(sumD3DQty),
-    round2(sumD3T),
-    round2(sumD3D),
-    sumD3T > 0 ? calcPct(sumD3D, sumD3T) : calcPct(sumD3DQty, sumD3TQty),
+    ...prodColSums.map((s) => round2(s)),
   ];
   sheet.mergeCells(`A${totalRowNum}:B${totalRowNum}`);
   totalRow.getCell(1).value = `JAMI (${params.clients.length} ta mijoz)`;
   totalRow.height = 28;
 
-  const pctCols = new Set([7, 13, 19, 25]);
-  const qtyCols = new Set([3, 4, 9, 10, 15, 16, 21, 22]);
-  const moneyCols = new Set([5, 6, 11, 12, 17, 18, 23, 24]);
-
-  for (let c = 1; c <= totalCols; c++) {
+  for (let c = 1; c <= matrixColsCount; c++) {
     const cell = totalRow.getCell(c);
     cell.border = TOTAL_ROW_BORDERS;
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0E7FF' } };
     cell.font = { name: 'Arial', size: 10.5, bold: true, color: { argb: 'FF1E1B4B' } };
-    if (c <= 2 || c === 8 || c === 14 || c === 20) {
+    if (c <= 2) {
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
-    } else if (pctCols.has(c)) {
+    } else if (c === 7) {
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
       cell.numFmt = '0.0"%"';
-    } else if (qtyCols.has(c)) {
+    } else if (c === 3 || c === 4 || c > 7) {
       cell.alignment = { horizontal: 'right', vertical: 'middle' };
       cell.numFmt = '#,##0.##';
-    } else if (moneyCols.has(c)) {
+    } else {
       cell.alignment = { horizontal: 'right', vertical: 'middle' };
       cell.numFmt = '#,##0.00';
     }
