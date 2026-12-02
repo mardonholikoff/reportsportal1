@@ -907,8 +907,9 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
                   <p className="text-[11px] text-emerald-800/90 leading-relaxed">
                     Avval tepadagi sana oralig&apos;ini tanlang, so&apos;ng tizim chiqarib beradigan Excel shablonini
                     (1, 2 va 3-chi 10 kunlik sanalari bilan tayyor) yuklab olib, faqat kerakli mijozlarning{' '}
-                    <strong>Reja (USD)</strong> kataklarini to&apos;ldirib qayta yuklang. Bo&apos;sh mijozlar
-                    avtomatik rejaga kirmaydi.
+                    <strong>Reja (USD)</strong> kataklarini to&apos;ldirib qayta yuklang. Mijoz kodi (masalan,{' '}
+                    <strong>K111</strong>) to&apos;g&apos;ri kelsa yoki nomi 90% o&apos;xshash bo&apos;lsa bazadagi mijozga
+                    avtomatik biriktiriladi; bo&apos;sh mijozlar rejaga kirmaydi.
                   </p>
                 </div>
 

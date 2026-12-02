@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { Client, PlannedProductDeliveryItem } from '../types';
+import { normalizeClientCodeKey, extractNormalizedClientCodes } from './format';
 
 const BLACK_THIN: ExcelJS.Border = { style: 'thin', color: { argb: 'FF1E293B' } };
 const BLACK_MEDIUM: ExcelJS.Border = { style: 'medium', color: { argb: 'FF0F172A' } };
@@ -954,12 +955,34 @@ const normalizeName = (s: string): string =>
     .replace(/\s+/g, ' ')
     .trim();
 
+const CODE_TOKEN_REGEX =
+  /(?:^|[\s(\[.,;:/_–—-])([KkКк]\s*-?\s*\d{1,6})(?=$|[\s)\],.;:/_–—-])/g;
+
+const extractAllCodeTokens = (s?: string | null): string[] => {
+  if (!s) return [];
+  const codes = new Set<string>();
+  const regex = new RegExp(CODE_TOKEN_REGEX.source, 'g');
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(s)) !== null) {
+    if (m[1]) {
+      const norm = normalizeClientCodeKey(m[1]);
+      if (norm) codes.add(norm);
+    }
+  }
+  return Array.from(codes);
+};
+
 const extractCodeToken = (s: string): string => {
-  const m = s.trim().match(/(?:^|[\s(\[.,;:/-])([KkКк]\s*-?\s*\d{1,6})(?=$|[\s)\],.;:/-])/);
-  if (!m || !m[1]) return '';
-  const digits = m[1].replace(/[^\d]/g, '');
-  if (!digits) return '';
-  return `K${String(parseInt(digits, 10)).padStart(3, '0')}`;
+  const tokens = extractAllCodeTokens(s);
+  return tokens[0] || '';
+};
+
+const getClientNormalizedCodes = (c: Client): string[] => {
+  const codes = new Set<string>(extractNormalizedClientCodes(c));
+  extractAllCodeTokens(c.clientCode).forEach((code) => codes.add(code));
+  extractAllCodeTokens(c.name).forEach((code) => codes.add(code));
+  extractAllCodeTokens(c.region).forEach((code) => codes.add(code));
+  return Array.from(codes);
 };
 
 const levenshteinDistance = (a: string, b: string): number => {
@@ -995,11 +1018,19 @@ const stringSimilarity = (a: string, b: string): number => {
  * Word-order-agnostic similarity between two client names (returns 0..1).
  * Handles reordered words ("Olimov Anvar" vs "Anvar Olimov") and typos up to 90%+ threshold.
  */
-const computeClientNameSimilarity = (rawExcel: string, rawDb: string): number => {
+const computeClientNameSimilarity = (
+  rawExcel: string,
+  rawDb: string,
+  dbCodesOverride?: string[]
+): number => {
   // Never cross-match two clients that explicitly have different K-codes (e.g. K013 vs K014)
-  const excelCode = extractCodeToken(rawExcel);
-  const dbCode = extractCodeToken(rawDb);
-  if (excelCode && dbCode && excelCode !== dbCode) {
+  const excelCodes = extractAllCodeTokens(rawExcel);
+  const dbCodes = dbCodesOverride ?? extractAllCodeTokens(rawDb);
+  if (
+    excelCodes.length > 0 &&
+    dbCodes.length > 0 &&
+    !excelCodes.some((ec) => dbCodes.includes(ec))
+  ) {
     return 0;
   }
 
@@ -1083,22 +1114,42 @@ export async function parseMonthlyDebtPlanExcel(
       };
     }
 
-    // Locate header row containing "Mijoz nomi"
+    // Locate header row containing "Mijoz nomi" (and optionally a separate "Kod" column)
     let headerRowNum = -1;
-    let nameCol = 2;
+    let nameCol = -1;
+    let codeCol = -1;
     for (let r = 1; r <= Math.min(30, sheet.rowCount); r++) {
       const row = sheet.getRow(r);
-      for (let c = 1; c <= Math.min(10, sheet.columnCount); c++) {
+      let foundNameCol = -1;
+      let foundCodeCol = -1;
+      for (let c = 1; c <= Math.min(12, sheet.columnCount); c++) {
         const text = String(extractCellValue(row.getCell(c)).raw ?? '')
           .trim()
           .toLowerCase();
-        if (text === 'mijoz nomi' || text.includes('mijoz nomi')) {
-          headerRowNum = r;
-          nameCol = c;
-          break;
+        if (foundNameCol === -1 && (text === 'mijoz nomi' || text.includes('mijoz nomi'))) {
+          foundNameCol = c;
+        }
+        if (
+          foundCodeCol === -1 &&
+          (text === 'kod' ||
+            text === 'kodi' ||
+            text.includes('klient kodi') ||
+            text.includes('mijoz kodi') ||
+            text.includes('hudud / kod'))
+        ) {
+          foundCodeCol = c;
         }
       }
-      if (headerRowNum !== -1) break;
+      if (foundNameCol !== -1) {
+        headerRowNum = r;
+        nameCol = foundNameCol;
+        codeCol = foundCodeCol;
+        break;
+      }
+      if (headerRowNum === -1 && foundCodeCol !== -1) {
+        headerRowNum = r;
+        codeCol = foundCodeCol;
+      }
     }
 
     if (headerRowNum === -1) {
@@ -1106,7 +1157,7 @@ export async function parseMonthlyDebtPlanExcel(
         validRows: [],
         skippedEmptyCount: 0,
         errors: [
-          "Fayl formati noto'g'ri: 'Mijoz nomi' ustuni topilmadi. Iltimos, tizimdan yuklab olingan Excel shablonidan foydalaning.",
+          "Fayl formati noto'g'ri: 'Mijoz nomi' yoki 'Kod' ustuni topilmadi. Iltimos, tizimdan yuklab olingan Excel shablonidan foydalaning.",
         ],
       };
     }
@@ -1115,7 +1166,8 @@ export async function parseMonthlyDebtPlanExcel(
     const subHeaderRowNum = headerRowNum + 1;
     const subRow = sheet.getRow(subHeaderRowNum);
     const rejaCols: number[] = [];
-    for (let c = nameCol + 1; c <= Math.min(25, sheet.columnCount + 2); c++) {
+    const scanStartCol = Math.max(nameCol, codeCol, 1) + 1;
+    for (let c = scanStartCol; c <= Math.min(25, sheet.columnCount + 2); c++) {
       const text = String(extractCellValue(subRow.getCell(c)).raw ?? '')
         .trim()
         .toLowerCase();
@@ -1132,10 +1184,34 @@ export async function parseMonthlyDebtPlanExcel(
 
     const firstDataRowNum = subHeaderRowNum + 1;
 
-    // Index clients by exact normalized name & sorted tokens for fast path
+    // Index clients by normalized code, exact normalized name, and sorted tokens
+    const clientsByCode = new Map<string, Client[]>();
+    const clientCodesMap = new Map<string, string[]>();
     const clientByNormName = new Map<string, Client>();
     const clientBySortedTokens = new Map<string, Client>();
+
+    const registerCode = (code: string, client: Client) => {
+      if (!code) return;
+      const list = clientsByCode.get(code);
+      if (list) {
+        if (!list.some((existing) => existing.id === client.id)) {
+          list.push(client);
+        }
+      } else {
+        clientsByCode.set(code, [client]);
+      }
+    };
+
     allClients.forEach((c) => {
+      const codes = getClientNormalizedCodes(c);
+      clientCodesMap.set(c.id, codes);
+      codes.forEach((code) => registerCode(code, c));
+
+      if (c.clientCode) {
+        const exactCodeKey = normalizeClientCodeKey(c.clientCode);
+        if (exactCodeKey) registerCode(exactCodeKey, c);
+      }
+
       const norm = normalizeName(c.name);
       if (norm) {
         clientByNormName.set(norm, c);
@@ -1146,9 +1222,59 @@ export async function parseMonthlyDebtPlanExcel(
       }
     });
 
-    const findBestMatchingClient = (excelName: string): Client | undefined => {
+    const pickBestCodeCandidate = (candidates: Client[], excelName: string): Client => {
+      if (candidates.length === 1) return candidates[0];
+      let best = candidates[0];
+      let bestScore = -1;
+      for (const candidate of candidates) {
+        const sim = excelName ? computeClientNameSimilarity(excelName, candidate.name, []) : 0;
+        const debtBonus = (candidate.currentDebt || 0) > 0 ? 0.01 : 0;
+        const totalScore = sim + debtBonus;
+        if (totalScore > bestScore) {
+          bestScore = totalScore;
+          best = candidate;
+        }
+      }
+      return best;
+    };
+
+    const findBestMatchingClient = (
+      excelName: string,
+      excelCodeCell?: string,
+      firstColRaw?: string
+    ): Client | undefined => {
+      // 0. Direct client code match (e.g. k111 / K111 / K-111 / К111) — works regardless of name similarity
+      const candidateCodes: string[] = [];
+      const pushCode = (code: string) => {
+        if (code && !candidateCodes.includes(code)) candidateCodes.push(code);
+      };
+
+      if (excelCodeCell) {
+        extractAllCodeTokens(excelCodeCell).forEach(pushCode);
+        pushCode(normalizeClientCodeKey(excelCodeCell));
+      }
+      if (excelName) {
+        extractAllCodeTokens(excelName).forEach(pushCode);
+        // Also support standalone exact clientCode values (even non-K codes like "M05")
+        if (!/\s/.test(excelName.trim())) {
+          pushCode(normalizeClientCodeKey(excelName));
+        }
+      }
+      if (firstColRaw) {
+        extractAllCodeTokens(firstColRaw).forEach(pushCode);
+      }
+
+      for (const code of candidateCodes) {
+        const matchedByCode = clientsByCode.get(code);
+        if (matchedByCode && matchedByCode.length > 0) {
+          return pickBestCodeCandidate(matchedByCode, excelName);
+        }
+      }
+
       const norm = normalizeName(excelName);
       if (!norm) return undefined;
+
+      const excelKCode = extractCodeToken(excelName);
 
       // 1. Exact normalized match
       const exact = clientByNormName.get(norm);
@@ -1158,9 +1284,8 @@ export async function parseMonthlyDebtPlanExcel(
       const sortedKey = norm.split(' ').filter(Boolean).sort().join(' ');
       const sortedExact = clientBySortedTokens.get(sortedKey);
       if (sortedExact) {
-        const excelCode = extractCodeToken(excelName);
-        const dbCode = extractCodeToken(sortedExact.name);
-        if (!excelCode || !dbCode || excelCode === dbCode) {
+        const dbCodes = clientCodesMap.get(sortedExact.id) || [];
+        if (!excelKCode || dbCodes.length === 0 || dbCodes.includes(excelKCode)) {
           return sortedExact;
         }
       }
@@ -1170,7 +1295,8 @@ export async function parseMonthlyDebtPlanExcel(
       let bestScore = 0;
       for (let i = 0; i < allClients.length; i++) {
         const candidate = allClients[i];
-        const score = computeClientNameSimilarity(excelName, candidate.name);
+        const dbCodes = clientCodesMap.get(candidate.id) || [];
+        const score = computeClientNameSimilarity(excelName, candidate.name, dbCodes);
         if (score >= 0.9 && score > bestScore) {
           bestScore = score;
           bestClient = candidate;
@@ -1183,18 +1309,24 @@ export async function parseMonthlyDebtPlanExcel(
 
     for (let r = firstDataRowNum; r <= sheet.rowCount; r++) {
       const row = sheet.getRow(r);
-      const rawName = String(extractCellValue(row.getCell(nameCol)).raw ?? '').trim();
-      const firstColText = String(extractCellValue(row.getCell(1)).raw ?? '').trim().toLowerCase();
+      const rawName =
+        nameCol > 0 ? String(extractCellValue(row.getCell(nameCol)).raw ?? '').trim() : '';
+      const rawCode =
+        codeCol > 0 ? String(extractCellValue(row.getCell(codeCol)).raw ?? '').trim() : '';
+      const firstColRaw = String(extractCellValue(row.getCell(1)).raw ?? '').trim();
+      const firstColText = firstColRaw.toLowerCase();
+      const rowLabel = rawName || rawCode;
 
       // Stop at JAMI total row
       if (
         firstColText.startsWith('jami') ||
-        rawName.toLowerCase().startsWith('jami')
+        rawName.toLowerCase().startsWith('jami') ||
+        rawCode.toLowerCase().startsWith('jami')
       ) {
         break;
       }
 
-      if (!rawName) {
+      if (!rowLabel) {
         continue;
       }
 
@@ -1239,13 +1371,15 @@ export async function parseMonthlyDebtPlanExcel(
       }
 
       if (rowErrors.length > 0) {
-        errors.push(`${r}-qator (${rawName}): ${rowErrors.join('; ')}`);
+        errors.push(`${r}-qator (${rowLabel}): ${rowErrors.join('; ')}`);
         continue;
       }
 
-      const matchedClient = findBestMatchingClient(rawName);
+      const matchedClient = findBestMatchingClient(rawName, rawCode, firstColRaw);
       if (!matchedClient) {
-        errors.push(`${r}-qator: "${rawName}" nomli mijoz tizim ro'yxatida topilmadi (90% o'xshashlik bilan ham).`);
+        errors.push(
+          `${r}-qator: "${rowLabel}" mijoz tizim ro'yxatida topilmadi (mijoz kodi va 90% nom o'xshashligi bo'yicha ham).`
+        );
         continue;
       }
 
