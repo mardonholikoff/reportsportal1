@@ -84,6 +84,7 @@ import {
   syncWarehouseProductsBulkToFirestore,
   deleteWarehouseProductFromFirestore,
   syncMonthlyPlanToFirestore,
+  deleteMonthlyPlanFromFirestore,
   syncAgentMonthlyPlanPermissionToFirestore,
   isFirestoreQuotaLimited,
 } from './services/firebase';
@@ -110,6 +111,8 @@ import {
   Activity,
   Lock,
   Unlock,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 
 export default function App() {
@@ -157,6 +160,8 @@ export default function App() {
   const [paymentClient, setPaymentClient] = useState<Client | null>(null);
 
   const [isFirebaseModalOpen, setIsFirebaseModalOpen] = useState(false);
+  const [monthlyPlanToDelete, setMonthlyPlanToDelete] = useState<MonthlyPlan | null>(null);
+  const [isDeletingMonthlyPlan, setIsDeletingMonthlyPlan] = useState(false);
 
   // Agent Daily Plan Modals
   const [isCreatePlanOpen, setIsCreatePlanOpen] = useState(false);
@@ -492,6 +497,53 @@ export default function App() {
       },
     });
     showToast("1 oylik mahsulot berish rejasi muvaffaqiyatli saqlandi!");
+  };
+
+  // Admin: Permanently delete a 1-month debt collection or product delivery plan (indicator-only; never touches clients/payments/warehouse)
+  const handleConfirmDeleteMonthlyPlan = async () => {
+    if (!monthlyPlanToDelete) return;
+    const currentUsername = user?.username || 'adminc';
+    const canDeleteMonthly =
+      user?.role === 'admin' || currentUsername === 'adminc' || currentUsername === 'adminc1';
+    if (!canDeleteMonthly) {
+      showToast("Faqat adminlar 1 oylik rejani o'chira oladi!");
+      setMonthlyPlanToDelete(null);
+      return;
+    }
+
+    const target = monthlyPlanToDelete;
+    const isProduct = target.planType === 'product_delivery';
+    const planTitle = isProduct
+      ? '1 oylik mahsulot berish rejasi'
+      : '1 oylik qarz undirish rejasi';
+
+    setIsDeletingMonthlyPlan(true);
+    try {
+      storageService.deleteMonthlyPlan(target.id);
+      setMonthlyPlans([...storageService.getMonthlyPlans()]);
+      await deleteMonthlyPlanFromFirestore(target.id);
+
+      addSystemLog({
+        userId: currentUsername,
+        userRole: 'admin',
+        actionType: 'reja_ochirish',
+        actionTitle: `${planTitle} bazadan butunlay o'chirildi (@${currentUsername})`,
+        details: `Muddat: ${target.startDate} — ${target.endDate}. Ushbu reja faqat indikator bo'lib, bazadagi mijozlar, tushumlar va mahsulotlarga ta'sir qilmasdan o'chirildi.`,
+        metadata: {
+          planId: target.id,
+          planType: target.planType || 'debt_collection',
+          startDate: target.startDate,
+          endDate: target.endDate,
+        },
+      });
+      showToast(`${planTitle} bazadan butunlay o'chirildi!`);
+    } catch (err) {
+      console.error('Failed to delete monthly plan:', err);
+      showToast("Rejani o'chirishda xatolik yuz berdi.");
+    } finally {
+      setIsDeletingMonthlyPlan(false);
+      setMonthlyPlanToDelete(null);
+    }
   };
 
   // Save Warehouse Intake Product
@@ -1102,19 +1154,25 @@ export default function App() {
       },
       onMonthlyPlansChange: (remoteMonthlyPlans: MonthlyPlan[]) => {
         if (remoteMonthlyPlans) {
-          if (remoteMonthlyPlans.length === 0) {
+          const deletedPlanIds = getDeletedPlanIds();
+          const cleanRemoteMonthly = remoteMonthlyPlans.filter(
+            (rp) => rp && rp.id && !deletedPlanIds.has(rp.id)
+          );
+          if (cleanRemoteMonthly.length === 0) {
             storageService.saveMonthlyPlans([]);
             setMonthlyPlans([]);
             return;
           }
-          const localPlans = storageService.getMonthlyPlans();
+          const localPlans = storageService
+            .getMonthlyPlans()
+            .filter((lp) => lp && lp.id && !deletedPlanIds.has(lp.id));
           const localMap = new Map<string, MonthlyPlan>();
           localPlans.forEach((lp) => localMap.set(lp.id, lp));
 
           const mergedMap = new Map<string, MonthlyPlan>();
           localPlans.forEach((lp) => mergedMap.set(lp.id, lp));
 
-          remoteMonthlyPlans.forEach((rp) => {
+          cleanRemoteMonthly.forEach((rp) => {
             const existing = localMap.get(rp.id);
             if (!existing) {
               mergedMap.set(rp.id, rp);
@@ -1132,9 +1190,9 @@ export default function App() {
             }
           });
 
-          const mergedList = Array.from(mergedMap.values()).sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
+          const mergedList = Array.from(mergedMap.values())
+            .filter((mp) => !deletedPlanIds.has(mp.id))
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
           storageService.saveMonthlyPlans(mergedList);
           setMonthlyPlans([...storageService.getMonthlyPlans()]);
         }
@@ -2958,12 +3016,30 @@ export default function App() {
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 font-semibold">
                         <CheckCircle2 className="w-3.5 h-3.5 text-amber-700" />
                         <span>Qarz rejasi faol ({activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate})</span>
+                        <button
+                          type="button"
+                          onClick={() => setMonthlyPlanToDelete(activeMonthlyPlan)}
+                          className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white text-[10.5px] font-bold transition cursor-pointer"
+                          title="1 oylik qarz undirish rejasini bazadan butunlay o'chirish"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>O&apos;chirish</span>
+                        </button>
                       </span>
                     )}
                     {activeMonthlyProductPlan && (
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 font-semibold">
                         <CheckCircle2 className="w-3.5 h-3.5 text-indigo-700" />
                         <span>Mahsulot rejasi faol ({activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate})</span>
+                        <button
+                          type="button"
+                          onClick={() => setMonthlyPlanToDelete(activeMonthlyProductPlan)}
+                          className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white text-[10.5px] font-bold transition cursor-pointer"
+                          title="1 oylik mahsulot berish rejasini bazadan butunlay o'chirish"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>O&apos;chirish</span>
+                        </button>
                       </span>
                     )}
                     {!activeMonthlyPlan && !activeMonthlyProductPlan && (
@@ -3414,9 +3490,19 @@ export default function App() {
                               </div>
                             </div>
                           </div>
-                          <span className="text-xl sm:text-2xl font-black font-mono text-rose-800 shrink-0">
-                            {adminMonthlyIndicator.debt.overallPercentage}%
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xl sm:text-2xl font-black font-mono text-rose-800">
+                              {adminMonthlyIndicator.debt.overallPercentage}%
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setMonthlyPlanToDelete(activeMonthlyPlan)}
+                              className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white transition cursor-pointer"
+                              title="1 oylik qarz undirish rejasini bazadan butunlay o'chirish"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
 
                         <div className="w-full h-3 rounded-full bg-rose-100 overflow-hidden border border-rose-200/70">
@@ -3501,9 +3587,19 @@ export default function App() {
                               </div>
                             </div>
                           </div>
-                          <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800 shrink-0">
-                            {prodProgress.overallPercentage}%
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800">
+                              {prodProgress.overallPercentage}%
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setMonthlyPlanToDelete(activeMonthlyProductPlan)}
+                              className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white transition cursor-pointer"
+                              title="1 oylik mahsulot berish rejasini bazadan butunlay o'chirish"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
 
                         <div className="w-full h-3 rounded-full bg-indigo-100 overflow-hidden border border-indigo-200/70">
@@ -3642,6 +3738,7 @@ export default function App() {
                     userRole={user.role}
                     currentUsername={user.username}
                     onOpenCreatePlan={() => setIsCreateMonthlyPlanOpen(true)}
+                    onDeletePlan={() => setMonthlyPlanToDelete(activeMonthlyPlan)}
                   />
                 )}
 
@@ -3653,6 +3750,7 @@ export default function App() {
                     userRole={user.role}
                     currentUsername={user.username}
                     onOpenCreatePlan={() => setIsCreateMonthlyProductPlanOpen(true)}
+                    onDeletePlan={() => setMonthlyPlanToDelete(activeMonthlyProductPlan)}
                   />
                 )}
               </div>
@@ -4149,6 +4247,62 @@ export default function App() {
             setIsWarehouseModalOpen(true);
           }}
         />
+      )}
+      {/* Admin: Confirmation Modal for Permanently Deleting a 1-Month Debt or Product Plan */}
+      {isAdmin && monthlyPlanToDelete && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-rose-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-5 sm:p-6 space-y-4">
+              <div className="flex items-start gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-base sm:text-lg font-extrabold text-neutral-900">
+                    Rostan ham o&apos;chirib yuborasizmi?
+                  </h3>
+                  <p className="text-xs sm:text-sm font-bold text-rose-800">
+                    {monthlyPlanToDelete.planType === 'product_delivery'
+                      ? '1 oylik mahsulot berish rejasi'
+                      : '1 oylik qarz undirish rejasi'}{' '}
+                    ({monthlyPlanToDelete.startDate} — {monthlyPlanToDelete.endDate})
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-rose-50/80 border border-rose-200/80 text-xs text-neutral-700 space-y-1.5 leading-relaxed">
+                <p>
+                  <strong className="text-rose-900">Diqqat:</strong> Ushbu reja bazadan{' '}
+                  <strong>butunlay o&apos;chirib yuboriladi</strong> va qayta tiklab bo&apos;lmaydi.
+                </p>
+                <p className="text-neutral-600">
+                  Reja shunchaki indikator bo&apos;lgani sababli, mijozlar qarzlari, qabul qilingan
+                  tushumlar, berilgan mahsulotlar va ombor qoldiqlariga umuman ta&apos;sir qilmaydi.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={isDeletingMonthlyPlan}
+                  onClick={() => setMonthlyPlanToDelete(null)}
+                  className="px-4 py-2.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-700 text-xs sm:text-sm font-bold transition cursor-pointer disabled:opacity-50"
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeletingMonthlyPlan}
+                  onClick={handleConfirmDeleteMonthlyPlan}
+                  className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-60"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>{isDeletingMonthlyPlan ? "O'chirilmoqda..." : "Ha, butunlay o'chirish"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

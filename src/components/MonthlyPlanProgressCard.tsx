@@ -22,6 +22,7 @@ import {
   Layers,
   Users,
   FileSpreadsheet,
+  Trash2,
 } from 'lucide-react';
 
 interface Props {
@@ -29,6 +30,7 @@ interface Props {
   userRole: 'admin' | 'agent';
   currentUsername: string;
   onOpenCreatePlan?: () => void;
+  onDeletePlan?: () => void;
   clients?: Client[];
   dailyPlans?: DailyPlanItem[];
 }
@@ -37,6 +39,7 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
   plan,
   userRole,
   onOpenCreatePlan,
+  onDeletePlan,
   clients,
   dailyPlans,
 }) => {
@@ -273,6 +276,18 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
               <span>
                 {progress.isExpired ? 'Yangi 1 oylik reja tuzish' : 'Mavjud rejani tahrirlash'}
               </span>
+            </button>
+          )}
+
+          {userRole === 'admin' && onDeletePlan && (
+            <button
+              type="button"
+              onClick={onDeletePlan}
+              className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white border border-rose-300/40 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer min-h-[42px]"
+              title="1 oylik qarz undirish rejasini bazadan butunlay o'chirib yuborish"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>O&apos;chirish</span>
             </button>
           )}
         </div>

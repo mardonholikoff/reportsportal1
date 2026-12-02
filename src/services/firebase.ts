@@ -965,7 +965,7 @@ function mergeTwoCloudPayloads(
 
   const mpMap = new Map<string, MonthlyPlan>();
   const addMp = (mp: MonthlyPlan) => {
-    if (!isValidMonthlyPlanRecord(mp)) return;
+    if (!isValidMonthlyPlanRecord(mp) || deletedPlanSet.has(mp.id)) return;
     const ex = mpMap.get(mp.id);
     if (!ex) {
       mpMap.set(mp.id, mp);
@@ -1275,7 +1275,7 @@ function buildLocalCloudStatePayload(): CloudStatePayload {
   const localLogs = getLocalSystemLogs().filter((l) => l && l.id && !isLegacyWipedRecord(l.id));
   const localMonthlyPlans = storageService
     .getMonthlyPlans()
-    .filter((m) => isValidMonthlyPlanRecord(m));
+    .filter((m) => isValidMonthlyPlanRecord(m) && !deletedPlanIds.has(m.id));
   const localAgentMonthlyPlanPerm = storageService.getAgentMonthlyPlanPermission();
 
   return {
@@ -1603,8 +1603,16 @@ export async function syncMonthlyPlanToFirestore(plan: MonthlyPlan): Promise<voi
   scheduleCloudStatePush(100);
 }
 
-export async function deleteMonthlyPlanFromFirestore(_planId: string): Promise<void> {
-  scheduleCloudStatePush(100);
+export async function deleteMonthlyPlanFromFirestore(planId: string): Promise<void> {
+  if (!planId) return;
+  markPlanAsDeleted(planId);
+  await Promise.allSettled([
+    deleteFirestoreDoc(planId),
+    pushToServerRelay({ deletedPlanIds: [planId] }),
+  ]);
+  const payload = buildLocalCloudStatePayload();
+  await writeFirestoreCloudSnapshot(payload);
+  scheduleCloudStatePush(50);
 }
 
 // Sync Admin -> Agent permission for creating/editing 1-month debt & product plans
@@ -1754,7 +1762,9 @@ function applyIncomingStateToCallbacks(
   }
 
   if (callbacks.onMonthlyPlansChange && Array.isArray(data.monthlyPlans)) {
-    const cleanMp = (data.monthlyPlans as MonthlyPlan[]).filter((m) => isValidMonthlyPlanRecord(m));
+    const cleanMp = (data.monthlyPlans as MonthlyPlan[]).filter(
+      (m) => isValidMonthlyPlanRecord(m) && !deletedPlanIds.has(m.id)
+    );
     const sig = computeMonthlyPlansSliceSig(cleanMp);
     if (forceApply || sig !== lastAppliedSliceSigs.monthlyPlans) {
       lastAppliedSliceSigs.monthlyPlans = sig;
@@ -2125,7 +2135,7 @@ async function syncBidirectionalCloudAndRelay(
       // 6b. Merge Monthly Plans
       const monthlyPlansMap = new Map<string, MonthlyPlan>();
       const mergeMonthlyPlanItem = (mp: MonthlyPlan) => {
-        if (!isValidMonthlyPlanRecord(mp)) return;
+        if (!isValidMonthlyPlanRecord(mp) || allDeletedPlans.has(mp.id)) return;
         const ex = monthlyPlansMap.get(mp.id);
         if (!ex) {
           monthlyPlansMap.set(mp.id, mp);

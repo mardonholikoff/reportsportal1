@@ -17,6 +17,7 @@ import {
   Tag,
   Info,
   FileSpreadsheet,
+  Trash2,
 } from 'lucide-react';
 import { Client, DailyPlanItem, MonthlyPlan, PlannedProductDeliveryItem } from '../types';
 import { storageService } from '../services/storage';
@@ -28,6 +29,7 @@ interface MonthlyProductPlanProgressCardProps {
   plan: MonthlyPlan | null;
   onOpenModal?: () => void;
   onOpenCreatePlan?: () => void;
+  onDeletePlan?: () => void;
   canEdit?: boolean;
   userRole?: 'admin' | 'agent';
   currentUsername?: string;
@@ -48,7 +50,9 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
   plan,
   onOpenModal,
   onOpenCreatePlan,
+  onDeletePlan,
   canEdit = true,
+  userRole,
   agentLabel,
   clients,
   dailyPlans,
@@ -377,6 +381,18 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
             >
               <Edit3 className="w-3.5 h-3.5" />
               {progress.isExpired ? 'Yangi Mahsulot Rejasi' : 'Rejani Tahrirlash'}
+            </button>
+          )}
+
+          {userRole === 'admin' && onDeletePlan && (
+            <button
+              type="button"
+              onClick={onDeletePlan}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+              title="1 oylik mahsulot berish rejasini bazadan butunlay o'chirib yuborish"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>O&apos;chirish</span>
             </button>
           )}
         </div>

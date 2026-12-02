@@ -4270,8 +4270,9 @@ class StorageService {
         return [];
       }
       const parsedRaw = JSON.parse(data);
+      const deletedIds = getDeletedPlanIds();
       const parsed: MonthlyPlan[] = Array.isArray(parsedRaw)
-        ? parsedRaw.filter((p) => this.isValidMonthlyPlanObject(p))
+        ? parsedRaw.filter((p) => this.isValidMonthlyPlanObject(p) && !deletedIds.has(p.id))
         : [];
       const normalized = parsed.map((p) => {
         const isProductPlan = p.planType === 'product_delivery';
@@ -4310,8 +4311,9 @@ class StorageService {
 
   public saveMonthlyPlans(plans: MonthlyPlan[]): void {
     try {
+      const deletedIds = getDeletedPlanIds();
       const sanitized = Array.isArray(plans)
-        ? plans.filter((p) => this.isValidMonthlyPlanObject(p))
+        ? plans.filter((p) => this.isValidMonthlyPlanObject(p) && !deletedIds.has(p.id))
         : [];
       this.monthlyPlansCache = sanitized;
       localStorage.setItem(MONTHLY_PLANS_KEY, JSON.stringify(sanitized));
@@ -4319,6 +4321,18 @@ class StorageService {
     } catch (e) {
       console.error('Failed to save monthly plans:', e);
     }
+  }
+
+  // Permanently delete a 1-month debt collection or product delivery plan.
+  // Monthly plans are pure indicators — deleting one NEVER affects clients, debts, payments, or warehouse data.
+  public deleteMonthlyPlan(planId: string): MonthlyPlan | null {
+    if (!planId) return null;
+    const current = this.getMonthlyPlans();
+    const target = current.find((p) => p.id === planId) || null;
+    markPlanAsDeleted(planId);
+    const remaining = current.filter((p) => p.id !== planId);
+    this.saveMonthlyPlans(remaining);
+    return target;
   }
 
   public getAgentMonthlyPlanPermission(): AgentMonthlyPlanPermission {

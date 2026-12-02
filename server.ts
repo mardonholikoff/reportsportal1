@@ -434,6 +434,7 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
       if (id && typeof id === 'string') {
         delPlansSet.add(id);
         delete sharedState.dailyPlans[id];
+        delete sharedState.monthlyPlans[id];
       }
     }
   }
@@ -441,6 +442,13 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
   sharedState.deletedClientIds = Array.from(delClientsSet);
   sharedState.deletedWarehouseIds = Array.from(delWhSet);
   sharedState.deletedPlanIds = Array.from(delPlansSet);
+
+  // Purge any monthly plans marked as deleted
+  for (const mpId of Object.keys(sharedState.monthlyPlans)) {
+    if (delPlansSet.has(mpId)) {
+      delete sharedState.monthlyPlans[mpId];
+    }
+  }
 
   // Purge any plans belonging to deleted clients
   for (const [planId, plan] of Object.entries(sharedState.dailyPlans)) {
@@ -522,7 +530,7 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
 
   if (Array.isArray(payload.monthlyPlans)) {
     for (const mp of payload.monthlyPlans) {
-      if (!mp || !mp.id || isLegacyWipedRecord(mp.id)) continue;
+      if (!mp || !mp.id || delPlansSet.has(mp.id) || isLegacyWipedRecord(mp.id)) continue;
       if (mp.id === 'app_setting_agent_monthly_plan') continue;
       const existing = sharedState.monthlyPlans[mp.id];
       if (!existing) {
@@ -615,7 +623,11 @@ function serializeStateResponse() {
     ),
     monthlyPlans: Object.values(sharedState.monthlyPlans).filter(
       (m: any) =>
-        m && m.id && m.id !== 'app_setting_agent_monthly_plan' && !isLegacyWipedRecord(m.id)
+        m &&
+        m.id &&
+        m.id !== 'app_setting_agent_monthly_plan' &&
+        !delPlansSet.has(m.id) &&
+        !isLegacyWipedRecord(m.id)
     ),
     agentMonthlyPlanPermission: sharedState.agentMonthlyPlanPermission || {
       enabled: false,
