@@ -847,6 +847,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     endD?: string
   ): MonthlyProductDeliveryData[] => {
     const monthlyData: MonthlyProductDeliveryData[] = [];
+    const round2 = (n: number) => Math.round(n * 100) / 100;
 
     for (let m = 0; m < 12; m++) {
       monthlyData.push({
@@ -854,6 +855,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         monthName: MONTH_NAMES[m],
         onCredit: { itemsSummary: '', totalQuantity: 0, totalSum: 0 },
         paid: { itemsSummary: '', totalQuantity: 0, totalSum: 0 },
+        debtPaymentSum: 0,
       });
     }
 
@@ -866,43 +868,119 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
     const clientPlans = internalPlansByClientMap.get(client.id) || [];
     clientPlans.forEach((plan) => {
-      const timeStr = plan.completedAt || plan.createdAt;
-      if (!timeStr || !timeStr.startsWith(String(year)) || !isWithinFilterRange(timeStr)) return;
-
-      const mIdx = parseInt(timeStr.slice(5, 7), 10) - 1;
-      if (mIdx < 0 || mIdx > 11) return;
-
-      const actions = plan.actionsHistory && plan.actionsHistory.length > 0
-        ? plan.actionsHistory
-        : [
-            {
-              productsDelivered: plan.productsDelivered,
-              deliveryPayment: plan.deliveryPayment,
-            },
-          ];
+      const actions =
+        plan.actionsHistory && plan.actionsHistory.length > 0
+          ? plan.actionsHistory
+          : [
+              {
+                timestamp: plan.completedAt || plan.createdAt,
+                productsDelivered: plan.productsDelivered,
+                deliveryPayment: plan.deliveryPayment,
+                financialAction: plan.financialAction,
+              },
+            ];
 
       actions.forEach((act) => {
-        if (!act.productsDelivered || act.productsDelivered.length === 0) return;
+        const timeStr = act.timestamp || plan.completedAt || plan.createdAt;
+        if (!timeStr || !timeStr.startsWith(String(year)) || !isWithinFilterRange(timeStr)) return;
 
-        const payType = act.deliveryPayment?.paymentType || 'qarzga';
-        const isCredit = payType === 'qarzga';
-        const targetObj = isCredit ? monthlyData[mIdx].onCredit : monthlyData[mIdx].paid;
+        const mIdx = parseInt(timeStr.slice(5, 7), 10) - 1;
+        if (mIdx < 0 || mIdx > 11) return;
 
-        act.productsDelivered.forEach((p) => {
-          const qty = p.quantity || 0;
-          const sum = p.totalPrice || qty * (p.unitPrice || 0);
-          targetObj.totalQuantity += qty;
-          targetObj.totalSum += sum;
+        // 1. Mahsulot berish (qarzga yoki qarzsiz)
+        if (act.productsDelivered && act.productsDelivered.length > 0) {
+          const payType = act.deliveryPayment?.paymentType || 'qarzga';
+          const isCredit = payType === 'qarzga';
+          const targetObj = isCredit ? monthlyData[mIdx].onCredit : monthlyData[mIdx].paid;
 
-          const pDesc = `${p.name} (${qty} ${p.unit})`;
-          if (!targetObj.itemsSummary.includes(p.name)) {
-            targetObj.itemsSummary = targetObj.itemsSummary
-              ? `${targetObj.itemsSummary}, ${pDesc}`
-              : pDesc;
+          act.productsDelivered.forEach((p) => {
+            const qty = p.quantity || 0;
+            const sum = p.totalPrice || qty * (p.unitPrice || 0);
+            targetObj.totalQuantity += qty;
+            targetObj.totalSum += sum;
+
+            const pDesc = `${p.name} (${qty} ${p.unit})`;
+            if (!targetObj.itemsSummary.includes(p.name)) {
+              targetObj.itemsSummary = targetObj.itemsSummary
+                ? `${targetObj.itemsSummary}, ${pDesc}`
+                : pDesc;
+            }
+          });
+        }
+
+        // 2. Eski qarzdorlikni yopish uchun shunchaki to'lov (Section 2: financialAction)
+        if (act.financialAction && act.financialAction.amount > 0) {
+          monthlyData[mIdx].debtPaymentSum = round2(
+            (monthlyData[mIdx].debtPaymentSum || 0) + act.financialAction.amount
+          );
+        }
+
+        // 3. Mahsulot to'lovidan ortiqcha to'langan summa (eski qarzni yopishga ketgan qism)
+        if (
+          act.deliveryPayment &&
+          (act.deliveryPayment.paidAmount || 0) > 0 &&
+          (act.deliveryPayment.totalAmount || 0) > 0
+        ) {
+          const overpaid = Math.max(
+            0,
+            (act.deliveryPayment.paidAmount || 0) - (act.deliveryPayment.totalAmount || 0)
+          );
+          if (overpaid > 0) {
+            monthlyData[mIdx].debtPaymentSum = round2(
+              (monthlyData[mIdx].debtPaymentSum || 0) + overpaid
+            );
           }
-        });
+        }
       });
     });
+
+    // 4. Mustaqil kiritilgan eski qarz to'lovlari (QuickPaymentModal / client.logs)
+    if (client.logs && client.logs.length > 0) {
+      client.logs.forEach((l) => {
+        const logTimeStr = l.timestamp;
+        if (!logTimeStr || !logTimeStr.startsWith(String(year)) || !isWithinFilterRange(logTimeStr)) {
+          return;
+        }
+        const mIdx = parseInt(logTimeStr.slice(5, 7), 10) - 1;
+        if (mIdx < 0 || mIdx > 11) return;
+
+        const logId = String(l.id || '');
+        if (
+          l.type === 'visit_action' ||
+          l.type === 'product_added' ||
+          logId.endsWith('_fin') ||
+          l.purpose === 'product'
+        ) {
+          return;
+        }
+
+        const text = `${l.title || ''} ${l.details || ''}`.toLowerCase();
+        const isDebtAddition =
+          text.includes("qarz qo'shildi") ||
+          text.includes("qarzdorlik qo'shildi") ||
+          logId.endsWith('_whdebt');
+        if (isDebtAddition) return;
+
+        const isStandalonePayment =
+          l.type === 'payment' ||
+          Boolean(l.paymentMethodLabel) ||
+          Boolean(l.amountUzs && l.amountUzs > 0);
+        if (!isStandalonePayment) return;
+
+        const paidUsd =
+          l.amountChanged && l.amountChanged > 0
+            ? l.amountChanged
+            : l.amountUzs && l.amountUzs > 0 && l.exchangeRate && l.exchangeRate > 0
+            ? l.amountUzs / l.exchangeRate
+            : 0;
+
+        if (paidUsd > 0) {
+          monthlyData[mIdx].debtPaymentSum = round2(
+            (monthlyData[mIdx].debtPaymentSum || 0) + paidUsd
+          );
+        }
+      });
+    }
 
     if (client.products && client.products.length > 0) {
       const baseDate = client.createdAt || `${year}-01-01`;
@@ -939,22 +1017,26 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
   const filteredDeliveryClients = useMemo(() => {
     if (effectiveBlockView !== 'block3') return [];
+    const round2 = (n: number) => Math.round(n * 100) / 100;
     let list: ClientProductAnnualItem[] = internalClients.map((c) => {
       const months = computeClientProductDeliveries(c, delivYear, delivStartDate, delivEndDate);
       let totalDeliveredCreditSum = 0;
       let totalDeliveredPaidSum = 0;
+      let totalDebtPaymentSum = 0;
       let totalDeliveredPieces = 0;
 
       months.forEach((m) => {
         totalDeliveredCreditSum += m.onCredit.totalSum;
         totalDeliveredPaidSum += m.paid.totalSum;
+        totalDebtPaymentSum += m.debtPaymentSum || 0;
         totalDeliveredPieces += m.onCredit.totalQuantity + m.paid.totalQuantity;
       });
 
       return {
         client: c,
-        totalDeliveredCreditSum,
-        totalDeliveredPaidSum,
+        totalDeliveredCreditSum: round2(totalDeliveredCreditSum),
+        totalDeliveredPaidSum: round2(totalDeliveredPaidSum),
+        totalDebtPaymentSum: round2(totalDebtPaymentSum),
         totalDeliveredPieces,
         months,
       };
@@ -1041,21 +1123,36 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   }, [filteredDeliveryClients, block3PageSize, safeBlock3Page]);
 
   const delivStats = useMemo(() => {
+    const round2 = (n: number) => Math.round(n * 100) / 100;
     let grandPieces = 0;
     let grandCreditSum = 0;
     let grandPaidSum = 0;
+    let grandDebtPaymentSum = 0;
+    const monthlyCreditSums = new Array<number>(12).fill(0);
+    const monthlyPaidSums = new Array<number>(12).fill(0);
+    const monthlyDebtPaymentSums = new Array<number>(12).fill(0);
 
     filteredDeliveryClients.forEach((i) => {
       grandPieces += i.totalDeliveredPieces;
       grandCreditSum += i.totalDeliveredCreditSum;
       grandPaidSum += i.totalDeliveredPaidSum;
+      grandDebtPaymentSum += i.totalDebtPaymentSum || 0;
+      i.months.forEach((m, idx) => {
+        monthlyCreditSums[idx] += m.onCredit.totalSum;
+        monthlyPaidSums[idx] += m.paid.totalSum;
+        monthlyDebtPaymentSums[idx] += m.debtPaymentSum || 0;
+      });
     });
 
     return {
       totalClients: filteredDeliveryClients.length,
       grandPieces,
-      grandCreditSum,
-      grandPaidSum,
+      grandCreditSum: round2(grandCreditSum),
+      grandPaidSum: round2(grandPaidSum),
+      grandDebtPaymentSum: round2(grandDebtPaymentSum),
+      monthlyCreditSums: monthlyCreditSums.map(round2),
+      monthlyPaidSums: monthlyPaidSums.map(round2),
+      monthlyDebtPaymentSums: monthlyDebtPaymentSums.map(round2),
     };
   }, [filteredDeliveryClients]);
 
@@ -1885,9 +1982,14 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const [b5Search, setB5Search] = useState<string>('');
   const deferredB5Search = useDeferredValue(b5Search);
   const [isExportingB5, setIsExportingB5] = useState<boolean>(false);
+  const [b5ViewMode, setB5ViewMode] = useState<'grouped' | 'flat'>('grouped');
+  const [b5ExpandedMonths, setB5ExpandedMonths] = useState<Record<string, boolean>>({});
+  const [b5ExpandedDays, setB5ExpandedDays] = useState<Record<string, boolean>>({});
 
   const handleB5DatePresetChange = (preset: 'all' | 'today' | 'yesterday' | 'last7' | 'thisMonth' | 'custom') => {
     setB5DatePreset(preset);
+    setB5ExpandedMonths({});
+    setB5ExpandedDays({});
     const now = new Date();
     const todayStr = now.toISOString().slice(0, 10);
     if (preset === 'all') {
@@ -1918,6 +2020,123 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const allUzsConversionItems = useMemo<UzsConversionAnalyticsItem[]>(() => {
     if (effectiveBlockView !== 'block5') return [];
     const items: UzsConversionAnalyticsItem[] = [];
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+
+    const pushSplitItems = (
+      splits: Array<{
+        method?: string;
+        methodLabel?: string;
+        amount?: number;
+        amountUzs?: number;
+        exchangeRate?: number;
+      }>,
+      base: {
+        idPrefix: string;
+        timestamp: string;
+        dateStr: string;
+        clientId: string;
+        clientName: string;
+        clientPhone: string;
+        purpose: 'payment' | 'product';
+        purposeLabel: string;
+        fallbackMethodLabel: string;
+        author: string;
+        note: string;
+        productsSummary?: string;
+      }
+    ) => {
+      const validSplits = splits.filter((sp) => sp && (sp.amount || 0) > 0);
+      if (validSplits.length === 0) return;
+
+      const convertedSplits = validSplits.filter((sp) => Boolean(sp.amountUzs && sp.amountUzs > 0));
+      const pureUsdSplits = validSplits.filter((sp) => !sp.amountUzs || sp.amountUzs <= 0);
+
+      // If 1 converted UZS split + 1+ pure USD splits exist in the same payment action,
+      // merge them into a single row so so'm, pure USD, and total USD are clearly displayed side-by-side.
+      if (convertedSplits.length === 1 && pureUsdSplits.length > 0) {
+        const conv = convertedSplits[0];
+        const convUsd = round2(conv.amount || 0);
+        const convUzs = Math.round(conv.amountUzs || 0);
+        const rate =
+          conv.exchangeRate && conv.exchangeRate > 0
+            ? conv.exchangeRate
+            : Math.round(convUzs / (conv.amount || 1));
+        const pureUsd = round2(pureUsdSplits.reduce((sum, sp) => sum + (sp.amount || 0), 0));
+        const convLabel = conv.methodLabel || base.fallbackMethodLabel;
+        const pureLabels = Array.from(
+          new Set(pureUsdSplits.map((sp) => (sp.methodLabel || 'Sof $').trim()))
+        ).join(', ');
+        const combinedLabel =
+          pureLabels.toLowerCase().includes('$') || pureLabels.toLowerCase().includes('dollar')
+            ? `${convLabel} + ${pureLabels}`
+            : `${convLabel} + ${pureLabels} ($)`;
+
+        items.push({
+          id: `${base.idPrefix}_mixed`,
+          timestamp: base.timestamp,
+          dateStr: base.dateStr,
+          clientId: base.clientId,
+          clientName: base.clientName,
+          clientPhone: base.clientPhone,
+          purpose: base.purpose,
+          purposeLabel: base.purposeLabel,
+          paymentMethod: conv.method || 'naqd',
+          paymentMethodLabel: combinedLabel,
+          isConverted: true,
+          amountUzs: convUzs,
+          exchangeRate: rate,
+          convertedUsd: convUsd,
+          directUsd: pureUsd,
+          amountUsd: round2(convUsd + pureUsd),
+          author: base.author,
+          note: base.note,
+          productsSummary: base.productsSummary,
+          methodBreakdowns: validSplits.map((sp) => {
+            const spConverted = Boolean(sp.amountUzs && sp.amountUzs > 0);
+            return {
+              method: sp.method || 'naqd',
+              methodLabel: sp.methodLabel || base.fallbackMethodLabel,
+              amountUzs: spConverted ? Math.round(sp.amountUzs || 0) : 0,
+              amountUsd: round2(sp.amount || 0),
+              isConverted: spConverted,
+            };
+          }),
+        });
+        return;
+      }
+
+      validSplits.forEach((sp, spIdx) => {
+        const isConverted = Boolean(sp.amountUzs && sp.amountUzs > 0);
+        const usd = round2(sp.amount || 0);
+        const uzs = isConverted ? Math.round(sp.amountUzs || 0) : 0;
+        const rate = isConverted
+          ? sp.exchangeRate && sp.exchangeRate > 0
+            ? sp.exchangeRate
+            : Math.round(uzs / (sp.amount || 1))
+          : 0;
+        items.push({
+          id: `${base.idPrefix}_${spIdx}`,
+          timestamp: base.timestamp,
+          dateStr: base.dateStr,
+          clientId: base.clientId,
+          clientName: base.clientName,
+          clientPhone: base.clientPhone,
+          purpose: base.purpose,
+          purposeLabel: base.purposeLabel,
+          paymentMethod: sp.method || 'naqd',
+          paymentMethodLabel: sp.methodLabel || base.fallbackMethodLabel,
+          isConverted,
+          amountUzs: uzs,
+          exchangeRate: rate,
+          convertedUsd: isConverted ? usd : 0,
+          directUsd: isConverted ? 0 : usd,
+          amountUsd: usd,
+          author: base.author,
+          note: base.note,
+          productsSummary: base.productsSummary,
+        });
+      });
+    };
 
     // 1. From DailyPlans (actionsHistory & top-level fields)
     internalPlans.forEach((plan) => {
@@ -1954,36 +2173,22 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           const splits = fin.splits;
 
           if (splits && splits.length > 0) {
-            splits.forEach((sp, spIdx) => {
-              if (sp && sp.amount > 0) {
-                const isConverted = Boolean(sp.amountUzs && sp.amountUzs > 0);
-                const rate = isConverted
-                  ? sp.exchangeRate && sp.exchangeRate > 0
-                    ? sp.exchangeRate
-                    : Math.round((sp.amountUzs || 0) / sp.amount)
-                  : 0;
-                items.push({
-                  id: `plan_fin_sp_${plan.id}_${actIdx}_${spIdx}`,
-                  timestamp: ts,
-                  dateStr,
-                  clientId: plan.clientId,
-                  clientName,
-                  clientPhone,
-                  purpose: 'payment',
-                  purposeLabel: "Shunchaki to'lov",
-                  paymentMethod: sp.method || 'naqd',
-                  paymentMethodLabel: sp.methodLabel || "To'lov",
-                  isConverted,
-                  amountUzs: isConverted ? Math.round(sp.amountUzs || 0) : 0,
-                  exchangeRate: rate,
-                  amountUsd: Math.round(sp.amount * 100) / 100,
-                  author,
-                  note: fin.note || act.reportNote || '',
-                });
-              }
+            pushSplitItems(splits, {
+              idPrefix: `plan_fin_sp_${plan.id}_${actIdx}`,
+              timestamp: ts,
+              dateStr,
+              clientId: plan.clientId,
+              clientName,
+              clientPhone,
+              purpose: 'payment',
+              purposeLabel: "Shunchaki to'lov",
+              fallbackMethodLabel: "To'lov",
+              author,
+              note: fin.note || act.reportNote || '',
             });
           } else {
             const isConverted = Boolean(fin.amountUzs && fin.amountUzs > 0);
+            const usd = round2(fin.amount);
             const rate = isConverted
               ? fin.exchangeRate && fin.exchangeRate > 0
                 ? fin.exchangeRate
@@ -2003,7 +2208,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               isConverted,
               amountUzs: isConverted ? Math.round(fin.amountUzs || 0) : 0,
               exchangeRate: rate,
-              amountUsd: Math.round(fin.amount * 100) / 100,
+              convertedUsd: isConverted ? usd : 0,
+              directUsd: isConverted ? 0 : usd,
+              amountUsd: usd,
               author,
               note: fin.note || act.reportNote || '',
             });
@@ -2018,37 +2225,23 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             .join(', ');
 
           if (dp.splits && dp.splits.length > 0) {
-            dp.splits.forEach((sp, spIdx) => {
-              if (sp && (sp.amount || 0) > 0) {
-                const isConverted = Boolean(sp.amountUzs && sp.amountUzs > 0);
-                const rate = isConverted
-                  ? sp.exchangeRate && sp.exchangeRate > 0
-                    ? sp.exchangeRate
-                    : Math.round((sp.amountUzs || 0) / (sp.amount || 1))
-                  : 0;
-                items.push({
-                  id: `plan_deliv_${plan.id}_${actIdx}_${spIdx}`,
-                  timestamp: ts,
-                  dateStr,
-                  clientId: plan.clientId,
-                  clientName,
-                  clientPhone,
-                  purpose: 'product',
-                  purposeLabel: 'Mahsulot uchun',
-                  paymentMethod: sp.method || 'naqd',
-                  paymentMethodLabel: sp.methodLabel || dp.paymentLabel || "Mahsulot to'lovi",
-                  isConverted,
-                  amountUzs: isConverted ? Math.round(sp.amountUzs || 0) : 0,
-                  exchangeRate: rate,
-                  amountUsd: Math.round((sp.amount || 0) * 100) / 100,
-                  author,
-                  note: act.reportNote || plan.reportNote || '',
-                  productsSummary: prodSummary,
-                });
-              }
+            pushSplitItems(dp.splits, {
+              idPrefix: `plan_deliv_${plan.id}_${actIdx}`,
+              timestamp: ts,
+              dateStr,
+              clientId: plan.clientId,
+              clientName,
+              clientPhone,
+              purpose: 'product',
+              purposeLabel: 'Mahsulot uchun',
+              fallbackMethodLabel: dp.paymentLabel || "Mahsulot to'lovi",
+              author,
+              note: act.reportNote || plan.reportNote || '',
+              productsSummary: prodSummary,
             });
           } else {
             const isConverted = Boolean(dp.paidAmountUzs && dp.paidAmountUzs > 0);
+            const usd = round2(dp.paidAmount);
             const rate = isConverted
               ? dp.exchangeRate && dp.exchangeRate > 0
                 ? dp.exchangeRate
@@ -2068,7 +2261,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               isConverted,
               amountUzs: isConverted ? Math.round(dp.paidAmountUzs || 0) : 0,
               exchangeRate: rate,
-              amountUsd: Math.round(dp.paidAmount * 100) / 100,
+              convertedUsd: isConverted ? usd : 0,
+              directUsd: isConverted ? 0 : usd,
+              amountUsd: usd,
               author,
               note: act.reportNote || plan.reportNote || '',
               productsSummary: prodSummary,
@@ -2104,9 +2299,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           : 0;
         const calcUsd =
           log.amountChanged && log.amountChanged > 0
-            ? Math.round(log.amountChanged * 100) / 100
+            ? round2(log.amountChanged)
             : isConverted && rate > 0
-            ? Math.round(((log.amountUzs || 0) / rate) * 100) / 100
+            ? round2((log.amountUzs || 0) / rate)
             : 0;
 
         if (calcUsd <= 0) return;
@@ -2136,6 +2331,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           isConverted,
           amountUzs: isConverted ? Math.round(log.amountUzs || 0) : 0,
           exchangeRate: rate,
+          convertedUsd: isConverted ? calcUsd : 0,
+          directUsd: isConverted ? 0 : calcUsd,
           amountUsd: calcUsd,
           author: log.author || 'adminc',
           note: log.details || log.title || '',
@@ -2170,8 +2367,16 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         if (assignedAtPayment !== b5AssignedAgentFilter) return false;
       }
       if (b5MethodFilter !== 'all') {
-        const mStr = `${item.paymentMethod} ${item.paymentMethodLabel}`.toLowerCase();
-        if (!mStr.includes(b5MethodFilter.toLowerCase())) return false;
+        const target = b5MethodFilter.toLowerCase();
+        if (item.methodBreakdowns && item.methodBreakdowns.length > 0) {
+          const matched = item.methodBreakdowns.some((bd) =>
+            `${bd.method} ${bd.methodLabel}`.toLowerCase().includes(target)
+          );
+          if (!matched) return false;
+        } else {
+          const mStr = `${item.paymentMethod} ${item.paymentMethodLabel}`.toLowerCase();
+          if (!mStr.includes(target)) return false;
+        }
       }
       if (deferredB5Search.trim()) {
         const q = deferredB5Search.toLowerCase().trim();
@@ -2218,7 +2423,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       };
       if (item.isConverted) {
         cur.hasConverted = true;
-      } else {
+      }
+      if (item.directUsd > 0) {
         cur.hasPureUsd = true;
       }
       statusByClient.set(item.clientId, cur);
@@ -2244,28 +2450,38 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       karta: { usd: 0, uzs: 0 },
     };
 
-    filteredB5Items.forEach((i) => {
-      if (i.isConverted) {
-        totalUzs += i.amountUzs;
-        convertedUsd += i.amountUsd;
-        const mStr = `${i.paymentMethod || ''} ${i.paymentMethodLabel || ''}`.toLowerCase();
-        if (mStr.includes('bank')) {
-          convertedByMethod.bank.usd += i.amountUsd;
-          convertedByMethod.bank.uzs += i.amountUzs;
-        } else if (mStr.includes('karta')) {
-          convertedByMethod.karta.usd += i.amountUsd;
-          convertedByMethod.karta.uzs += i.amountUzs;
-        } else if (mStr.includes('qr')) {
-          convertedByMethod.qr.usd += i.amountUsd;
-          convertedByMethod.qr.uzs += i.amountUzs;
-        } else {
-          convertedByMethod.naqd.usd += i.amountUsd;
-          convertedByMethod.naqd.uzs += i.amountUzs;
-        }
+    const addMethodConverted = (methodText: string, usd: number, uzs: number) => {
+      const mStr = methodText.toLowerCase();
+      if (mStr.includes('bank')) {
+        convertedByMethod.bank.usd += usd;
+        convertedByMethod.bank.uzs += uzs;
+      } else if (mStr.includes('karta')) {
+        convertedByMethod.karta.usd += usd;
+        convertedByMethod.karta.uzs += uzs;
+      } else if (mStr.includes('qr')) {
+        convertedByMethod.qr.usd += usd;
+        convertedByMethod.qr.uzs += uzs;
       } else {
-        nonConvertedUsd += i.amountUsd;
+        convertedByMethod.naqd.usd += usd;
+        convertedByMethod.naqd.uzs += uzs;
       }
+    };
+
+    filteredB5Items.forEach((i) => {
+      totalUzs += i.amountUzs;
+      convertedUsd += i.convertedUsd;
+      nonConvertedUsd += i.directUsd;
       totalUsd += i.amountUsd;
+
+      if (i.methodBreakdowns && i.methodBreakdowns.length > 0) {
+        i.methodBreakdowns.forEach((bd) => {
+          if (bd.isConverted) {
+            addMethodConverted(`${bd.method || ''} ${bd.methodLabel || ''}`, bd.amountUsd, bd.amountUzs);
+          }
+        });
+      } else if (i.isConverted) {
+        addMethodConverted(`${i.paymentMethod || ''} ${i.paymentMethodLabel || ''}`, i.convertedUsd, i.amountUzs);
+      }
     });
 
     const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -2286,6 +2502,199 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       avgRate,
     };
   }, [filteredB5Items]);
+
+  const b5GroupedByMonth = useMemo(() => {
+    const UZ_WEEKDAYS = [
+      'Yakshanba',
+      'Dushanba',
+      'Seshanba',
+      'Chorshanba',
+      'Payshanba',
+      'Juma',
+      'Shanba',
+    ];
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+
+    const formatMonthLabel = (monthKey: string): string => {
+      const parts = monthKey.split('-').map(Number);
+      if (parts.length === 2 && !Number.isNaN(parts[0]) && parts[1] >= 1 && parts[1] <= 12) {
+        return `${parts[0]}-yil ${MONTH_NAMES[parts[1] - 1]}`;
+      }
+      return "Noma'lum oy";
+    };
+
+    const formatDayMeta = (dateStr: string): { formatted: string; weekday: string } => {
+      const parts = dateStr.split('-').map(Number);
+      if (
+        parts.length === 3 &&
+        !parts.some(Number.isNaN) &&
+        parts[1] >= 1 &&
+        parts[1] <= 12 &&
+        parts[2] >= 1 &&
+        parts[2] <= 31
+      ) {
+        const [y, m, d] = parts;
+        const dt = new Date(y, m - 1, d);
+        const wd = Number.isNaN(dt.getTime()) ? '' : UZ_WEEKDAYS[dt.getDay()] || '';
+        return {
+          formatted: `${String(d).padStart(2, '0')}.${String(m).padStart(2, '0')}.${y}`,
+          weekday: wd,
+        };
+      }
+      return { formatted: dateStr || "Noma'lum sana", weekday: '' };
+    };
+
+    const monthMap = new Map<
+      string,
+      {
+        monthKey: string;
+        monthLabel: string;
+        totalUzs: number;
+        convertedUsd: number;
+        directUsd: number;
+        totalUsd: number;
+        count: number;
+        clientSet: Set<string>;
+        dayMap: Map<
+          string,
+          {
+            dateStr: string;
+            dayFormatted: string;
+            weekday: string;
+            totalUzs: number;
+            convertedUsd: number;
+            directUsd: number;
+            totalUsd: number;
+            count: number;
+            clientSet: Set<string>;
+            items: UzsConversionAnalyticsItem[];
+          }
+        >;
+      }
+    >();
+
+    filteredB5Items.forEach((item) => {
+      const dateStr = item.dateStr && item.dateStr.length >= 10 ? item.dateStr.slice(0, 10) : 'unknown';
+      const monthKey = dateStr !== 'unknown' ? dateStr.slice(0, 7) : 'unknown';
+
+      let mGroup = monthMap.get(monthKey);
+      if (!mGroup) {
+        mGroup = {
+          monthKey,
+          monthLabel: formatMonthLabel(monthKey),
+          totalUzs: 0,
+          convertedUsd: 0,
+          directUsd: 0,
+          totalUsd: 0,
+          count: 0,
+          clientSet: new Set<string>(),
+          dayMap: new Map(),
+        };
+        monthMap.set(monthKey, mGroup);
+      }
+
+      mGroup.totalUzs += item.amountUzs;
+      mGroup.convertedUsd += item.convertedUsd;
+      mGroup.directUsd += item.directUsd;
+      mGroup.totalUsd += item.amountUsd;
+      mGroup.count += 1;
+      mGroup.clientSet.add(item.clientId || item.clientName);
+
+      let dGroup = mGroup.dayMap.get(dateStr);
+      if (!dGroup) {
+        const meta = formatDayMeta(dateStr);
+        dGroup = {
+          dateStr,
+          dayFormatted: meta.formatted,
+          weekday: meta.weekday,
+          totalUzs: 0,
+          convertedUsd: 0,
+          directUsd: 0,
+          totalUsd: 0,
+          count: 0,
+          clientSet: new Set<string>(),
+          items: [],
+        };
+        mGroup.dayMap.set(dateStr, dGroup);
+      }
+
+      dGroup.totalUzs += item.amountUzs;
+      dGroup.convertedUsd += item.convertedUsd;
+      dGroup.directUsd += item.directUsd;
+      dGroup.totalUsd += item.amountUsd;
+      dGroup.count += 1;
+      dGroup.clientSet.add(item.clientId || item.clientName);
+      dGroup.items.push(item);
+    });
+
+    const isAsc = b5SortMode === 'date_asc';
+
+    return Array.from(monthMap.values())
+      .sort((a, b) => (isAsc ? a.monthKey.localeCompare(b.monthKey) : b.monthKey.localeCompare(a.monthKey)))
+      .map((m) => {
+        const days = Array.from(m.dayMap.values())
+          .sort((a, b) => (isAsc ? a.dateStr.localeCompare(b.dateStr) : b.dateStr.localeCompare(a.dateStr)))
+          .map((d) => ({
+            dateStr: d.dateStr,
+            dayFormatted: d.dayFormatted,
+            weekday: d.weekday,
+            totalUzs: d.totalUzs,
+            convertedUsd: round2(d.convertedUsd),
+            directUsd: round2(d.directUsd),
+            totalUsd: round2(d.totalUsd),
+            count: d.count,
+            uniqueClientsCount: d.clientSet.size,
+            hasConverted: d.totalUzs > 0 || d.convertedUsd > 0,
+            hasDirectUsd: d.directUsd > 0,
+            items: d.items,
+          }));
+
+        return {
+          monthKey: m.monthKey,
+          monthLabel: m.monthLabel,
+          totalUzs: m.totalUzs,
+          convertedUsd: round2(m.convertedUsd),
+          directUsd: round2(m.directUsd),
+          totalUsd: round2(m.totalUsd),
+          count: m.count,
+          uniqueClientsCount: m.clientSet.size,
+          hasConverted: m.totalUzs > 0 || m.convertedUsd > 0,
+          hasDirectUsd: m.directUsd > 0,
+          days,
+        };
+      });
+  }, [filteredB5Items, b5SortMode]);
+
+  const b5TotalDaysCount = useMemo(
+    () => b5GroupedByMonth.reduce((sum, m) => sum + m.days.length, 0),
+    [b5GroupedByMonth]
+  );
+
+  const toggleB5Month = (monthKey: string) => {
+    setB5ExpandedMonths((prev) => ({ ...prev, [monthKey]: !prev[monthKey] }));
+  };
+
+  const toggleB5Day = (dateStr: string) => {
+    setB5ExpandedDays((prev) => ({ ...prev, [dateStr]: !prev[dateStr] }));
+  };
+
+  const expandAllB5Groups = () => {
+    const mMap: Record<string, boolean> = {};
+    const dMap: Record<string, boolean> = {};
+    b5GroupedByMonth.forEach((m) => {
+      mMap[m.monthKey] = true;
+      m.days.forEach((d) => {
+        dMap[d.dateStr] = true;
+      });
+    });
+    setB5ExpandedMonths(mMap);
+    setB5ExpandedDays(dMap);
+  };
+
+  const collapseAllB5Groups = () => {
+    setB5ExpandedMonths({});
+    setB5ExpandedDays({});
+  };
 
   const handleExportB5Excel = async () => {
     try {
@@ -3786,6 +4195,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 </div>
               </div>
 
+              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-sky-400/25">
+                <div className="text-[10px] text-sky-300 uppercase font-semibold">Eski qarz to'lovi</div>
+                <div className="text-sm sm:text-base font-bold font-mono text-sky-300">
+                  {formatMoney(delivStats.grandDebtPaymentSum)}
+                </div>
+              </div>
+
               <button
                 type="button"
                 onClick={handleExportDeliveryExcel}
@@ -3808,7 +4224,12 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                   <th rowSpan={2} className="py-3 px-3 min-w-[110px] border-b border-rose-200">Telefon</th>
                   <th rowSpan={2} className="py-3 px-3 min-w-[130px] border-b border-rose-200">Hudud</th>
                   <th rowSpan={2} className="py-3 px-3 text-right bg-rose-100/90 text-rose-950 min-w-[130px] border-b border-rose-200">Jami qarzga</th>
-                  <th rowSpan={2} className="py-3 px-3 text-right bg-emerald-100/90 text-emerald-950 min-w-[130px] border-b border-rose-200">Jami qarzsiz</th>
+                  <th rowSpan={2} className="py-3 px-3 text-right bg-emerald-100/90 text-emerald-950 min-w-[155px] border-b border-rose-200">
+                    <div>Jami qarzsiz</div>
+                    <div className="text-[9px] font-semibold text-blue-800 normal-case tracking-normal">
+                      + Eski qarz to'lovi
+                    </div>
+                  </th>
                   {MONTH_NAMES.map((name) => (
                     <th key={name} colSpan={2} className="py-2 px-2.5 text-center border-l-2 border-b border-rose-200/90 bg-rose-100/60 text-neutral-900 font-bold">
                       {name} ({delivYear})
@@ -3818,8 +4239,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 <tr className="bg-rose-50/70 text-[10px] text-neutral-600 font-bold">
                   {MONTH_NAMES.map((name) => (
                     <React.Fragment key={name}>
-                      <th className="py-1 px-2 text-center border-l-2 border-rose-200/90 text-rose-800 bg-rose-50/90 min-w-[130px]">Qarzga berilgan</th>
-                      <th className="py-1 px-2 text-center border-l border-rose-100 text-emerald-800 bg-emerald-50/60 min-w-[130px]">Qarzsiz berilgan</th>
+                      <th className="py-1 px-2 text-center border-l-2 border-rose-200/90 text-rose-800 bg-rose-50/90 min-w-[135px]">Qarzga berilgan</th>
+                      <th className="py-1 px-2 text-center border-l border-rose-100 text-emerald-800 bg-emerald-50/60 min-w-[160px]">
+                        <div>Qarzsiz berilgan</div>
+                        <div className="text-[9px] font-semibold text-blue-700 normal-case">
+                          + Eski qarz to'lovi
+                        </div>
+                      </th>
                     </React.Fragment>
                   ))}
                 </tr>
@@ -3830,54 +4256,143 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     block3PageSize === 'all' ? index : (safeBlock3Page - 1) * block3PageSize + index;
                   const c = item.client;
                   const location = [c.region, c.district].filter(Boolean).join(', ') || c.address || '-';
+                  const itemDebtPay = item.totalDebtPaymentSum || 0;
                   return (
                     <tr key={c.id} className={index % 2 === 1 ? 'bg-neutral-50/40' : 'bg-white'}>
                       <td className="py-2.5 px-3 text-center font-mono text-neutral-400">{globalIndex + 1}</td>
                       <td className="py-2.5 px-3.5 font-bold text-neutral-900">{c.name}</td>
                       <td className="py-2.5 px-3 font-mono text-neutral-600">{c.phone}</td>
                       <td className="py-2.5 px-3 text-neutral-700 truncate max-w-[130px]">{location}</td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold bg-rose-50/40">
+                      <td className="py-2.5 px-3 text-right font-mono font-bold bg-rose-50/40 align-top">
                         {item.totalDeliveredCreditSum > 0 ? (
                           <span className="text-rose-700 font-extrabold">{formatMoney(item.totalDeliveredCreditSum)}</span>
                         ) : '-'}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold bg-emerald-50/40">
-                        {item.totalDeliveredPaidSum > 0 ? (
-                          <span className="text-emerald-700 font-extrabold">{formatMoney(item.totalDeliveredPaidSum)}</span>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold bg-emerald-50/40 align-top">
+                        {item.totalDeliveredPaidSum > 0 || itemDebtPay > 0 ? (
+                          <div className="space-y-1">
+                            {item.totalDeliveredPaidSum > 0 && (
+                              <div className="text-emerald-700 font-extrabold">
+                                {formatMoney(item.totalDeliveredPaidSum)}
+                              </div>
+                            )}
+                            {itemDebtPay > 0 && (
+                              <div
+                                className={`text-[10px] font-bold text-blue-700 ${
+                                  item.totalDeliveredPaidSum > 0 ? 'pt-1 border-t border-dashed border-emerald-200' : ''
+                                }`}
+                                title="Eski qarzdorlikni yopish uchun to'langan summa"
+                              >
+                                <span className="font-sans font-semibold text-blue-600 mr-1">Eski qarz:</span>
+                                <span className="font-mono font-extrabold">{formatMoney(itemDebtPay)}</span>
+                              </div>
+                            )}
+                          </div>
                         ) : '-'}
                       </td>
-                      {item.months.map((m) => (
-                        <React.Fragment key={m.month}>
-                          <td className="py-2.5 px-2 border-l-2 border-neutral-200 max-w-[160px] text-left">
-                            {m.onCredit.totalSum > 0 || m.onCredit.totalQuantity > 0 ? (
-                              <div>
-                                <div className="font-semibold text-[11px] text-neutral-900 truncate" title={m.onCredit.itemsSummary}>
-                                  {m.onCredit.itemsSummary}
+                      {item.months.map((m) => {
+                        const hasPaidProduct = m.paid.totalSum > 0 || m.paid.totalQuantity > 0;
+                        const mDebtPay = m.debtPaymentSum || 0;
+                        return (
+                          <React.Fragment key={m.month}>
+                            <td className="py-2.5 px-2 border-l-2 border-neutral-200 max-w-[165px] text-left align-top">
+                              {m.onCredit.totalSum > 0 || m.onCredit.totalQuantity > 0 ? (
+                                <div>
+                                  <div className="font-semibold text-[11px] text-neutral-900 truncate" title={m.onCredit.itemsSummary}>
+                                    {m.onCredit.itemsSummary}
+                                  </div>
+                                  <div className="font-mono font-extrabold text-[11px] text-rose-700 text-right">
+                                    {formatMoney(m.onCredit.totalSum)}
+                                  </div>
                                 </div>
-                                <div className="font-mono font-extrabold text-[11px] text-rose-700 text-right">
-                                  {formatMoney(m.onCredit.totalSum)}
+                              ) : '-'}
+                            </td>
+                            <td className="py-2.5 px-2 border-l border-neutral-150 max-w-[175px] text-left align-top">
+                              {hasPaidProduct || mDebtPay > 0 ? (
+                                <div className="space-y-1">
+                                  {hasPaidProduct && (
+                                    <div>
+                                      <div className="font-semibold text-[11px] text-neutral-900 truncate" title={m.paid.itemsSummary}>
+                                        {m.paid.itemsSummary}
+                                      </div>
+                                      <div className="font-mono font-extrabold text-[11px] text-emerald-700 text-right">
+                                        {formatMoney(m.paid.totalSum)}
+                                      </div>
+                                    </div>
+                                  )}
+                                  {mDebtPay > 0 && (
+                                    <div
+                                      className={`flex items-center justify-between gap-1.5 rounded-md bg-blue-50/80 border border-blue-200/70 px-1.5 py-0.5 ${
+                                        hasPaidProduct ? 'mt-1' : ''
+                                      }`}
+                                      title="Mahsulotga emas, eski qarzdorlikni yopish uchun to'langan summa"
+                                    >
+                                      <span className="text-[10px] font-semibold text-blue-700 shrink-0">
+                                        Eski qarzga:
+                                      </span>
+                                      <span className="font-mono font-extrabold text-[11px] text-blue-800">
+                                        {formatMoney(mDebtPay)}
+                                      </span>
+                                    </div>
+                                  )}
                                 </div>
-                              </div>
-                            ) : '-'}
-                          </td>
-                          <td className="py-2.5 px-2 border-l border-neutral-150 max-w-[160px] text-left">
-                            {m.paid.totalSum > 0 || m.paid.totalQuantity > 0 ? (
-                              <div>
-                                <div className="font-semibold text-[11px] text-neutral-900 truncate" title={m.paid.itemsSummary}>
-                                  {m.paid.itemsSummary}
-                                </div>
-                                <div className="font-mono font-extrabold text-[11px] text-emerald-700 text-right">
-                                  {formatMoney(m.paid.totalSum)}
-                                </div>
-                              </div>
-                            ) : '-'}
-                          </td>
-                        </React.Fragment>
-                      ))}
+                              ) : '-'}
+                            </td>
+                          </React.Fragment>
+                        );
+                      })}
                     </tr>
                   );
                 })}
               </tbody>
+              <tfoot className="bg-rose-50/95 border-t-2 border-rose-200 font-bold sticky bottom-0 z-10">
+                <tr>
+                  <td colSpan={4} className="py-2.5 px-3.5 text-right text-neutral-900 uppercase tracking-wider text-[11px]">
+                    JAMI:
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono font-extrabold text-rose-800 bg-rose-100/70 align-top">
+                    {delivStats.grandCreditSum > 0 ? formatMoney(delivStats.grandCreditSum) : '-'}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono font-extrabold bg-emerald-100/70 align-top">
+                    <div className="space-y-1">
+                      <div className="text-emerald-800">
+                        {delivStats.grandPaidSum > 0 ? formatMoney(delivStats.grandPaidSum) : '-'}
+                      </div>
+                      {delivStats.grandDebtPaymentSum > 0 && (
+                        <div className="text-[10px] text-blue-800 pt-1 border-t border-dashed border-emerald-300">
+                          <span className="font-sans font-semibold mr-1">Eski qarz:</span>
+                          {formatMoney(delivStats.grandDebtPaymentSum)}
+                        </div>
+                      )}
+                    </div>
+                  </td>
+                  {MONTH_NAMES.map((name, mIdx) => {
+                    const mCredit = delivStats.monthlyCreditSums[mIdx];
+                    const mPaid = delivStats.monthlyPaidSums[mIdx];
+                    const mDebtPay = delivStats.monthlyDebtPaymentSums[mIdx];
+                    return (
+                      <React.Fragment key={name}>
+                        <td className="py-2.5 px-2 text-right font-mono font-extrabold text-rose-800 border-l-2 border-rose-200/90 align-top">
+                          {mCredit > 0 ? formatMoney(mCredit) : '-'}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono font-extrabold border-l border-rose-100 align-top">
+                          {mPaid > 0 || mDebtPay > 0 ? (
+                            <div className="space-y-1">
+                              {mPaid > 0 && <div className="text-emerald-800">{formatMoney(mPaid)}</div>}
+                              {mDebtPay > 0 && (
+                                <div className="text-[10px] text-blue-800 bg-blue-50/90 border border-blue-200/80 rounded px-1.5 py-0.5 flex items-center justify-between gap-1">
+                                  <span className="font-sans font-semibold">Eski qarzga:</span>
+                                  <span>{formatMoney(mDebtPay)}</span>
+                                </div>
+                              )}
+                            </div>
+                          ) : '-'}
+                        </td>
+                      </React.Fragment>
+                    );
+                  })}
+                </tr>
+              </tfoot>
               </table>
             </StickyTableWrapper>
             {filteredDeliveryClients.length > 25 && (
@@ -5165,11 +5680,11 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           </div>
 
           {/* KPI Summary Cards: 1. So'm | 2. Dollar (Konvertatsiya bilan va Konvertatsiyasiz) */}
-          <div className="p-4 bg-amber-50/40 border-b border-amber-100 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="p-4 bg-amber-50/40 border-b border-amber-100 grid grid-cols-1 lg:grid-cols-[1fr_1.45fr] gap-3">
             <div className="p-3.5 rounded-2xl bg-white border border-amber-200/80 shadow-2xs flex flex-col justify-between">
               <div>
                 <div className="text-xs font-extrabold text-amber-900 uppercase">So'm</div>
-                <div className="text-lg sm:text-xl font-extrabold font-mono text-amber-800 mt-1">
+                <div className="text-lg sm:text-xl font-extrabold font-mono text-amber-800 mt-1 tabular-nums">
                   {new Intl.NumberFormat('uz-UZ').format(b5Stats.totalUzs)} so'm
                 </div>
               </div>
@@ -5181,52 +5696,72 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             <div className="p-3.5 rounded-2xl bg-white border border-emerald-200/80 shadow-2xs space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-extrabold text-emerald-900 uppercase">Dollar</div>
-                <div className="text-lg sm:text-xl font-extrabold font-mono text-emerald-800">
+                <div className="text-lg sm:text-xl font-extrabold font-mono text-emerald-800 tabular-nums">
                   {formatMoney(b5Stats.totalUsd)}
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1.5 border-t border-emerald-100 text-xs">
-                <div className="px-2.5 py-2 rounded-xl bg-amber-50/80 border border-amber-200/80 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-[1.75fr_1fr] gap-2 pt-1.5 border-t border-emerald-100 text-xs">
+                <div className="px-3 py-2 rounded-xl bg-amber-50/80 border border-amber-200/80 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-[10px] font-bold text-amber-900">
                       Konvertatsiya bilan (+):
                     </span>
-                    <span className="font-mono font-extrabold text-amber-950 text-xs sm:text-sm">
-                      {formatMoney(b5Stats.convertedUsd)}
+                    <span className="font-mono font-extrabold text-amber-950 text-xs sm:text-sm tabular-nums">
+                      {formatMoney(b5Stats.convertedUsd)}{' '}
+                      <span className="text-[10px] font-semibold text-amber-700">
+                        ({new Intl.NumberFormat('uz-UZ').format(b5Stats.totalUzs)} so'm)
+                      </span>
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-x-2.5 gap-y-1 pt-1 border-t border-amber-200/70 text-[10px]">
-                    <div className="flex items-center justify-between gap-1">
+                  <div className="grid grid-cols-1 gap-y-1 pt-1.5 border-t border-amber-200/70 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-neutral-600 font-semibold">Naqd:</span>
-                      <span className="font-mono font-bold text-amber-950">
-                        {formatMoney(b5Stats.convertedByMethod.naqd.usd)}
+                      <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
+                        {formatMoney(b5Stats.convertedByMethod.naqd.usd)}{' '}
+                        <span className="text-amber-700 font-semibold text-[10px]">
+                          ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.naqd.uzs)} so'm)
+                        </span>
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-neutral-600 font-semibold">Bank:</span>
-                      <span className="font-mono font-bold text-amber-950">
-                        {formatMoney(b5Stats.convertedByMethod.bank.usd)}
+                      <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
+                        {formatMoney(b5Stats.convertedByMethod.bank.usd)}{' '}
+                        <span className="text-amber-700 font-semibold text-[10px]">
+                          ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.bank.uzs)} so'm)
+                        </span>
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-neutral-600 font-semibold">QR:</span>
-                      <span className="font-mono font-bold text-amber-950">
-                        {formatMoney(b5Stats.convertedByMethod.qr.usd)}
+                      <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
+                        {formatMoney(b5Stats.convertedByMethod.qr.usd)}{' '}
+                        <span className="text-amber-700 font-semibold text-[10px]">
+                          ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.qr.uzs)} so'm)
+                        </span>
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-neutral-600 font-semibold">Karta:</span>
-                      <span className="font-mono font-bold text-amber-950">
-                        {formatMoney(b5Stats.convertedByMethod.karta.usd)}
+                      <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
+                        {formatMoney(b5Stats.convertedByMethod.karta.usd)}{' '}
+                        <span className="text-amber-700 font-semibold text-[10px]">
+                          ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.karta.uzs)} so'm)
+                        </span>
                       </span>
                     </div>
                   </div>
                 </div>
-                <div className="px-2.5 py-2 rounded-xl bg-neutral-50 border border-neutral-200 flex flex-col justify-between">
-                  <span className="text-[10px] font-bold text-neutral-600 block">
-                    Konvertatsiyasiz (-):
-                  </span>
-                  <span className="font-mono font-extrabold text-neutral-900 text-xs sm:text-sm mt-1">
+                <div className="px-3 py-2 rounded-xl bg-teal-50/70 border border-teal-200/80 flex flex-col justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold text-teal-900 block">
+                      Konvertatsiyasiz (-):
+                    </span>
+                    <span className="text-[10px] text-teal-700 block mt-0.5">
+                      Sof qabul qilingan dollar
+                    </span>
+                  </div>
+                  <span className="font-mono font-extrabold text-teal-950 text-sm sm:text-base mt-2 tabular-nums">
                     {formatMoney(b5Stats.nonConvertedUsd)}
                   </span>
                 </div>
@@ -5277,6 +5812,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     onChange={(e) => {
                       setB5StartDate(e.target.value);
                       setB5DatePreset('custom');
+                      setB5ExpandedMonths({});
+                      setB5ExpandedDays({});
                     }}
                     className="text-xs font-mono font-bold text-neutral-900 outline-none bg-transparent cursor-pointer"
                   />
@@ -5289,6 +5826,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     onChange={(e) => {
                       setB5EndDate(e.target.value);
                       setB5DatePreset('custom');
+                      setB5ExpandedMonths({});
+                      setB5ExpandedDays({});
                     }}
                     className="text-xs font-mono font-bold text-neutral-900 outline-none bg-transparent cursor-pointer"
                   />
@@ -5402,6 +5941,60 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             </div>
           </div>
 
+          {/* View Mode Switcher & Expand/Collapse Bar */}
+          {filteredB5Items.length > 0 && (
+            <div className="px-4 py-2.5 bg-white border-b border-amber-100 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[11px] font-bold text-neutral-600 mr-1">Ko'rinish:</span>
+                <button
+                  type="button"
+                  onClick={() => setB5ViewMode('grouped')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
+                    b5ViewMode === 'grouped'
+                      ? 'bg-amber-700 text-white border-amber-700 shadow-2xs'
+                      : 'bg-white text-neutral-700 border-neutral-200 hover:bg-amber-50'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Oy / Kun / Mijozlar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setB5ViewMode('flat')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    b5ViewMode === 'flat'
+                      ? 'bg-neutral-900 text-white border-neutral-900 shadow-2xs'
+                      : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-100'
+                  }`}
+                >
+                  Oddiy jadval ({filteredB5Items.length})
+                </button>
+              </div>
+
+              {b5ViewMode === 'grouped' && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[11px] font-semibold text-neutral-500">
+                    {b5GroupedByMonth.length} oy • {b5TotalDaysCount} kun • {filteredB5Items.length} ta to'lov
+                  </span>
+                  <button
+                    type="button"
+                    onClick={expandAllB5Groups}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 transition cursor-pointer"
+                  >
+                    Barchasini ochish
+                  </button>
+                  <button
+                    type="button"
+                    onClick={collapseAllB5Groups}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-neutral-100 hover:bg-neutral-200 text-neutral-700 border border-neutral-200 transition cursor-pointer"
+                  >
+                    Barchasini yopish
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Table */}
           {filteredB5Items.length === 0 ? (
             <div className="p-10 text-center space-y-2">
@@ -5414,7 +6007,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             </div>
           ) : (
             <StickyTableWrapper>
-              <table className="w-full min-w-[1150px] text-left text-xs">
+              <table className="w-full min-w-[1320px] text-left text-xs">
                 <thead className="bg-amber-50 border-b border-amber-200 text-neutral-800 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20">
                   <tr>
                     <th className="py-3 px-3 w-12 text-center">#</th>
@@ -5424,115 +6017,389 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     <th className="py-3 px-3 text-center">Konvertatsiya bo'lgan yoki yo'q</th>
                     <th className="py-3 px-3.5 text-right text-amber-950">Qabul qilingan so'm miqdori</th>
                     <th className="py-3 px-3 text-right text-neutral-800">Kurs</th>
-                    <th className="py-3 px-3.5 text-right text-emerald-950">Dollar qiymati</th>
+                    <th className="py-3 px-3.5 text-right text-teal-950 bg-teal-50/70">
+                      <div>Qabul qilingan dollar miqdori</div>
+                      <div className="text-[9px] font-semibold text-teal-700 normal-case tracking-normal">
+                        (konvertatsiyasiz)
+                      </div>
+                    </th>
+                    <th className="py-3 px-3.5 text-right text-emerald-950">Jami dollar qiymati</th>
                     <th className="py-3 px-3 text-center">Kim qo'shgani</th>
                     <th className="py-3 px-3">Izoh / Mahsulotlar</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-150">
-                  {filteredB5Items.map((item, idx) => (
-                    <tr
-                      key={item.id}
-                      className={
-                        idx % 2 === 1
-                          ? 'bg-neutral-50/50 hover:bg-amber-50/30'
-                          : 'bg-white hover:bg-amber-50/30'
-                      }
-                    >
-                      <td className="py-3 px-3 text-center font-mono font-bold text-neutral-500">
-                        {idx + 1}
-                      </td>
-                      <td className="py-3 px-3">
-                        <div className="font-bold text-neutral-900">{item.clientName}</div>
-                        <div className="text-[11px] text-neutral-500 font-mono flex items-center gap-2 mt-0.5">
-                          <span>{formatDate(item.timestamp)}</span>
-                          {item.clientPhone && <span>• {item.clientPhone}</span>}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 text-center">
-                        {item.purpose === 'product' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 text-purple-800 border border-purple-200 font-bold text-[11px]">
-                            <ShoppingBag className="w-3 h-3" />
-                            <span>Mahsulot uchun</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[11px]">
-                            <Coins className="w-3 h-3" />
-                            <span>Shunchaki to'lov</span>
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 text-center">
-                        <span className="px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-800 font-semibold text-[11px]">
-                          {item.paymentMethodLabel}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-center">
-                        {mixedConversionClientIds.has(item.clientId) ? (
-                          <div className="inline-flex flex-col items-center gap-0.5">
-                            <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 font-mono font-black text-sm">
-                              +
-                            </span>
-                            <span className="text-[10px] font-bold text-emerald-800 whitespace-nowrap">
-                              (sof dollar ham bor)
-                            </span>
-                          </div>
-                        ) : item.isConverted ? (
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 font-mono font-black text-sm">
-                            +
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-neutral-100 text-neutral-600 border border-neutral-300 font-mono font-black text-sm">
-                            -
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-3.5 text-right font-mono font-extrabold text-amber-900 text-xs sm:text-sm">
-                        {item.isConverted
-                          ? `${new Intl.NumberFormat('uz-UZ').format(item.amountUzs)} so'm`
-                          : '-'}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-neutral-700">
-                        {item.isConverted
-                          ? `${new Intl.NumberFormat('uz-UZ').format(item.exchangeRate)} so'm`
-                          : '-'}
-                      </td>
-                      <td className="py-3 px-3.5 text-right font-mono font-extrabold text-emerald-800 bg-emerald-50/40 text-xs sm:text-sm">
-                        {formatMoney(item.amountUsd)}
-                      </td>
-                      <td className="py-3 px-3 text-center">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 text-rose-900 border border-rose-200 font-bold text-[11px]">
-                          @{item.author}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 max-w-[260px]">
-                        {item.productsSummary && (
-                          <div className="text-[11px] font-semibold text-purple-900 truncate" title={item.productsSummary}>
-                            Mahsulot: {item.productsSummary}
-                          </div>
-                        )}
-                        <div className="text-[11px] text-neutral-600 truncate" title={item.note}>
-                          {item.note || '-'}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {b5ViewMode === 'grouped'
+                    ? b5GroupedByMonth.map((month) => {
+                        const isMonthOpen = Boolean(b5ExpandedMonths[month.monthKey]);
+                        return (
+                          <React.Fragment key={month.monthKey}>
+                            {/* Level 1: Month Summary Row */}
+                            <tr
+                              onClick={() => toggleB5Month(month.monthKey)}
+                              className="bg-amber-100/75 hover:bg-amber-100 transition cursor-pointer select-none border-t border-amber-200"
+                            >
+                              <td className="py-3 px-3 text-center">
+                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-700 text-white shadow-2xs">
+                                  {isMonthOpen ? (
+                                    <ChevronDown className="w-4 h-4" />
+                                  ) : (
+                                    <ChevronRight className="w-4 h-4" />
+                                  )}
+                                </span>
+                              </td>
+                              <td colSpan={3} className="py-3 px-3">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <Calendar className="w-4 h-4 text-amber-800 shrink-0" />
+                                  <span className="text-sm font-extrabold text-amber-950">
+                                    {month.monthLabel}
+                                  </span>
+                                  <span className="text-[11px] font-bold text-amber-900 bg-white/80 border border-amber-300/80 px-2 py-0.5 rounded-lg">
+                                    {month.days.length} kun • {month.uniqueClientsCount} mijoz • {month.count} to'lov
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-3 px-3 text-center">
+                                {month.hasConverted && month.hasDirectUsd ? (
+                                  <div className="inline-flex flex-col items-center gap-0.5">
+                                    <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-200 text-amber-950 border border-amber-400 font-mono font-black text-sm">
+                                      +
+                                    </span>
+                                    <span className="text-[10px] font-bold text-emerald-900 whitespace-nowrap">
+                                      (sof dollar ham bor)
+                                    </span>
+                                  </div>
+                                ) : month.hasConverted ? (
+                                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-200 text-amber-950 border border-amber-400 font-mono font-black text-sm">
+                                    +
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-neutral-200 text-neutral-700 border border-neutral-300 font-mono font-black text-sm">
+                                    -
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-3.5 text-right font-mono font-extrabold text-amber-950 text-xs sm:text-sm tabular-nums">
+                                {month.totalUzs > 0
+                                  ? `${new Intl.NumberFormat('uz-UZ').format(month.totalUzs)} so'm`
+                                  : '-'}
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono font-bold text-neutral-500">
+                                -
+                              </td>
+                              <td className="py-3 px-3.5 text-right font-mono font-extrabold text-teal-950 bg-teal-100/60 text-xs sm:text-sm tabular-nums">
+                                {month.directUsd > 0 ? formatMoney(month.directUsd) : '-'}
+                              </td>
+                              <td className="py-3 px-3.5 text-right font-mono font-extrabold text-emerald-950 bg-emerald-100/70 text-xs sm:text-sm tabular-nums">
+                                {formatMoney(month.totalUsd)}
+                              </td>
+                              <td colSpan={2} className="py-3 px-3 text-right">
+                                <span className="text-[11px] font-bold text-amber-900">
+                                  Oy umumiysi • {isMonthOpen ? 'Yopish' : "Kunlarni ko'rish"}
+                                </span>
+                              </td>
+                            </tr>
+
+                            {/* Level 2: Day Summary Rows */}
+                            {isMonthOpen &&
+                              month.days.map((day) => {
+                                const isDayOpen = Boolean(b5ExpandedDays[day.dateStr]);
+                                return (
+                                  <React.Fragment key={day.dateStr}>
+                                    <tr
+                                      onClick={() => toggleB5Day(day.dateStr)}
+                                      className="bg-slate-50 hover:bg-slate-100 transition cursor-pointer select-none"
+                                    >
+                                      <td className="py-2.5 px-3 text-center border-l-4 border-l-amber-500">
+                                        <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-slate-700 text-white">
+                                          {isDayOpen ? (
+                                            <ChevronDown className="w-3.5 h-3.5" />
+                                          ) : (
+                                            <ChevronRight className="w-3.5 h-3.5" />
+                                          )}
+                                        </span>
+                                      </td>
+                                      <td colSpan={3} className="py-2.5 px-3 pl-5">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <span className="font-mono font-extrabold text-slate-900 text-xs sm:text-sm">
+                                            {day.dayFormatted}
+                                          </span>
+                                          {day.weekday && (
+                                            <span className="text-[11px] font-semibold text-slate-600">
+                                              ({day.weekday})
+                                            </span>
+                                          )}
+                                          <span className="text-[11px] font-bold text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded-lg">
+                                            {day.uniqueClientsCount} mijoz • {day.count} to'lov
+                                          </span>
+                                        </div>
+                                      </td>
+                                      <td className="py-2.5 px-3 text-center">
+                                        {day.hasConverted && day.hasDirectUsd ? (
+                                          <div className="inline-flex flex-col items-center gap-0.5">
+                                            <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 font-mono font-black text-sm">
+                                              +
+                                            </span>
+                                            <span className="text-[10px] font-bold text-emerald-800 whitespace-nowrap">
+                                              (sof dollar ham bor)
+                                            </span>
+                                          </div>
+                                        ) : day.hasConverted ? (
+                                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 font-mono font-black text-sm">
+                                            +
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-neutral-100 text-neutral-600 border border-neutral-300 font-mono font-black text-sm">
+                                            -
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-amber-900 text-xs sm:text-sm tabular-nums">
+                                        {day.totalUzs > 0
+                                          ? `${new Intl.NumberFormat('uz-UZ').format(day.totalUzs)} so'm`
+                                          : '-'}
+                                      </td>
+                                      <td className="py-2.5 px-3 text-right font-mono font-bold text-neutral-500">
+                                        -
+                                      </td>
+                                      <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-teal-900 bg-teal-50/70 text-xs sm:text-sm tabular-nums">
+                                        {day.directUsd > 0 ? formatMoney(day.directUsd) : '-'}
+                                      </td>
+                                      <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-emerald-900 bg-emerald-50/70 text-xs sm:text-sm tabular-nums">
+                                        {formatMoney(day.totalUsd)}
+                                      </td>
+                                      <td colSpan={2} className="py-2.5 px-3 text-right">
+                                        <span className="text-[11px] font-semibold text-slate-600">
+                                          Kun umumiysi • {isDayOpen ? 'Yopish' : "Mijozlarni ko'rish"}
+                                        </span>
+                                      </td>
+                                    </tr>
+
+                                    {/* Level 3: Individual Client Payment Rows */}
+                                    {isDayOpen &&
+                                      day.items.map((item, idx) => {
+                                        const hasMixed =
+                                          (item.isConverted && item.directUsd > 0) ||
+                                          (item.isConverted && mixedConversionClientIds.has(item.clientId));
+                                        return (
+                                          <tr
+                                            key={item.id}
+                                            className={
+                                              idx % 2 === 1
+                                                ? 'bg-neutral-50/50 hover:bg-amber-50/30'
+                                                : 'bg-white hover:bg-amber-50/30'
+                                            }
+                                          >
+                                            <td className="py-2.5 px-3 text-center font-mono font-bold text-neutral-400 border-l-4 border-l-slate-300">
+                                              {idx + 1}
+                                            </td>
+                                            <td className="py-2.5 px-3 pl-6">
+                                              <div className="font-bold text-neutral-900">{item.clientName}</div>
+                                              <div className="text-[11px] text-neutral-500 font-mono flex items-center gap-2 mt-0.5">
+                                                <span>{formatDate(item.timestamp)}</span>
+                                                {item.clientPhone && <span>• {item.clientPhone}</span>}
+                                              </div>
+                                            </td>
+                                            <td className="py-2.5 px-3 text-center">
+                                              {item.purpose === 'product' ? (
+                                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 text-purple-800 border border-purple-200 font-bold text-[11px]">
+                                                  <ShoppingBag className="w-3 h-3" />
+                                                  <span>Mahsulot uchun</span>
+                                                </span>
+                                              ) : (
+                                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[11px]">
+                                                  <Coins className="w-3 h-3" />
+                                                  <span>Shunchaki to'lov</span>
+                                                </span>
+                                              )}
+                                            </td>
+                                            <td className="py-2.5 px-3 text-center">
+                                              <span className="px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-800 font-semibold text-[11px]">
+                                                {item.paymentMethodLabel}
+                                              </span>
+                                            </td>
+                                            <td className="py-2.5 px-3 text-center">
+                                              {hasMixed ? (
+                                                <div className="inline-flex flex-col items-center gap-0.5">
+                                                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 font-mono font-black text-sm">
+                                                    +
+                                                  </span>
+                                                  <span className="text-[10px] font-bold text-emerald-800 whitespace-nowrap">
+                                                    (sof dollar ham bor)
+                                                  </span>
+                                                </div>
+                                              ) : item.isConverted ? (
+                                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 font-mono font-black text-sm">
+                                                  +
+                                                </span>
+                                              ) : (
+                                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-neutral-100 text-neutral-600 border border-neutral-300 font-mono font-black text-sm">
+                                                  -
+                                                </span>
+                                              )}
+                                            </td>
+                                            <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-amber-900 text-xs sm:text-sm tabular-nums">
+                                              {item.isConverted
+                                                ? `${new Intl.NumberFormat('uz-UZ').format(item.amountUzs)} so'm`
+                                                : '-'}
+                                            </td>
+                                            <td className="py-2.5 px-3 text-right font-mono font-bold text-neutral-700 tabular-nums">
+                                              {item.isConverted
+                                                ? `${new Intl.NumberFormat('uz-UZ').format(item.exchangeRate)} so'm`
+                                                : '-'}
+                                            </td>
+                                            <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-teal-900 bg-teal-50/40 text-xs sm:text-sm tabular-nums">
+                                              {item.directUsd > 0 ? formatMoney(item.directUsd) : '-'}
+                                            </td>
+                                            <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-emerald-800 bg-emerald-50/40 text-xs sm:text-sm tabular-nums">
+                                              {formatMoney(item.amountUsd)}
+                                            </td>
+                                            <td className="py-2.5 px-3 text-center">
+                                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 text-rose-900 border border-rose-200 font-bold text-[11px]">
+                                                @{item.author}
+                                              </span>
+                                            </td>
+                                            <td className="py-2.5 px-3 max-w-[260px]">
+                                              {item.productsSummary && (
+                                                <div
+                                                  className="text-[11px] font-semibold text-purple-900 truncate"
+                                                  title={item.productsSummary}
+                                                >
+                                                  Mahsulot: {item.productsSummary}
+                                                </div>
+                                              )}
+                                              <div className="text-[11px] text-neutral-600 truncate" title={item.note}>
+                                                {item.note || '-'}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
+                                  </React.Fragment>
+                                );
+                              })}
+                          </React.Fragment>
+                        );
+                      })
+                    : filteredB5Items.map((item, idx) => {
+                        const hasMixed =
+                          (item.isConverted && item.directUsd > 0) ||
+                          (item.isConverted && mixedConversionClientIds.has(item.clientId));
+                        return (
+                          <tr
+                            key={item.id}
+                            className={
+                              idx % 2 === 1
+                                ? 'bg-neutral-50/50 hover:bg-amber-50/30'
+                                : 'bg-white hover:bg-amber-50/30'
+                            }
+                          >
+                            <td className="py-3 px-3 text-center font-mono font-bold text-neutral-500">
+                              {idx + 1}
+                            </td>
+                            <td className="py-3 px-3">
+                              <div className="font-bold text-neutral-900">{item.clientName}</div>
+                              <div className="text-[11px] text-neutral-500 font-mono flex items-center gap-2 mt-0.5">
+                                <span>{formatDate(item.timestamp)}</span>
+                                {item.clientPhone && <span>• {item.clientPhone}</span>}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              {item.purpose === 'product' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 text-purple-800 border border-purple-200 font-bold text-[11px]">
+                                  <ShoppingBag className="w-3 h-3" />
+                                  <span>Mahsulot uchun</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[11px]">
+                                  <Coins className="w-3 h-3" />
+                                  <span>Shunchaki to'lov</span>
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              <span className="px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-800 font-semibold text-[11px]">
+                                {item.paymentMethodLabel}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              {hasMixed ? (
+                                <div className="inline-flex flex-col items-center gap-0.5">
+                                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 font-mono font-black text-sm">
+                                    +
+                                  </span>
+                                  <span className="text-[10px] font-bold text-emerald-800 whitespace-nowrap">
+                                    (sof dollar ham bor)
+                                  </span>
+                                </div>
+                              ) : item.isConverted ? (
+                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 font-mono font-black text-sm">
+                                  +
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-neutral-100 text-neutral-600 border border-neutral-300 font-mono font-black text-sm">
+                                  -
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3.5 text-right font-mono font-extrabold text-amber-900 text-xs sm:text-sm tabular-nums">
+                              {item.isConverted
+                                ? `${new Intl.NumberFormat('uz-UZ').format(item.amountUzs)} so'm`
+                                : '-'}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono font-bold text-neutral-700 tabular-nums">
+                              {item.isConverted
+                                ? `${new Intl.NumberFormat('uz-UZ').format(item.exchangeRate)} so'm`
+                                : '-'}
+                            </td>
+                            <td className="py-3 px-3.5 text-right font-mono font-extrabold text-teal-900 bg-teal-50/40 text-xs sm:text-sm tabular-nums">
+                              {item.directUsd > 0 ? formatMoney(item.directUsd) : '-'}
+                            </td>
+                            <td className="py-3 px-3.5 text-right font-mono font-extrabold text-emerald-800 bg-emerald-50/40 text-xs sm:text-sm tabular-nums">
+                              {formatMoney(item.amountUsd)}
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 text-rose-900 border border-rose-200 font-bold text-[11px]">
+                                @{item.author}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 max-w-[260px]">
+                              {item.productsSummary && (
+                                <div
+                                  className="text-[11px] font-semibold text-purple-900 truncate"
+                                  title={item.productsSummary}
+                                >
+                                  Mahsulot: {item.productsSummary}
+                                </div>
+                              )}
+                              <div className="text-[11px] text-neutral-600 truncate" title={item.note}>
+                                {item.note || '-'}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                 </tbody>
-                <tfoot className="bg-amber-50/90 border-t-2 border-amber-200 font-bold sticky bottom-0 z-10">
+                <tfoot className="bg-amber-50/95 border-t-2 border-amber-200 font-bold sticky bottom-0 z-10">
                   <tr>
                     <td colSpan={5} className="py-3 px-3.5 text-right text-neutral-900 uppercase tracking-wider text-[11px]">
                       JAMI:
                     </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-amber-950 font-extrabold">
+                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-amber-950 font-extrabold tabular-nums">
                       {new Intl.NumberFormat('uz-UZ').format(b5Stats.totalUzs)} so'm
                     </td>
                     <td className="py-3 px-3 text-right font-mono text-[11px] text-neutral-700">
                       -
                     </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-emerald-950 font-extrabold bg-emerald-100/90">
+                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-teal-950 font-extrabold bg-teal-100/90 tabular-nums">
+                      {formatMoney(b5Stats.nonConvertedUsd)}
+                    </td>
+                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-emerald-950 font-extrabold bg-emerald-100/90 tabular-nums">
                       {formatMoney(b5Stats.totalUsd)}
                     </td>
-                    <td colSpan={2} />
+                    <td colSpan={2} className="py-3 px-3 text-right text-[11px] font-semibold text-neutral-600">
+                      Konv: {formatMoney(b5Stats.convertedUsd)} • Sof: {formatMoney(b5Stats.nonConvertedUsd)}
+                    </td>
                   </tr>
                 </tfoot>
               </table>

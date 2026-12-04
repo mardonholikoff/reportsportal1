@@ -14,12 +14,14 @@ export interface MonthlyProductDeliveryData {
     totalQuantity: number;
     totalSum: number;
   };
+  debtPaymentSum?: number; // Mahsulotga emas, eski qarzdorlikni yopish uchun to'langan summa
 }
 
 export interface ClientProductAnnualItem {
   client: Client;
   totalDeliveredCreditSum: number;
   totalDeliveredPaidSum: number;
+  totalDebtPaymentSum?: number;
   totalDeliveredPieces: number;
   months: MonthlyProductDeliveryData[];
 }
@@ -45,6 +47,14 @@ export async function exportClientProductsAnnualToExcel(
     right: { style: 'thin', color: { argb: 'FF000000' } },
   };
 
+  const formatUsd = (val: number) => {
+    const rounded = Math.round(val * 100) / 100;
+    return `${new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: rounded % 1 === 0 ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(rounded)} USD`;
+  };
+
   const monthNames = [
     'Yanvar',
     'Fevral',
@@ -60,13 +70,13 @@ export async function exportClientProductsAnnualToExcel(
     'Dekabr',
   ];
 
-  // 6 base columns + 12 months * 2 sub-columns (Qarzga, Qarzsiz) = 30 total columns (A through AD)
-  const totalCols = 6 + 12 * 2;
+  // 7 base columns + 12 months * 2 sub-columns (Qarzga, Qarzsiz + Eski qarz to'lovi) = 31 total columns
+  const totalCols = 7 + 12 * 2;
 
   // 1. Header Title Row (Row 1)
   sheet.mergeCells(1, 1, 1, totalCols);
   const titleCell = sheet.getCell(1, 1);
-  titleCell.value = `MIJOZLARGA BERILGAN MAHSULOTLARNING ${year}-YIL HAR BIR OY UCHUN TAHLILI (QARZGA VA QARZSIZ)`;
+  titleCell.value = `MIJOZLARGA BERILGAN MAHSULOTLARNING ${year}-YIL HAR BIR OY UCHUN TAHLILI (QARZGA, QARZSIZ VA ESKI QARZ TO'LOVI)`;
   titleCell.font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
   titleCell.fill = {
     type: 'pattern',
@@ -98,12 +108,13 @@ export async function exportClientProductsAnnualToExcel(
   sheet.getColumn(4).width = 22; // Viloyat / Tuman
   sheet.getColumn(5).width = 20; // Jami Qarzga berilgan summa
   sheet.getColumn(6).width = 20; // Jami Qarzsiz berilgan summa
+  sheet.getColumn(7).width = 20; // Jami Eski qarz to'lovi
 
   for (let m = 0; m < 12; m++) {
-    const creditCol = 7 + m * 2;
-    const paidCol = 8 + m * 2;
+    const creditCol = 8 + m * 2;
+    const paidCol = 9 + m * 2;
     sheet.getColumn(creditCol).width = 22;
-    sheet.getColumn(paidCol).width = 22;
+    sheet.getColumn(paidCol).width = 26;
   }
 
   // 4. Two-Level Grouped Table Headers (Rows 3 & 4)
@@ -112,8 +123,9 @@ export async function exportClientProductsAnnualToExcel(
     { title: 'Mijoz nomi', col: 2 },
     { title: 'Telefon', col: 3 },
     { title: 'Viloyat / Tuman', col: 4 },
-    { title: 'Jami Qarzga berilgan (so‘m)', col: 5 },
-    { title: 'Jami Qarzsiz berilgan (so‘m)', col: 6 },
+    { title: 'Jami Qarzga berilgan (USD)', col: 5 },
+    { title: 'Jami Qarzsiz berilgan (USD)', col: 6 },
+    { title: "Jami Eski qarz to'lovi (USD)", col: 7 },
   ];
 
   baseHeaders.forEach((bh) => {
@@ -124,7 +136,7 @@ export async function exportClientProductsAnnualToExcel(
     cell.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: 'FF9F1239' }, // Rose-800
+      fgColor: { argb: bh.col === 7 ? 'FF1D4ED8' : 'FF9F1239' }, // Blue-700 for old debt payments, Rose-800 for others
     };
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     cell.border = blackBorder;
@@ -133,7 +145,7 @@ export async function exportClientProductsAnnualToExcel(
 
   // Months Top Header (Row 3, spanning 2 columns each)
   monthNames.forEach((mName, mIdx) => {
-    const startCol = 7 + mIdx * 2;
+    const startCol = 8 + mIdx * 2;
     const endCol = startCol + 1;
 
     sheet.mergeCells(3, startCol, 3, endCol);
@@ -149,7 +161,7 @@ export async function exportClientProductsAnnualToExcel(
     mCell.border = blackBorder;
     sheet.getCell(3, endCol).border = blackBorder;
 
-    // Sub-headers (Row 4: Qarzga & Qarzsiz)
+    // Sub-headers (Row 4: Qarzga & Qarzsiz + Eski qarz to'lovi)
     const creditHeaderCell = sheet.getCell(4, startCol);
     creditHeaderCell.value = 'Qarzga berilgan';
     creditHeaderCell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF991B1B' } };
@@ -162,50 +174,64 @@ export async function exportClientProductsAnnualToExcel(
     creditHeaderCell.border = blackBorder;
 
     const paidHeaderCell = sheet.getCell(4, endCol);
-    paidHeaderCell.value = 'Qarzsiz berilgan';
+    paidHeaderCell.value = "Qarzsiz berilgan\n(+ Eski qarz to'lovi)";
     paidHeaderCell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF166534' } };
     paidHeaderCell.fill = {
       type: 'pattern',
       pattern: 'solid',
       fgColor: { argb: 'FFDCFCE7' }, // Light green
     };
-    paidHeaderCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    paidHeaderCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     paidHeaderCell.border = blackBorder;
   });
 
   sheet.getRow(3).height = 24;
-  sheet.getRow(4).height = 20;
+  sheet.getRow(4).height = 28;
 
   // 5. Data Rows (Row 5+)
   let grandCreditSum = 0;
   let grandPaidSum = 0;
+  let grandDebtPaymentSum = 0;
   const grandMonthlyCreditSums = new Array(12).fill(0);
   const grandMonthlyPaidSums = new Array(12).fill(0);
+  const grandMonthlyDebtPaymentSums = new Array(12).fill(0);
 
   items.forEach((item, index) => {
     const rowNumber = 5 + index;
     const c = item.client;
+    const itemDebtPaySum = item.totalDebtPaymentSum || 0;
     grandCreditSum += item.totalDeliveredCreditSum;
     grandPaidSum += item.totalDeliveredPaidSum;
+    grandDebtPaymentSum += itemDebtPaySum;
 
     const locationStr = [c.region, c.district].filter(Boolean).join(', ') || c.address || '-';
 
+    let hasMultiLinePaidCell = false;
     const monthPairs: string[] = [];
     item.months.forEach((m, mIdx) => {
+      const mDebtPay = m.debtPaymentSum || 0;
       grandMonthlyCreditSums[mIdx] += m.onCredit.totalSum;
       grandMonthlyPaidSums[mIdx] += m.paid.totalSum;
+      grandMonthlyDebtPaymentSums[mIdx] += mDebtPay;
 
       // Format Qarzga cell content: items summary + sum
       let creditText = '-';
       if (m.onCredit.totalSum > 0 || m.onCredit.totalQuantity > 0) {
-        creditText = `${m.onCredit.itemsSummary ? m.onCredit.itemsSummary + ' ' : ''}(${m.onCredit.totalSum.toLocaleString()} so‘m)`;
+        creditText = `${m.onCredit.itemsSummary ? m.onCredit.itemsSummary + ' ' : ''}(${formatUsd(m.onCredit.totalSum)})`;
       }
 
-      // Format Qarzsiz cell content: items summary + sum
-      let paidText = '-';
+      // Format Qarzsiz cell content: items summary + sum, and underneath old debt payment if present
+      const paidLines: string[] = [];
       if (m.paid.totalSum > 0 || m.paid.totalQuantity > 0) {
-        paidText = `${m.paid.itemsSummary ? m.paid.itemsSummary + ' ' : ''}(${m.paid.totalSum.toLocaleString()} so‘m)`;
+        paidLines.push(
+          `${m.paid.itemsSummary ? m.paid.itemsSummary + ' ' : ''}(${formatUsd(m.paid.totalSum)})`
+        );
       }
+      if (mDebtPay > 0) {
+        paidLines.push(`Eski qarzga: ${formatUsd(mDebtPay)}`);
+      }
+      if (paidLines.length > 1) hasMultiLinePaidCell = true;
+      const paidText = paidLines.length > 0 ? paidLines.join('\n') : '-';
 
       monthPairs.push(creditText);
       monthPairs.push(paidText);
@@ -219,10 +245,11 @@ export async function exportClientProductsAnnualToExcel(
       locationStr,
       item.totalDeliveredCreditSum,
       item.totalDeliveredPaidSum,
+      itemDebtPaySum,
       ...monthPairs,
     ];
 
-    row.height = 24;
+    row.height = hasMultiLinePaidCell ? 34 : 24;
 
     for (let col = 1; col <= totalCols; col++) {
       const cell = row.getCell(col);
@@ -242,25 +269,35 @@ export async function exportClientProductsAnnualToExcel(
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
       } else if (col === 5) {
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
-        cell.numFmt = '#,##0';
+        cell.numFmt = '#,##0.00';
         if (item.totalDeliveredCreditSum > 0) {
           cell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FFDC2626' } };
         }
       } else if (col === 6) {
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
-        cell.numFmt = '#,##0';
+        cell.numFmt = '#,##0.00';
         if (item.totalDeliveredPaidSum > 0) {
           cell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF16A34A' } };
         }
-      } else if (col >= 7) {
+      } else if (col === 7) {
+        cell.alignment = { horizontal: 'right', vertical: 'middle' };
+        cell.numFmt = '#,##0.00';
+        if (itemDebtPaySum > 0) {
+          cell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF1D4ED8' } };
+        }
+      } else if (col >= 8) {
         cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
-        const isCreditCol = (col - 7) % 2 === 0;
-        if (cell.value && cell.value !== '-') {
+        const isCreditCol = (col - 8) % 2 === 0;
+        const valStr = String(cell.value ?? '');
+        if (valStr && valStr !== '-') {
+          const isOnlyDebtPay = !isCreditCol && valStr.startsWith('Eski qarzga:');
           cell.font = {
             name: 'Arial',
             size: 9,
             bold: true,
-            color: { argb: isCreditCol ? 'FFDC2626' : 'FF16A34A' },
+            color: {
+              argb: isCreditCol ? 'FFDC2626' : isOnlyDebtPay ? 'FF1D4ED8' : 'FF16A34A',
+            },
           };
         } else {
           cell.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -280,8 +317,12 @@ export async function exportClientProductsAnnualToExcel(
   for (let m = 0; m < 12; m++) {
     const cred = grandMonthlyCreditSums[m];
     const paid = grandMonthlyPaidSums[m];
-    monthlyTotals.push(cred > 0 ? `${cred.toLocaleString()} so‘m` : '-');
-    monthlyTotals.push(paid > 0 ? `${paid.toLocaleString()} so‘m` : '-');
+    const debtPay = grandMonthlyDebtPaymentSums[m];
+    monthlyTotals.push(cred > 0 ? formatUsd(cred) : '-');
+    const paidTotalLines: string[] = [];
+    if (paid > 0) paidTotalLines.push(formatUsd(paid));
+    if (debtPay > 0) paidTotalLines.push(`Eski qarzga: ${formatUsd(debtPay)}`);
+    monthlyTotals.push(paidTotalLines.length > 0 ? paidTotalLines.join('\n') : '-');
   }
 
   totalRow.values = [
@@ -291,9 +332,10 @@ export async function exportClientProductsAnnualToExcel(
     '',
     grandCreditSum,
     grandPaidSum,
+    grandDebtPaymentSum,
     ...monthlyTotals,
   ];
-  totalRow.height = 26;
+  totalRow.height = 34;
 
   sheet.mergeCells(totalRowNumber, 1, totalRowNumber, 4);
 
@@ -309,16 +351,18 @@ export async function exportClientProductsAnnualToExcel(
 
     if (col === 1) {
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
-    } else if (col === 5 || col === 6) {
+    } else if (col === 5 || col === 6 || col === 7) {
       cell.alignment = { horizontal: 'right', vertical: 'middle' };
-      cell.numFmt = '#,##0';
+      cell.numFmt = '#,##0.00';
       if (col === 5) {
         cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF991B1B' } };
       } else if (col === 6) {
         cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF166534' } };
+      } else if (col === 7) {
+        cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF1D4ED8' } };
       }
     } else {
-      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     }
   }
 

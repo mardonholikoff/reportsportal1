@@ -1,6 +1,14 @@
 import ExcelJS from 'exceljs';
 import { formatDate } from './format';
 
+export interface UzsConversionMethodBreakdown {
+  method: string;
+  methodLabel: string;
+  amountUzs: number;
+  amountUsd: number;
+  isConverted: boolean;
+}
+
 export interface UzsConversionAnalyticsItem {
   id: string;
   timestamp: string;
@@ -15,10 +23,13 @@ export interface UzsConversionAnalyticsItem {
   isConverted: boolean;
   amountUzs: number;
   exchangeRate: number;
-  amountUsd: number;
+  directUsd: number; // Konvertatsiyasiz (sof) qabul qilingan dollar miqdori
+  convertedUsd: number; // So'mdan konvertatsiya qilingan dollar miqdori
+  amountUsd: number; // Jami dollar qiymati (convertedUsd + directUsd)
   author: string;
   note: string;
   productsSummary?: string;
+  methodBreakdowns?: UzsConversionMethodBreakdown[];
 }
 
 export const exportUzsConversionsToExcel = async (
@@ -41,11 +52,15 @@ export const exportUzsConversionsToExcel = async (
     right: { style: 'thin', color: { argb: 'FF000000' } },
   };
 
+  const getDirectUsd = (i: UzsConversionAnalyticsItem) =>
+    typeof i.directUsd === 'number' ? i.directUsd : !i.isConverted ? i.amountUsd : 0;
+  const getConvertedUsd = (i: UzsConversionAnalyticsItem) =>
+    typeof i.convertedUsd === 'number' ? i.convertedUsd : i.isConverted ? i.amountUsd : 0;
+
   // Title Row
-  sheet.mergeCells('A1:K1');
+  sheet.mergeCells('A1:L1');
   const titleCell = sheet.getCell('A1');
-  titleCell.value =
-    "5-BLOK: TO'LOVLAR VA KONVERTATSIYA TAHLILI HISOBOTI";
+  titleCell.value = "5-BLOK: TO'LOVLAR VA KONVERTATSIYA TAHLILI HISOBOTI";
   titleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
   titleCell.fill = {
     type: 'pattern',
@@ -56,18 +71,14 @@ export const exportUzsConversionsToExcel = async (
   sheet.getRow(1).height = 28;
 
   // Subtitle Row
-  sheet.mergeCells('A2:K2');
+  sheet.mergeCells('A2:L2');
   const subCell = sheet.getCell('A2');
   const totalUzs = items.reduce((s, i) => s + (i.isConverted ? i.amountUzs : 0), 0);
   const totalUsd = Math.round(items.reduce((s, i) => s + i.amountUsd, 0) * 100) / 100;
   const convertedUsd =
-    Math.round(
-      items.reduce((s, i) => s + (i.isConverted ? i.amountUsd : 0), 0) * 100
-    ) / 100;
+    Math.round(items.reduce((s, i) => s + getConvertedUsd(i), 0) * 100) / 100;
   const nonConvertedUsd =
-    Math.round(
-      items.reduce((s, i) => s + (!i.isConverted ? i.amountUsd : 0), 0) * 100
-    ) / 100;
+    Math.round(items.reduce((s, i) => s + getDirectUsd(i), 0) * 100) / 100;
   subCell.value = `Davr: ${dateRangeLabel} | Yo'nalish: ${purposeFilterLabel} | So'm: ${new Intl.NumberFormat('uz-UZ').format(totalUzs)} so'm | Dollar: ${totalUsd.toLocaleString('uz-UZ')} USD (Konvertatsiya bilan: ${convertedUsd.toLocaleString('uz-UZ')} USD | Konvertatsiyasiz: ${nonConvertedUsd.toLocaleString('uz-UZ')} USD)`;
   subCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1F2937' } };
   subCell.fill = {
@@ -91,7 +102,8 @@ export const exportUzsConversionsToExcel = async (
     "Konvertatsiya bo'lgan yoki yo'q",
     "Qabul qilingan so'm miqdori",
     'Kurs',
-    'Dollar qiymati',
+    'Qabul qilingan dollar miqdori (konvertatsiyasiz)',
+    'Jami dollar qiymati',
     "Kim qo'shgan va Izoh",
   ];
 
@@ -103,12 +115,12 @@ export const exportUzsConversionsToExcel = async (
     cell.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: 'FFFDE68A' }, // Amber-200
+      fgColor: { argb: idx === 9 ? 'FFCCFBF1' : 'FFFDE68A' }, // Teal-100 for pure USD, Amber-200 for others
     };
     cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
     cell.border = thinBorder;
   });
-  headerRow.height = 28;
+  headerRow.height = 30;
 
   // Column widths
   sheet.columns = [
@@ -117,10 +129,11 @@ export const exportUzsConversionsToExcel = async (
     { key: 'clientName', width: 28 },
     { key: 'clientPhone', width: 16 },
     { key: 'purpose', width: 22 },
-    { key: 'method', width: 18 },
-    { key: 'isConverted', width: 20 },
+    { key: 'method', width: 22 },
+    { key: 'isConverted', width: 22 },
     { key: 'uzs', width: 22 },
     { key: 'rate', width: 15 },
+    { key: 'directUsd', width: 22 },
     { key: 'usd', width: 18 },
     { key: 'authorNote', width: 38 },
   ];
@@ -131,7 +144,7 @@ export const exportUzsConversionsToExcel = async (
     if (!it.clientId) return;
     const st = clientStatus.get(it.clientId) || { conv: false, pure: false };
     if (it.isConverted) st.conv = true;
-    else st.pure = true;
+    if (getDirectUsd(it) > 0) st.pure = true;
     clientStatus.set(it.clientId, st);
   });
   clientStatus.forEach((st, cid) => {
@@ -139,8 +152,11 @@ export const exportUzsConversionsToExcel = async (
   });
 
   items.forEach((item, index) => {
-    const isMixedClient = mixedClientIds.has(item.clientId);
-    const convText = isMixedClient
+    const directUsd = getDirectUsd(item);
+    const hasMixed =
+      (item.isConverted && directUsd > 0) ||
+      (item.isConverted && mixedClientIds.has(item.clientId));
+    const convText = hasMixed
       ? '+ (sof dollar ham bor)'
       : item.isConverted
       ? '+'
@@ -156,6 +172,7 @@ export const exportUzsConversionsToExcel = async (
       convText,
       item.isConverted ? item.amountUzs : '-',
       item.isConverted ? item.exchangeRate : '-',
+      directUsd > 0 ? directUsd : '-',
       item.amountUsd,
       `@${item.author}${item.productsSummary ? ` | Mahsulot: ${item.productsSummary}` : ''}${item.note ? ` | Izoh: ${item.note}` : ''}`,
     ]);
@@ -178,7 +195,7 @@ export const exportUzsConversionsToExcel = async (
             name: 'Calibri',
             size: 11,
             bold: true,
-            color: { argb: item.isConverted || isMixedClient ? 'FF065F46' : 'FF6B7280' },
+            color: { argb: item.isConverted || hasMixed ? 'FF065F46' : 'FF6B7280' },
           };
         }
       } else if (colNumber === 8 || colNumber === 9) {
@@ -191,6 +208,15 @@ export const exportUzsConversionsToExcel = async (
           cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF6B7280' } };
         }
       } else if (colNumber === 10) {
+        if (directUsd > 0) {
+          cell.alignment = { vertical: 'middle', horizontal: 'right' };
+          cell.numFmt = '#,##0.00';
+          cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F766E' } };
+        } else {
+          cell.alignment = { vertical: 'middle', horizontal: 'center' };
+          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF6B7280' } };
+        }
+      } else if (colNumber === 11) {
         cell.alignment = { vertical: 'middle', horizontal: 'right' };
         cell.numFmt = '#,##0.00';
         cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF065F46' } };
@@ -211,6 +237,7 @@ export const exportUzsConversionsToExcel = async (
     '',
     totalUzs,
     '-',
+    nonConvertedUsd,
     totalUsd,
     `Konvertatsiya bilan: ${convertedUsd} USD | Konvertatsiyasiz: ${nonConvertedUsd} USD`,
   ]);
@@ -226,7 +253,7 @@ export const exportUzsConversionsToExcel = async (
     if (colNumber === 8) {
       cell.alignment = { vertical: 'middle', horizontal: 'right' };
       cell.numFmt = '#,##0';
-    } else if (colNumber === 10) {
+    } else if (colNumber === 10 || colNumber === 11) {
       cell.alignment = { vertical: 'middle', horizontal: 'right' };
       cell.numFmt = '#,##0.00';
     } else {
