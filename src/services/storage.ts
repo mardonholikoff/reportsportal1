@@ -4310,17 +4310,30 @@ class StorageService {
   }
 
   public saveMonthlyPlans(plans: MonthlyPlan[]): void {
+    const deletedIds = getDeletedPlanIds();
+    const sanitized = Array.isArray(plans)
+      ? plans.filter((p) => this.isValidMonthlyPlanObject(p) && !deletedIds.has(p.id))
+      : [];
+    this.monthlyPlansCache = sanitized;
+    const serialized = JSON.stringify(sanitized);
     try {
-      const deletedIds = getDeletedPlanIds();
-      const sanitized = Array.isArray(plans)
-        ? plans.filter((p) => this.isValidMonthlyPlanObject(p) && !deletedIds.has(p.id))
-        : [];
-      this.monthlyPlansCache = sanitized;
-      localStorage.setItem(MONTHLY_PLANS_KEY, JSON.stringify(sanitized));
-      this.notify();
+      localStorage.setItem(MONTHLY_PLANS_KEY, serialized);
     } catch (e) {
-      console.error('Failed to save monthly plans:', e);
+      // Recover from localStorage 5MB quota exhaustion by trimming old cached system logs and retrying
+      try {
+        const rawLogs = localStorage.getItem('savdo_system_logs_v1');
+        if (rawLogs) {
+          const parsedLogs = JSON.parse(rawLogs);
+          if (Array.isArray(parsedLogs) && parsedLogs.length > 300) {
+            localStorage.setItem('savdo_system_logs_v1', JSON.stringify(parsedLogs.slice(0, 300)));
+          }
+        }
+        localStorage.setItem(MONTHLY_PLANS_KEY, serialized);
+      } catch (retryErr) {
+        console.error('Failed to save monthly plans:', e, retryErr);
+      }
     }
+    this.notify();
   }
 
   // Permanently delete a 1-month debt collection or product delivery plan.
@@ -4375,10 +4388,11 @@ class StorageService {
   public addMonthlyPlan(
     planData: Omit<MonthlyPlan, 'id' | 'createdAt'>
   ): MonthlyPlan {
+    const nowIso = new Date().toISOString();
     const plans = this.getMonthlyPlans();
     const updatedPlans = plans.map((p) => {
       if (p.status === 'active' && p.planType !== 'product_delivery') {
-        return { ...p, status: 'completed' as const };
+        return { ...p, status: 'completed' as const, updatedAt: nowIso };
       }
       return p;
     });
@@ -4409,8 +4423,11 @@ class StorageService {
       : [];
 
     cleanClientPlans.forEach((cp) => {
-      if (cp.clientId && !(cp.clientId in initialClientDebts) && cp.initialDebt > 0) {
-        initialClientDebts[cp.clientId] = cp.initialDebt;
+      if (cp.clientId && cp.initialDebt > 0) {
+        initialClientDebts[cp.clientId] = Math.max(
+          initialClientDebts[cp.clientId] || 0,
+          cp.initialDebt
+        );
       }
     });
 
@@ -4486,8 +4503,11 @@ class StorageService {
     };
     if (updates.clientPlans) {
       updates.clientPlans.forEach((cp) => {
-        if (cp.clientId && !(cp.clientId in updatedInitialDebts) && cp.initialDebt > 0) {
-          updatedInitialDebts[cp.clientId] = cp.initialDebt;
+        if (cp.clientId && cp.initialDebt > 0) {
+          updatedInitialDebts[cp.clientId] = Math.max(
+            updatedInitialDebts[cp.clientId] || 0,
+            cp.initialDebt
+          );
         }
       });
     }
@@ -4538,10 +4558,11 @@ class StorageService {
     createdBy: string;
     notes?: string;
   }): MonthlyPlan {
+    const nowIso = new Date().toISOString();
     const plans = this.getMonthlyPlans();
     const updatedPlans = plans.map((p) => {
       if (p.status === 'active' && p.planType === 'product_delivery') {
-        return { ...p, status: 'completed' as const };
+        return { ...p, status: 'completed' as const, updatedAt: nowIso };
       }
       return p;
     });
@@ -4659,45 +4680,63 @@ class StorageService {
     return updatedPlan;
   }
 
-  public calculateMonthlyProductPlanProgress(plan: MonthlyPlan) {
+  public calculateMonthlyProductPlanProgress(
+    plan: MonthlyPlan,
+    dateRange?: { startDate?: string; endDate?: string }
+  ) {
     const DAY_MS = 24 * 3600 * 1000;
     const todayYmd = new Date().toISOString().slice(0, 10);
     const defaultEndYmd = new Date(Date.now() + 30 * DAY_MS).toISOString().slice(0, 10);
-    const safeStartYmd = this.normalizeYmdDate(plan?.startDate, todayYmd);
-    const safeEndYmd = this.normalizeYmdDate(plan?.endDate, defaultEndYmd);
+    const safePlanStartYmd = this.normalizeYmdDate(plan?.startDate, todayYmd);
+    const rawPlanEndYmd = this.normalizeYmdDate(plan?.endDate, defaultEndYmd);
+    const safePlanEndYmd = rawPlanEndYmd >= safePlanStartYmd ? rawPlanEndYmd : safePlanStartYmd;
 
-    const startDateObj = new Date(safeStartYmd + 'T00:00:00');
-    const endDateObj = new Date(safeEndYmd + 'T23:59:59');
-    const startMs = Number.isFinite(startDateObj.getTime()) ? startDateObj.getTime() : Date.now();
+    const filterStartYmd = dateRange?.startDate
+      ? this.normalizeYmdDate(dateRange.startDate, safePlanStartYmd)
+      : safePlanStartYmd;
+    const rawFilterEndYmd = dateRange?.endDate
+      ? this.normalizeYmdDate(dateRange.endDate, safePlanEndYmd)
+      : safePlanEndYmd;
+    const filterEndYmd = rawFilterEndYmd >= filterStartYmd ? rawFilterEndYmd : filterStartYmd;
 
-    const d1EndDateStr = this.safeIsoDateFromMs(startMs + 9 * DAY_MS, safeStartYmd);
-    const d2StartDateStr = this.safeIsoDateFromMs(startMs + 10 * DAY_MS, safeStartYmd);
-    const d2EndDateStr = this.safeIsoDateFromMs(startMs + 19 * DAY_MS, safeEndYmd);
-    const d3StartDateStr = this.safeIsoDateFromMs(startMs + 20 * DAY_MS, safeEndYmd);
+    const planStartDateObj = new Date(safePlanStartYmd + 'T00:00:00');
+    const planEndDateObj = new Date(safePlanEndYmd + 'T23:59:59');
+    const startDateObj = new Date(filterStartYmd + 'T00:00:00');
+    const endDateObj = new Date(filterEndYmd + 'T23:59:59');
+    const planStartMs = Number.isFinite(planStartDateObj.getTime())
+      ? planStartDateObj.getTime()
+      : Date.now();
+    const planEndMs = Number.isFinite(planEndDateObj.getTime())
+      ? planEndDateObj.getTime()
+      : planStartMs + 30 * DAY_MS;
 
-    const d1EndMs = new Date(d1EndDateStr + 'T23:59:59').getTime();
-    const d2EndMs = new Date(d2EndDateStr + 'T23:59:59').getTime();
-
-    const getDecadeIndexForDate = (dt: Date): 0 | 1 | 2 => {
-      const ms = dt.getTime();
-      if (ms <= d1EndMs) return 0;
-      if (ms <= d2EndMs) return 1;
-      return 2;
-    };
+    const normProdName = (s: string) =>
+      String(s || '')
+        .toLowerCase()
+        .replace(/[`'’‘ʻʼ]/g, "'")
+        .replace(/[\[\]().,/-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 
     const clients = this.getClients();
     const clientsMap = this.clientsMapCache || new Map(clients.map((c) => [c.id, c]));
     const deletedIds = getDeletedClientIds();
-    const dailyPlans = this.getDailyPlans();
+    const dailyPlans = this.deduplicatePlansByClient(this.getDailyPlans()).uniquePlans;
+
+    // Strictly track ONLY clients included in this product plan (ignore non-plan clients)
+    const activeProductClientPlans = (plan.productClientPlans || []).filter(
+      (cp) => cp.clientId && !deletedIds.has(cp.clientId)
+    );
+    const plannedClientIdSet = new Set(activeProductClientPlans.map((cp) => cp.clientId));
+    const restrictToPlannedClients = plannedClientIdSet.size > 0;
 
     const perClientDeliveredMap = new Map<
       string,
       {
         totalDelivered: number;
         totalDeliveredQty: number;
-        byDecade: [number, number, number];
-        byDecadeQty: [number, number, number];
         deliveriesCount: number;
+        lastDeliveryDate: string;
         byPaymentMethod: Record<string, number>;
       }
     >();
@@ -4709,13 +4748,13 @@ class StorageService {
       unit: string;
       quantity: number;
       totalPrice: number;
-      decadeIdx: 0 | 1 | 2;
+      dateYmd: string;
+      timestamp: string;
+      paymentMethod: string;
     }> = [];
 
     let totalDeliveredOverall = 0;
     let totalDeliveredQtyOverall = 0;
-    const overallDeliveredByDecade: [number, number, number] = [0, 0, 0];
-    const overallDeliveredQtyByDecade: [number, number, number] = [0, 0, 0];
     let totalDeliveriesCount = 0;
 
     const recordDelivery = (
@@ -4733,30 +4772,28 @@ class StorageService {
       }>
     ) => {
       if ((val <= 0 && qty <= 0) || deletedIds.has(clientId)) return;
-      const decIdx = getDecadeIndexForDate(dt);
+      if (restrictToPlannedClients && !plannedClientIdSet.has(clientId)) return;
       const safeVal = Math.max(0, val);
       const safeQty = Math.max(0, qty);
+      const dateYmd = this.safeIsoDateFromMs(dt.getTime(), filterStartYmd);
+      const isoTs = Number.isFinite(dt.getTime()) ? dt.toISOString() : `${dateYmd}T12:00:00.000Z`;
       totalDeliveredOverall = Math.round((totalDeliveredOverall + safeVal) * 100) / 100;
       totalDeliveredQtyOverall = Math.round((totalDeliveredQtyOverall + safeQty) * 100) / 100;
-      overallDeliveredByDecade[decIdx] =
-        Math.round((overallDeliveredByDecade[decIdx] + safeVal) * 100) / 100;
-      overallDeliveredQtyByDecade[decIdx] =
-        Math.round((overallDeliveredQtyByDecade[decIdx] + safeQty) * 100) / 100;
       totalDeliveriesCount++;
 
       const cur = perClientDeliveredMap.get(clientId) || {
         totalDelivered: 0,
         totalDeliveredQty: 0,
-        byDecade: [0, 0, 0] as [number, number, number],
-        byDecadeQty: [0, 0, 0] as [number, number, number],
         deliveriesCount: 0,
+        lastDeliveryDate: '',
         byPaymentMethod: {},
       };
       cur.totalDelivered = Math.round((cur.totalDelivered + safeVal) * 100) / 100;
       cur.totalDeliveredQty = Math.round((cur.totalDeliveredQty + safeQty) * 100) / 100;
-      cur.byDecade[decIdx] = Math.round((cur.byDecade[decIdx] + safeVal) * 100) / 100;
-      cur.byDecadeQty[decIdx] = Math.round((cur.byDecadeQty[decIdx] + safeQty) * 100) / 100;
       cur.deliveriesCount += 1;
+      if (!cur.lastDeliveryDate || dateYmd > cur.lastDeliveryDate) {
+        cur.lastDeliveryDate = dateYmd;
+      }
       const methodKey = paymentMethod || 'qarzga';
       cur.byPaymentMethod[methodKey] =
         Math.round(((cur.byPaymentMethod[methodKey] || 0) + safeVal) * 100) / 100;
@@ -4771,23 +4808,27 @@ class StorageService {
           deliveredLineItems.push({
             clientId,
             clientName: cName,
-            warehouseId: it.warehouseId || '',
+            warehouseId: (it.warehouseId || '').trim(),
             productName: (it.name || 'Mahsulot').trim(),
             unit: (it.unit || 'dona').trim(),
             quantity: itQty,
             totalPrice: Math.round(itPrice * 100) / 100,
-            decadeIdx: decIdx,
+            dateYmd,
+            timestamp: isoTs,
+            paymentMethod: methodKey,
           });
         });
       }
     };
 
-    // 1. Track all product deliveries from daily plans (whether on debt/credit, cash, card, bank, or QR)
+    // 1. Track product deliveries from daily plans within [startDateObj, endDateObj] (only for planned clients)
     dailyPlans.forEach((dp) => {
       if (!dp.clientId || deletedIds.has(dp.clientId)) return;
+      if (restrictToPlannedClients && !plannedClientIdSet.has(dp.clientId)) return;
       if (dp.actionsHistory && dp.actionsHistory.length > 0) {
         dp.actionsHistory.forEach((act) => {
           const actTime = new Date(act.timestamp || dp.completedAt || dp.createdAt);
+          if (!Number.isFinite(actTime.getTime())) return;
           if (actTime >= startDateObj && actTime <= endDateObj) {
             if (act.productsDelivered && act.productsDelivered.length > 0) {
               const delivVal = act.productsDelivered.reduce(
@@ -4819,7 +4860,7 @@ class StorageService {
         });
       } else if (dp.completedAt && dp.productsDelivered && dp.productsDelivered.length > 0) {
         const compTime = new Date(dp.completedAt);
-        if (compTime >= startDateObj && compTime <= endDateObj) {
+        if (Number.isFinite(compTime.getTime()) && compTime >= startDateObj && compTime <= endDateObj) {
           const delivVal = dp.productsDelivered.reduce(
             (s, p) => s + (p.totalPrice || (p.quantity || 0) * (p.unitPrice || 0)),
             0
@@ -4848,13 +4889,14 @@ class StorageService {
       }
     });
 
-    // 2. Also track direct product additions on clients not originating from executeDailyPlanItem (_prod suffix)
+    // 2. Track direct product additions on planned clients not originating from executeDailyPlanItem (_prod suffix)
     clients.forEach((client) => {
       if (!client.id || deletedIds.has(client.id) || !Array.isArray(client.logs)) return;
+      if (restrictToPlannedClients && !plannedClientIdSet.has(client.id)) return;
       client.logs.forEach((log) => {
         if (log.type === 'product_added' && !String(log.id || '').endsWith('_prod')) {
           const logTime = new Date(log.timestamp);
-          if (logTime >= startDateObj && logTime <= endDateObj) {
+          if (Number.isFinite(logTime.getTime()) && logTime >= startDateObj && logTime <= endDateObj) {
             const val = Number(log.amountChanged) || 0;
             const qtyMatch = String(log.details || '').match(
               /(\d+(?:\.\d+)?)\s*(dona|ta|sht|qop|kg|litr|metr|upakovka|karobka|kanistr|bochka|korobka)/i
@@ -4879,253 +4921,7 @@ class StorageService {
     const calcPct = (delivered: number, target: number) =>
       target > 0 ? Math.min(100, Math.round(((delivered / target) * 100) * 10) / 10) : 0;
 
-    const clientPlanResults = (plan.productClientPlans || [])
-      .filter((cp) => cp.clientId && !deletedIds.has(cp.clientId))
-      .map((cp) => {
-        const cObj = clientsMap.get(cp.clientId);
-        const prog = perClientDeliveredMap.get(cp.clientId) || {
-          totalDelivered: 0,
-          totalDeliveredQty: 0,
-          byDecade: [0, 0, 0] as [number, number, number],
-          byDecadeQty: [0, 0, 0] as [number, number, number],
-          deliveriesCount: 0,
-          byPaymentMethod: {},
-        };
-
-        const hasNonEmptyDecades =
-          (Array.isArray(cp.decade1Products) && cp.decade1Products.length > 0) ||
-          (Array.isArray(cp.decade2Products) && cp.decade2Products.length > 0) ||
-          (Array.isArray(cp.decade3Products) && cp.decade3Products.length > 0);
-
-        const d1Prods = hasNonEmptyDecades ? cp.decade1Products || [] : [];
-        const d2Prods = hasNonEmptyDecades ? cp.decade2Products || [] : [];
-        const d3Prods = hasNonEmptyDecades ? cp.decade3Products || [] : [];
-
-        const mergedPlannedProducts = hasNonEmptyDecades
-          ? [...d1Prods, ...d2Prods, ...d3Prods]
-          : Array.isArray(cp.plannedProducts)
-            ? cp.plannedProducts
-            : [];
-
-        const sumProds = (arr: typeof mergedPlannedProducts) =>
-          Math.round(arr.reduce((s, p) => s + (Number(p.totalPrice) || 0), 0) * 100) / 100;
-        const sumQty = (arr: typeof mergedPlannedProducts) =>
-          Math.round(arr.reduce((s, p) => s + (Number(p.quantity) || 0), 0) * 100) / 100;
-
-        const d1Target = d1Prods.length > 0 ? sumProds(d1Prods) : Number(cp.decade1) || 0;
-        const d2Target = d2Prods.length > 0 ? sumProds(d2Prods) : Number(cp.decade2) || 0;
-        const d3Target = d3Prods.length > 0 ? sumProds(d3Prods) : Number(cp.decade3) || 0;
-
-        const d1TargetQty = sumQty(d1Prods);
-        const d2TargetQty = sumQty(d2Prods);
-        const d3TargetQty = sumQty(d3Prods);
-
-        const mergedSum = sumProds(mergedPlannedProducts);
-        const mergedQty = sumQty(mergedPlannedProducts);
-        const tTotal =
-          Math.round((mergedSum > 0 ? mergedSum : Number(cp.targetAmount) || 0) * 100) / 100;
-        const tTotalQty = mergedQty;
-        const dTotal = prog.totalDelivered;
-        const dTotalQty = prog.totalDeliveredQty;
-        const pctTotal = tTotalQty > 0 && tTotal <= 0 ? calcPct(dTotalQty, tTotalQty) : calcPct(dTotal, tTotal);
-
-        return {
-          clientId: cp.clientId,
-          clientName: cObj?.name || cp.clientName,
-          clientCode: cp.clientCode || cObj?.clientCode || cObj?.region || '',
-          clientPhone: cObj?.phone || cp.clientPhone,
-          targetAmount: tTotal,
-          deliveredAmount: dTotal,
-          remainingAmount: Math.max(0, Math.round((tTotal - dTotal) * 100) / 100),
-          targetQuantity: tTotalQty,
-          deliveredQuantity: dTotalQty,
-          remainingQuantity: Math.max(0, Math.round((tTotalQty - dTotalQty) * 100) / 100),
-          percentage: pctTotal,
-          deliveriesCount: prog.deliveriesCount,
-          byPaymentMethod: prog.byPaymentMethod,
-          plannedProducts: mergedPlannedProducts,
-          decade1: {
-            target: d1Target,
-            delivered: prog.byDecade[0],
-            targetQuantity: d1TargetQty,
-            deliveredQuantity: prog.byDecadeQty[0],
-            percentage:
-              d1TargetQty > 0 && d1Target <= 0
-                ? calcPct(prog.byDecadeQty[0], d1TargetQty)
-                : calcPct(prog.byDecade[0], d1Target),
-            products: d1Prods,
-          },
-          decade2: {
-            target: d2Target,
-            delivered: prog.byDecade[1],
-            targetQuantity: d2TargetQty,
-            deliveredQuantity: prog.byDecadeQty[1],
-            percentage:
-              d2TargetQty > 0 && d2Target <= 0
-                ? calcPct(prog.byDecadeQty[1], d2TargetQty)
-                : calcPct(prog.byDecade[1], d2Target),
-            products: d2Prods,
-          },
-          decade3: {
-            target: d3Target,
-            delivered: prog.byDecade[2],
-            targetQuantity: d3TargetQty,
-            deliveredQuantity: prog.byDecadeQty[2],
-            percentage:
-              d3TargetQty > 0 && d3Target <= 0
-                ? calcPct(prog.byDecadeQty[2], d3TargetQty)
-                : calcPct(prog.byDecade[2], d3Target),
-            products: d3Prods,
-          },
-        };
-      });
-
-    const sumClientTargets = clientPlanResults.reduce((s, c) => s + c.targetAmount, 0);
-    const sumClientDelivered = clientPlanResults.reduce((s, c) => s + c.deliveredAmount, 0);
-    const sumClientTargetQty = Math.round(clientPlanResults.reduce((s, c) => s + c.targetQuantity, 0) * 100) / 100;
-    const sumClientDeliveredQty = Math.round(clientPlanResults.reduce((s, c) => s + c.deliveredQuantity, 0) * 100) / 100;
-
-    const sumD1Target = Math.round(clientPlanResults.reduce((s, c) => s + c.decade1.target, 0) * 100) / 100;
-    const sumD2Target = Math.round(clientPlanResults.reduce((s, c) => s + c.decade2.target, 0) * 100) / 100;
-    const sumD3Target = Math.round(clientPlanResults.reduce((s, c) => s + c.decade3.target, 0) * 100) / 100;
-
-    const sumD1Deliv = Math.round(clientPlanResults.reduce((s, c) => s + c.decade1.delivered, 0) * 100) / 100;
-    const sumD2Deliv = Math.round(clientPlanResults.reduce((s, c) => s + c.decade2.delivered, 0) * 100) / 100;
-    const sumD3Deliv = Math.round(clientPlanResults.reduce((s, c) => s + c.decade3.delivered, 0) * 100) / 100;
-
-    const sumD1TargetQty = Math.round(clientPlanResults.reduce((s, c) => s + c.decade1.targetQuantity, 0) * 100) / 100;
-    const sumD2TargetQty = Math.round(clientPlanResults.reduce((s, c) => s + c.decade2.targetQuantity, 0) * 100) / 100;
-    const sumD3TargetQty = Math.round(clientPlanResults.reduce((s, c) => s + c.decade3.targetQuantity, 0) * 100) / 100;
-
-    const sumD1DelivQty = Math.round(clientPlanResults.reduce((s, c) => s + c.decade1.deliveredQuantity, 0) * 100) / 100;
-    const sumD2DelivQty = Math.round(clientPlanResults.reduce((s, c) => s + c.decade2.deliveredQuantity, 0) * 100) / 100;
-    const sumD3DelivQty = Math.round(clientPlanResults.reduce((s, c) => s + c.decade3.deliveredQuantity, 0) * 100) / 100;
-
-    const rawTarget =
-      sumClientTargets > 0 ? sumClientTargets : plan.targets?.[0]?.targetAmount || 0;
-    const targetRounded = Math.round(rawTarget * 100) / 100;
-    const effectiveDelivered =
-      clientPlanResults.length > 0
-        ? Math.max(sumClientDelivered, totalDeliveredOverall)
-        : totalDeliveredOverall;
-    const deliveredRounded = Math.round(effectiveDelivered * 100) / 100;
-    const effectiveDeliveredQty =
-      clientPlanResults.length > 0
-        ? Math.max(sumClientDeliveredQty, totalDeliveredQtyOverall)
-        : totalDeliveredQtyOverall;
-    const deliveredQtyRounded = Math.round(effectiveDeliveredQty * 100) / 100;
-    const remainingQtyRounded = Math.max(0, Math.round((sumClientTargetQty - deliveredQtyRounded) * 100) / 100);
-    const percentage =
-      sumClientTargetQty > 0 && targetRounded <= 0
-        ? calcPct(deliveredQtyRounded, sumClientTargetQty)
-        : calcPct(deliveredRounded, targetRounded);
-    const remainingAmount = Math.max(0, Math.round((targetRounded - deliveredRounded) * 100) / 100);
-
-    const targetResults = [
-      {
-        currency: 'USD',
-        targetAmount: targetRounded,
-        deliveredAmount: deliveredRounded,
-        percentage,
-        remainingAmount,
-        targetQuantity: sumClientTargetQty,
-        deliveredQuantity: deliveredQtyRounded,
-        remainingQuantity: remainingQtyRounded,
-      },
-    ];
-
-    const nowMs = Date.now();
-    const endMs = endDateObj.getTime();
-    const totalDays = Math.max(30, Math.round((endMs - startMs) / (1000 * 3600 * 24)));
-    const daysLeft = Math.max(0, Math.ceil((endMs - nowMs) / (1000 * 3600 * 24)));
-    const isExpired = endMs < nowMs;
-
-    const decTargets = [
-      sumD1Target > 0 ? sumD1Target : plan.decadeTargets?.decade1 || 0,
-      sumD2Target > 0 ? sumD2Target : plan.decadeTargets?.decade2 || 0,
-      sumD3Target > 0 ? sumD3Target : plan.decadeTargets?.decade3 || 0,
-    ];
-    const decDelivered = [
-      clientPlanResults.length > 0 ? Math.max(sumD1Deliv, overallDeliveredByDecade[0]) : overallDeliveredByDecade[0],
-      clientPlanResults.length > 0 ? Math.max(sumD2Deliv, overallDeliveredByDecade[1]) : overallDeliveredByDecade[1],
-      clientPlanResults.length > 0 ? Math.max(sumD3Deliv, overallDeliveredByDecade[2]) : overallDeliveredByDecade[2],
-    ];
-    const decTargetQtys = [sumD1TargetQty, sumD2TargetQty, sumD3TargetQty];
-    const decDeliveredQtys = [
-      clientPlanResults.length > 0
-        ? Math.max(sumD1DelivQty, overallDeliveredQtyByDecade[0])
-        : overallDeliveredQtyByDecade[0],
-      clientPlanResults.length > 0
-        ? Math.max(sumD2DelivQty, overallDeliveredQtyByDecade[1])
-        : overallDeliveredQtyByDecade[1],
-      clientPlanResults.length > 0
-        ? Math.max(sumD3DelivQty, overallDeliveredQtyByDecade[2])
-        : overallDeliveredQtyByDecade[2],
-    ];
-
-    const decadeResults = [
-      {
-        decadeNumber: 1 as const,
-        label: '1-chi 10 kunlik',
-        startDate: plan.startDate,
-        endDate: d1EndDateStr,
-        isCurrent: nowMs >= startMs && nowMs <= d1EndMs,
-        targetAmount: decTargets[0],
-        deliveredAmount: decDelivered[0],
-        remainingAmount: Math.max(0, Math.round((decTargets[0] - decDelivered[0]) * 100) / 100),
-        targetQuantity: decTargetQtys[0],
-        deliveredQuantity: decDeliveredQtys[0],
-        remainingQuantity: Math.max(0, Math.round((decTargetQtys[0] - decDeliveredQtys[0]) * 100) / 100),
-        percentage:
-          decTargetQtys[0] > 0 && decTargets[0] <= 0
-            ? calcPct(decDeliveredQtys[0], decTargetQtys[0])
-            : calcPct(decDelivered[0], decTargets[0]),
-      },
-      {
-        decadeNumber: 2 as const,
-        label: '2-chi 10 kunlik',
-        startDate: d2StartDateStr,
-        endDate: d2EndDateStr,
-        isCurrent: nowMs > d1EndMs && nowMs <= d2EndMs,
-        targetAmount: decTargets[1],
-        deliveredAmount: decDelivered[1],
-        remainingAmount: Math.max(0, Math.round((decTargets[1] - decDelivered[1]) * 100) / 100),
-        targetQuantity: decTargetQtys[1],
-        deliveredQuantity: decDeliveredQtys[1],
-        remainingQuantity: Math.max(0, Math.round((decTargetQtys[1] - decDeliveredQtys[1]) * 100) / 100),
-        percentage:
-          decTargetQtys[1] > 0 && decTargets[1] <= 0
-            ? calcPct(decDeliveredQtys[1], decTargetQtys[1])
-            : calcPct(decDelivered[1], decTargets[1]),
-      },
-      {
-        decadeNumber: 3 as const,
-        label: '3-chi 10 kunlik',
-        startDate: d3StartDateStr,
-        endDate: plan.endDate,
-        isCurrent: nowMs > d2EndMs && nowMs <= endMs,
-        targetAmount: decTargets[2],
-        deliveredAmount: decDelivered[2],
-        remainingAmount: Math.max(0, Math.round((decTargets[2] - decDelivered[2]) * 100) / 100),
-        targetQuantity: decTargetQtys[2],
-        deliveredQuantity: decDeliveredQtys[2],
-        remainingQuantity: Math.max(0, Math.round((decTargetQtys[2] - decDeliveredQtys[2]) * 100) / 100),
-        percentage:
-          decTargetQtys[2] > 0 && decTargets[2] <= 0
-            ? calcPct(decDeliveredQtys[2], decTargetQtys[2])
-            : calcPct(decDelivered[2], decTargets[2]),
-      },
-    ];
-
-    // 3. Item-level Planned vs Delivered Matching + Extra/Unplanned Delivered Products
-    const normProdName = (s: string) =>
-      String(s || '')
-        .toLowerCase()
-        .replace(/[`'’‘ʻʼ]/g, "'")
-        .replace(/[\[\]().,/-]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-
+    // 3. Build unified planned product catalog (matching both warehouseId and normalized name)
     const plannedAggMap = new Map<
       string,
       {
@@ -5141,8 +4937,21 @@ class StorageService {
       }
     >();
 
-    clientPlanResults.forEach((cr) => {
-      (cr.plannedProducts || []).forEach((pp) => {
+    const getMergedPlannedProductsForClient = (cp: (typeof activeProductClientPlans)[number]) => {
+      const hasNonEmptyDecades =
+        (Array.isArray(cp.decade1Products) && cp.decade1Products.length > 0) ||
+        (Array.isArray(cp.decade2Products) && cp.decade2Products.length > 0) ||
+        (Array.isArray(cp.decade3Products) && cp.decade3Products.length > 0);
+      return hasNonEmptyDecades
+        ? [...(cp.decade1Products || []), ...(cp.decade2Products || []), ...(cp.decade3Products || [])]
+        : Array.isArray(cp.plannedProducts)
+          ? cp.plannedProducts
+          : [];
+    };
+
+    activeProductClientPlans.forEach((cp) => {
+      const merged = getMergedPlannedProductsForClient(cp);
+      merged.forEach((pp) => {
         const wId = (pp.warehouseId || '').trim();
         const nNorm = normProdName(pp.productName);
         const key = wId ? `wh:${wId}` : `name:${nNorm}`;
@@ -5168,6 +4977,13 @@ class StorageService {
       });
     });
 
+    const plannedEntries = Array.from(plannedAggMap.values());
+
+    // Match delivered line items against planned products (both globally and per client)
+    const perClientDeliveredByProdKey = new Map<
+      string,
+      Record<string, { qty: number; amount: number }>
+    >();
     const unplannedAggMap = new Map<
       string,
       {
@@ -5181,11 +4997,34 @@ class StorageService {
       }
     >();
 
-    const plannedEntries = Array.from(plannedAggMap.values());
+    // Also build detailed deliveredClientsInPeriod map
+    const deliveredClientsDetailMap = new Map<
+      string,
+      {
+        clientId: string;
+        clientName: string;
+        clientCode: string;
+        clientPhone: string;
+        inPlan: boolean;
+        totalDeliveredQty: number;
+        totalDeliveredAmount: number;
+        deliveriesCount: number;
+        lastDeliveryDate: string;
+        items: Array<{
+          key: string;
+          productName: string;
+          unit: string;
+          quantity: number;
+          totalPrice: number;
+          dateYmd: string;
+          isPlannedProduct: boolean;
+          paymentMethod: string;
+        }>;
+      }
+    >();
 
     deliveredLineItems.forEach((dl) => {
       const dlNorm = normProdName(dl.productName);
-      // Try exact warehouseId match first, then normalized name match
       let matchedPlanned = dl.warehouseId
         ? plannedEntries.find((pe) => pe.warehouseId && pe.warehouseId === dl.warehouseId)
         : undefined;
@@ -5198,22 +5037,34 @@ class StorageService {
         );
       }
 
+      const resolvedKey = matchedPlanned
+        ? matchedPlanned.key
+        : dl.warehouseId
+          ? `wh:${dl.warehouseId}`
+          : `name:${dlNorm || dl.productName}`;
+
       if (matchedPlanned) {
         matchedPlanned.deliveredQty =
           Math.round((matchedPlanned.deliveredQty + dl.quantity) * 100) / 100;
         matchedPlanned.deliveredAmount =
           Math.round((matchedPlanned.deliveredAmount + dl.totalPrice) * 100) / 100;
+
+        const cProdMap = perClientDeliveredByProdKey.get(dl.clientId) || {};
+        const prev = cProdMap[matchedPlanned.key] || { qty: 0, amount: 0 };
+        prev.qty = Math.round((prev.qty + dl.quantity) * 100) / 100;
+        prev.amount = Math.round((prev.amount + dl.totalPrice) * 100) / 100;
+        cProdMap[matchedPlanned.key] = prev;
+        perClientDeliveredByProdKey.set(dl.clientId, cProdMap);
       } else {
-        const uKey = dl.warehouseId ? `wh:${dl.warehouseId}` : `name:${dlNorm || dl.productName}`;
-        const existingU = unplannedAggMap.get(uKey);
+        const existingU = unplannedAggMap.get(resolvedKey);
         if (existingU) {
           existingU.quantity = Math.round((existingU.quantity + dl.quantity) * 100) / 100;
           existingU.totalPrice = Math.round((existingU.totalPrice + dl.totalPrice) * 100) / 100;
           existingU.deliveriesCount += 1;
           existingU.clientNamesSet.add(dl.clientName);
         } else {
-          unplannedAggMap.set(uKey, {
-            key: uKey,
+          unplannedAggMap.set(resolvedKey, {
+            key: resolvedKey,
             productName: dl.productName,
             unit: dl.unit || 'dona',
             quantity: dl.quantity,
@@ -5223,12 +5074,133 @@ class StorageService {
           });
         }
       }
+
+      // Record into deliveredClientsDetailMap
+      const cObj = clientsMap.get(dl.clientId);
+      const existingClient = deliveredClientsDetailMap.get(dl.clientId) || {
+        clientId: dl.clientId,
+        clientName: cObj?.name || dl.clientName,
+        clientCode: cObj?.clientCode || cObj?.region || '',
+        clientPhone: cObj?.phone || '',
+        inPlan: plannedClientIdSet.has(dl.clientId),
+        totalDeliveredQty: 0,
+        totalDeliveredAmount: 0,
+        deliveriesCount: 0,
+        lastDeliveryDate: dl.dateYmd,
+        items: [],
+      };
+      existingClient.totalDeliveredQty =
+        Math.round((existingClient.totalDeliveredQty + dl.quantity) * 100) / 100;
+      existingClient.totalDeliveredAmount =
+        Math.round((existingClient.totalDeliveredAmount + dl.totalPrice) * 100) / 100;
+      existingClient.deliveriesCount += 1;
+      if (!existingClient.lastDeliveryDate || dl.dateYmd > existingClient.lastDeliveryDate) {
+        existingClient.lastDeliveryDate = dl.dateYmd;
+      }
+      existingClient.items.push({
+        key: resolvedKey,
+        productName: matchedPlanned ? matchedPlanned.productName : dl.productName,
+        unit: dl.unit || 'dona',
+        quantity: dl.quantity,
+        totalPrice: dl.totalPrice,
+        dateYmd: dl.dateYmd,
+        isPlannedProduct: Boolean(matchedPlanned),
+        paymentMethod: dl.paymentMethod,
+      });
+      deliveredClientsDetailMap.set(dl.clientId, existingClient);
+    });
+
+    // 4. Build per-client plan progress strictly based on planned products when defined
+    const clientPlanResults = activeProductClientPlans.map((cp) => {
+      const cObj = clientsMap.get(cp.clientId);
+      const prog = perClientDeliveredMap.get(cp.clientId) || {
+        totalDelivered: 0,
+        totalDeliveredQty: 0,
+        deliveriesCount: 0,
+        lastDeliveryDate: '',
+        byPaymentMethod: {},
+      };
+      const mergedPlannedProducts = getMergedPlannedProductsForClient(cp);
+      const clientProdDelivMap = perClientDeliveredByProdKey.get(cp.clientId) || {};
+
+      // Aggregate planned products per key for this client
+      const clientPlannedByKey = new Map<string, { qty: number; amount: number }>();
+      mergedPlannedProducts.forEach((pp) => {
+        const wId = (pp.warehouseId || '').trim();
+        const key = wId ? `wh:${wId}` : `name:${normProdName(pp.productName)}`;
+        const prev = clientPlannedByKey.get(key) || { qty: 0, amount: 0 };
+        prev.qty = Math.round((prev.qty + (Number(pp.quantity) || 0)) * 100) / 100;
+        prev.amount = Math.round((prev.amount + (Number(pp.totalPrice) || 0)) * 100) / 100;
+        clientPlannedByKey.set(key, prev);
+      });
+
+      const mergedSum =
+        Math.round(
+          mergedPlannedProducts.reduce((s, p) => s + (Number(p.totalPrice) || 0), 0) * 100
+        ) / 100;
+      const mergedQty =
+        Math.round(
+          mergedPlannedProducts.reduce((s, p) => s + (Number(p.quantity) || 0), 0) * 100
+        ) / 100;
+
+      let matchedQtyForClient = 0;
+      let plannedProductsDeliveredQtyForClient = 0;
+      let plannedProductsDeliveredAmtForClient = 0;
+
+      clientPlannedByKey.forEach((plannedVal, key) => {
+        const deliv = clientProdDelivMap[key];
+        const delivQty = deliv ? deliv.qty : 0;
+        const delivAmt = deliv ? deliv.amount : 0;
+        matchedQtyForClient =
+          Math.round((matchedQtyForClient + Math.min(plannedVal.qty, delivQty)) * 100) / 100;
+        plannedProductsDeliveredQtyForClient =
+          Math.round((plannedProductsDeliveredQtyForClient + delivQty) * 100) / 100;
+        plannedProductsDeliveredAmtForClient =
+          Math.round((plannedProductsDeliveredAmtForClient + delivAmt) * 100) / 100;
+      });
+
+      const tTotal =
+        Math.round((mergedSum > 0 ? mergedSum : Number(cp.targetAmount) || 0) * 100) / 100;
+      const tTotalQty = mergedQty;
+      const hasProductTargets = tTotalQty > 0;
+      const dTotal = hasProductTargets
+        ? plannedProductsDeliveredAmtForClient
+        : prog.totalDelivered;
+      const dTotalQty = hasProductTargets
+        ? plannedProductsDeliveredQtyForClient
+        : prog.totalDeliveredQty;
+      const pctTotal = hasProductTargets
+        ? calcPct(matchedQtyForClient, tTotalQty)
+        : calcPct(prog.totalDelivered, tTotal);
+
+      return {
+        clientId: cp.clientId,
+        clientName: cObj?.name || cp.clientName,
+        clientCode: cp.clientCode || cObj?.clientCode || cObj?.region || '',
+        clientPhone: cObj?.phone || cp.clientPhone,
+        targetAmount: tTotal,
+        deliveredAmount: dTotal,
+        allDeliveredAmount: prog.totalDelivered,
+        remainingAmount: Math.max(0, Math.round((tTotal - dTotal) * 100) / 100),
+        targetQuantity: tTotalQty,
+        deliveredQuantity: dTotalQty,
+        matchedQuantity: matchedQtyForClient,
+        allDeliveredQuantity: prog.totalDeliveredQty,
+        remainingQuantity: Math.max(0, Math.round((tTotalQty - matchedQtyForClient) * 100) / 100),
+        percentage: pctTotal,
+        deliveriesCount: prog.deliveriesCount,
+        lastDeliveryDate: prog.lastDeliveryDate,
+        byPaymentMethod: prog.byPaymentMethod,
+        plannedProducts: mergedPlannedProducts,
+        deliveredByProductKey: clientProdDelivMap,
+      };
     });
 
     const plannedProductsMatchSummary = plannedEntries
       .map((pe) => {
         const matchedQty = Math.round(Math.min(pe.plannedQty, pe.deliveredQty) * 100) / 100;
         const extraQty = Math.round(Math.max(0, pe.deliveredQty - pe.plannedQty) * 100) / 100;
+        const remainingQty = Math.round(Math.max(0, pe.plannedQty - pe.deliveredQty) * 100) / 100;
         const matchPct =
           pe.plannedQty > 0
             ? Math.min(100, Math.round(((matchedQty / pe.plannedQty) * 100) * 10) / 10)
@@ -5243,25 +5215,64 @@ class StorageService {
           deliveredQty: pe.deliveredQty,
           deliveredAmount: pe.deliveredAmount,
           matchedQty,
+          remainingQty,
           extraQty,
           matchPercentage: matchPct,
         };
       })
       .sort((a, b) => b.plannedQty - a.plannedQty);
 
-    const totalPlannedMatchQty = Math.round(
-      plannedProductsMatchSummary.reduce((s, p) => s + p.plannedQty, 0) * 100
-    ) / 100;
-    const totalMatchedQty = Math.round(
-      plannedProductsMatchSummary.reduce((s, p) => s + p.matchedQty, 0) * 100
-    ) / 100;
-    const totalMatchedDeliveredAmount = Math.round(
-      plannedProductsMatchSummary.reduce((s, p) => s + p.deliveredAmount, 0) * 100
-    ) / 100;
+    const totalPlannedMatchQty =
+      Math.round(plannedProductsMatchSummary.reduce((s, p) => s + p.plannedQty, 0) * 100) / 100;
+    const totalMatchedQty =
+      Math.round(plannedProductsMatchSummary.reduce((s, p) => s + p.matchedQty, 0) * 100) / 100;
+    const totalPlannedDeliveredQty =
+      Math.round(plannedProductsMatchSummary.reduce((s, p) => s + p.deliveredQty, 0) * 100) / 100;
+    const totalMatchedDeliveredAmount =
+      Math.round(plannedProductsMatchSummary.reduce((s, p) => s + p.deliveredAmount, 0) * 100) / 100;
     const plannedMatchPercentage =
       totalPlannedMatchQty > 0
         ? Math.min(100, Math.round(((totalMatchedQty / totalPlannedMatchQty) * 100) * 10) / 10)
         : 0;
+
+    const sumClientTargets = clientPlanResults.reduce((s, c) => s + c.targetAmount, 0);
+    const rawTarget =
+      sumClientTargets > 0 ? sumClientTargets : plan.targets?.[0]?.targetAmount || 0;
+    const targetRounded = Math.round(rawTarget * 100) / 100;
+
+    const hasPlannedProducts = totalPlannedMatchQty > 0;
+    const deliveredRounded = hasPlannedProducts
+      ? totalMatchedDeliveredAmount
+      : Math.round(totalDeliveredOverall * 100) / 100;
+    const deliveredQtyRounded = hasPlannedProducts
+      ? totalPlannedDeliveredQty
+      : Math.round(totalDeliveredQtyOverall * 100) / 100;
+    const remainingQtyRounded = hasPlannedProducts
+      ? Math.max(0, Math.round((totalPlannedMatchQty - totalMatchedQty) * 100) / 100)
+      : 0;
+    const percentage = hasPlannedProducts
+      ? plannedMatchPercentage
+      : calcPct(deliveredRounded, targetRounded);
+    const remainingAmount = Math.max(0, Math.round((targetRounded - deliveredRounded) * 100) / 100);
+
+    const targetResults = [
+      {
+        currency: 'USD',
+        targetAmount: targetRounded,
+        deliveredAmount: deliveredRounded,
+        percentage,
+        remainingAmount,
+        targetQuantity: totalPlannedMatchQty,
+        deliveredQuantity: deliveredQtyRounded,
+        matchedQuantity: totalMatchedQty,
+        remainingQuantity: remainingQtyRounded,
+      },
+    ];
+
+    const nowMs = Date.now();
+    const totalDays = Math.max(1, Math.round((planEndMs - planStartMs) / DAY_MS) + 1);
+    const daysLeft = Math.max(0, Math.ceil((planEndMs - nowMs) / DAY_MS));
+    const isExpired = planEndMs < nowMs;
 
     const unplannedDeliveredProducts = Array.from(unplannedAggMap.values())
       .map((u) => ({
@@ -5275,55 +5286,86 @@ class StorageService {
       }))
       .sort((a, b) => b.quantity - a.quantity);
 
-    const totalUnplannedQty = Math.round(
-      unplannedDeliveredProducts.reduce((s, u) => s + u.quantity, 0) * 100
-    ) / 100;
-    const totalUnplannedAmount = Math.round(
-      unplannedDeliveredProducts.reduce((s, u) => s + u.totalPrice, 0) * 100
-    ) / 100;
+    const totalUnplannedQty =
+      Math.round(unplannedDeliveredProducts.reduce((s, u) => s + u.quantity, 0) * 100) / 100;
+    const totalUnplannedAmount =
+      Math.round(unplannedDeliveredProducts.reduce((s, u) => s + u.totalPrice, 0) * 100) / 100;
+
+    const deliveredClientsInPeriod = Array.from(deliveredClientsDetailMap.values()).sort(
+      (a, b) =>
+        b.totalDeliveredQty - a.totalDeliveredQty ||
+        b.totalDeliveredAmount - a.totalDeliveredAmount
+    );
 
     return {
       targetResults,
-      decadeResults,
       clientPlanResults,
       overallPercentage: percentage,
       totalDays,
       daysLeft,
       isExpired,
       totalDeliveriesCount,
+      filterStartDate: filterStartYmd,
+      filterEndDate: filterEndYmd,
       plannedProductsMatchSummary,
       plannedMatchStats: {
         totalPlannedQty: totalPlannedMatchQty,
         totalMatchedQty,
+        totalPlannedDeliveredQty,
         totalMatchedDeliveredAmount,
         matchPercentage: plannedMatchPercentage,
       },
       unplannedDeliveredProducts,
       totalUnplannedQty,
       totalUnplannedAmount,
+      deliveredClientsInPeriod,
     };
   }
 
-  // Calculate progress strictly from pre-existing client debts at the time the plan was created,
-  // including separate 1st 10-day, 2nd 10-day, and 3rd 10-day progress percentages.
+  // Calculate progress strictly from client debts for the selected plan period [startDate, endDate]
+  // (supporting past, current, and future date ranges), including 1st, 2nd, and 3rd decade progress.
   public calculateMonthlyPlanProgress(plan: MonthlyPlan) {
     const DAY_MS = 24 * 3600 * 1000;
     const todayYmd = new Date().toISOString().slice(0, 10);
-    const defaultEndYmd = new Date(Date.now() + 30 * DAY_MS).toISOString().slice(0, 10);
+    const defaultEndYmd = new Date(Date.now() + 29 * DAY_MS).toISOString().slice(0, 10);
     const safeStartYmd = this.normalizeYmdDate(plan?.startDate, todayYmd);
-    const safeEndYmd = this.normalizeYmdDate(plan?.endDate, defaultEndYmd);
+    const rawEndYmd = this.normalizeYmdDate(plan?.endDate, defaultEndYmd);
+    const safeEndYmd = rawEndYmd >= safeStartYmd ? rawEndYmd : safeStartYmd;
 
     const startDateObj = new Date(safeStartYmd + 'T00:00:00');
     const endDateObj = new Date(safeEndYmd + 'T23:59:59');
-    const rawCreatedTime = new Date(plan?.createdAt || safeStartYmd + 'T00:00:00');
-    const planCreatedTime = Number.isFinite(rawCreatedTime.getTime()) ? rawCreatedTime : startDateObj;
 
-    // Compute the 3 decade date boundaries based on startDate
+    // Compute inclusive duration and the 3 decade date boundaries safely for any duration
     const startMs = Number.isFinite(startDateObj.getTime()) ? startDateObj.getTime() : Date.now();
-    const d1EndDateStr = this.safeIsoDateFromMs(startMs + 9 * DAY_MS, safeStartYmd);
-    const d2StartDateStr = this.safeIsoDateFromMs(startMs + 10 * DAY_MS, safeStartYmd);
-    const d2EndDateStr = this.safeIsoDateFromMs(startMs + 19 * DAY_MS, safeEndYmd);
-    const d3StartDateStr = this.safeIsoDateFromMs(startMs + 20 * DAY_MS, safeEndYmd);
+    const endDayStartMs = new Date(safeEndYmd + 'T00:00:00').getTime();
+    const inclusiveDays = Math.max(
+      1,
+      Math.round((endDayStartMs - startMs) / DAY_MS) + 1
+    );
+
+    let d1EndDateStr: string;
+    let d2StartDateStr: string;
+    let d2EndDateStr: string;
+    let d3StartDateStr: string;
+
+    if (inclusiveDays >= 21) {
+      d1EndDateStr = this.safeIsoDateFromMs(startMs + 9 * DAY_MS, safeStartYmd);
+      d2StartDateStr = this.safeIsoDateFromMs(startMs + 10 * DAY_MS, safeStartYmd);
+      d2EndDateStr = this.safeIsoDateFromMs(startMs + 19 * DAY_MS, safeEndYmd);
+      d3StartDateStr = this.safeIsoDateFromMs(startMs + 20 * DAY_MS, safeEndYmd);
+    } else {
+      const seg1EndOffset = Math.max(0, Math.floor(inclusiveDays / 3) - 1);
+      const seg2StartOffset = Math.min(inclusiveDays - 1, seg1EndOffset + 1);
+      const seg2EndOffset = Math.min(
+        inclusiveDays - 1,
+        Math.max(seg2StartOffset, Math.floor((inclusiveDays * 2) / 3) - 1)
+      );
+      const seg3StartOffset = Math.min(inclusiveDays - 1, seg2EndOffset + 1);
+      d1EndDateStr = this.safeIsoDateFromMs(startMs + seg1EndOffset * DAY_MS, safeStartYmd);
+      d2StartDateStr = this.safeIsoDateFromMs(startMs + seg2StartOffset * DAY_MS, safeStartYmd);
+      d2EndDateStr = this.safeIsoDateFromMs(startMs + seg2EndOffset * DAY_MS, safeEndYmd);
+      d3StartDateStr = this.safeIsoDateFromMs(startMs + seg3StartOffset * DAY_MS, safeEndYmd);
+    }
 
     const d1EndMs = new Date(d1EndDateStr + 'T23:59:59').getTime();
     const d2EndMs = new Date(d2EndDateStr + 'T23:59:59').getTime();
@@ -5338,7 +5380,8 @@ class StorageService {
     const clients = this.getClients();
     const clientsMap = this.clientsMapCache || new Map(clients.map((c) => [c.id, c]));
     const deletedIds = getDeletedClientIds();
-    const dailyPlans = this.getDailyPlans();
+    // Always deduplicate dailyPlans by clientId+dateKey so duplicate records can never double-count payments
+    const dailyPlans = this.deduplicatePlansByClient(this.getDailyPlans()).uniquePlans;
 
     // Index dailyPlans by clientId in O(M)
     const plansByClient = new Map<string, DailyPlanItem[]>();
@@ -5352,219 +5395,266 @@ class StorageService {
       }
     }
 
-    // 1. Determine baseline old debts snapshot
-    const baselineDebts: Record<string, number> = {};
-    if (plan.initialClientDebts && Object.keys(plan.initialClientDebts).length > 0) {
-      Object.entries(plan.initialClientDebts).forEach(([cId, debt]) => {
-        if (debt > 0 && !deletedIds.has(cId) && clientsMap.has(cId)) {
-          baselineDebts[cId] = debt;
-        }
-      });
-    } else {
-      clients.forEach((c) => {
-        const cCreated = new Date(c.createdAt || 0);
-        if (cCreated <= planCreatedTime && c.currentDebt > 0 && !deletedIds.has(c.id)) {
-          baselineDebts[c.id] = c.currentDebt;
-        }
-      });
-    }
-
+    const clientPlanTargetMap = new Map<string, number>();
     if (Array.isArray(plan.clientPlans)) {
       plan.clientPlans.forEach((cp) => {
-        if (
-          cp.clientId &&
-          !(cp.clientId in baselineDebts) &&
-          !deletedIds.has(cp.clientId) &&
-          clientsMap.has(cp.clientId)
-        ) {
-          const fallbackDebt =
-            cp.initialDebt > 0
-              ? cp.initialDebt
-              : Math.max(0, clientsMap.get(cp.clientId)?.currentDebt || cp.targetAmount || 0);
-          if (fallbackDebt > 0) {
-            baselineDebts[cp.clientId] = fallbackDebt;
-          }
+        if (cp.clientId) {
+          clientPlanTargetMap.set(cp.clientId, Math.max(0, cp.targetAmount || 0));
         }
       });
     }
-
-    const oldClientIds = Object.keys(baselineDebts);
-    let totalOldDebtRecovered = 0;
-    let totalPaymentsCount = 0;
-    const decadeCollectedTotals: [number, number, number] = [0, 0, 0];
-    const perClientProgressMap = new Map<
-      string,
-      { totalCollected: number; decadeCollected: [number, number, number] }
-    >();
-
-    // 2. For each pre-existing debtor client, calculate how much of their OLD debt was closed and in which decade
-    oldClientIds.forEach((clientId) => {
-      const oldDebt = baselineDebts[clientId] || 0;
-      if (oldDebt <= 0) return;
-
-      const clientObj = clientsMap.get(clientId);
-      let paymentsClosingOldDebt = 0;
-      let newDebtsAddedAfterPlan = 0;
-      const clientDecadePayments: [number, number, number] = [0, 0, 0];
-
-      const recordClientPaymentAt = (amount: number, dt: Date, countAsPayment = true) => {
-        if (amount <= 0) return;
-        paymentsClosingOldDebt += amount;
-        const dIdx = getDecadeIndexForDate(dt);
-        clientDecadePayments[dIdx] += amount;
-        if (countAsPayment) totalPaymentsCount++;
-      };
-
-      const clientDailyPlans = plansByClient.get(clientId) || [];
-      clientDailyPlans.forEach((dp) => {
-        if (dp.actionsHistory && dp.actionsHistory.length > 0) {
-          dp.actionsHistory.forEach((act) => {
-            const actTime = new Date(act.timestamp || dp.completedAt || dp.createdAt);
-            const isInPeriod =
-              actTime >= startDateObj &&
-              actTime <= endDateObj &&
-              actTime >= planCreatedTime;
-
-            if (isInPeriod) {
-              if (act.financialAction && act.financialAction.amount > 0) {
-                recordClientPaymentAt(act.financialAction.amount, actTime, true);
-              }
-              if (act.deliveryPayment) {
-                const debtAdded = act.deliveryPayment.debtAmount || 0;
-                if (debtAdded > 0) {
-                  newDebtsAddedAfterPlan += debtAdded;
-                }
-                const overpaid = Math.max(
-                  0,
-                  (act.deliveryPayment.paidAmount || 0) - (act.deliveryPayment.totalAmount || 0)
-                );
-                if (overpaid > 0) {
-                  recordClientPaymentAt(overpaid, actTime, true);
-                }
-              }
-              if (act.productsReturned && act.productsReturned.length > 0) {
-                const retVal = act.productsReturned.reduce(
-                  (s, r) => s + (r.quantity || 0) * (r.unitPrice || 0),
-                  0
-                );
-                if (retVal > 0) {
-                  recordClientPaymentAt(retVal, actTime, false);
-                }
-              }
-            }
-          });
-        } else if (dp.completedAt) {
-          const compTime = new Date(dp.completedAt);
-          const isInPeriod =
-            compTime >= startDateObj &&
-            compTime <= endDateObj &&
-            compTime >= planCreatedTime;
-
-          if (isInPeriod) {
-            if (dp.financialAction && dp.financialAction.amount > 0) {
-              recordClientPaymentAt(dp.financialAction.amount, compTime, true);
-            }
-            if (dp.deliveryPayment) {
-              const debtAdded = dp.deliveryPayment.debtAmount || 0;
-              if (debtAdded > 0) {
-                newDebtsAddedAfterPlan += debtAdded;
-              }
-              const overpaid = Math.max(
-                0,
-                (dp.deliveryPayment.paidAmount || 0) - (dp.deliveryPayment.totalAmount || 0)
-              );
-              if (overpaid > 0) {
-                recordClientPaymentAt(overpaid, compTime, true);
-              }
-            }
-          }
-        }
-      });
-
-      // Check client audit logs for independent payments or new debt additions after plan creation
-      if (clientObj && clientObj.logs) {
-        clientObj.logs.forEach((l) => {
-          const logTime = new Date(l.timestamp);
-          const isInPeriod =
-            logTime >= startDateObj &&
-            logTime <= endDateObj &&
-            logTime >= planCreatedTime;
-          if (!isInPeriod) return;
-
-          const text = `${l.title} ${l.details}`.toLowerCase();
-          const isDebtAddition =
-            text.includes("qarz qo'shildi") ||
-            text.includes("qarzdorlik qo'shildi") ||
-            l.id.endsWith('_whdebt');
-
-          if (isDebtAddition && l.amountChanged && l.amountChanged > 0) {
-            newDebtsAddedAfterPlan += l.amountChanged;
-          } else if (
-            l.type === 'payment' &&
-            l.amountChanged &&
-            l.amountChanged > 0 &&
-            !l.id.endsWith('_fin') &&
-            !isDebtAddition
-          ) {
-            recordClientPaymentAt(l.amountChanged, logTime, true);
-          }
-        });
-      }
-
-      // Direct comparison of client's current debt excluding new debts added after plan creation
-      let directOldDebtReduction = 0;
-      if (clientObj) {
-        const currentDebtWithoutNewDebts = Math.max(
-          0,
-          (clientObj.currentDebt || 0) - newDebtsAddedAfterPlan
-        );
-        directOldDebtReduction = Math.max(0, oldDebt - currentDebtWithoutNewDebts);
-      }
-
-      const recoveredForClient = Math.min(
-        oldDebt,
-        Math.max(paymentsClosingOldDebt, directOldDebtReduction)
-      );
-
-      // Attribute recoveredForClient across the 3 decades capped at oldDebt
-      if (recoveredForClient > paymentsClosingOldDebt && clientObj) {
-        const extraDiff = recoveredForClient - paymentsClosingOldDebt;
-        const fallbackTime = new Date(clientObj.updatedAt || new Date().toISOString());
-        const dIdx = getDecadeIndexForDate(fallbackTime);
-        clientDecadePayments[dIdx] += extraDiff;
-      }
-
-      let remainingCap = recoveredForClient;
-      const clientAllocatedDecades: [number, number, number] = [0, 0, 0];
-      for (let d = 0; d < 3; d++) {
-        const allocated = Math.min(remainingCap, clientDecadePayments[d]);
-        clientAllocatedDecades[d] = Math.round(allocated * 100) / 100;
-        decadeCollectedTotals[d] += allocated;
-        remainingCap = Math.max(0, remainingCap - allocated);
-      }
-
-      perClientProgressMap.set(clientId, {
-        totalCollected: Math.round(recoveredForClient * 100) / 100,
-        decadeCollected: clientAllocatedDecades,
-      });
-
-      totalOldDebtRecovered += recoveredForClient;
-    });
 
     const baselineTotalOldDebt =
       plan.initialTotalDebt && plan.initialTotalDebt > 0
         ? plan.initialTotalDebt
-        : Object.values(baselineDebts).reduce((s, v) => s + v, 0);
+        : plan.initialClientDebts && Object.keys(plan.initialClientDebts).length > 0
+          ? Object.entries(plan.initialClientDebts).reduce(
+              (s, [cId, debt]) =>
+                debt > 0 && !deletedIds.has(cId) && clientsMap.has(cId) ? s + debt : s,
+              0
+            )
+          : clients.reduce((s, c) => (!deletedIds.has(c.id) && c.currentDebt > 0 ? s + c.currentDebt : s), 0);
+
+    // 1. Single authoritative pass collecting ALL real debt payments (tushum) inside [startDate, endDate]
+    //    (No phantom directOldDebtReduction, no returned-product inflation, and exact deduplication between dailyPlans and client.logs)
+    const formatMethodLabel = (m?: string) => {
+      const k = String(m || '').toLowerCase();
+      if (k === 'cash' || k === 'naqd') return 'Naqd';
+      if (k === 'card' || k === 'karta') return 'Karta';
+      if (k === 'bank' || k === 'transfer') return 'Bank';
+      if (k === 'qr') return 'QR';
+      return "To'lov";
+    };
+
+    const paidClientsMap = new Map<
+      string,
+      {
+        clientId: string;
+        clientName: string;
+        clientCode: string;
+        clientPhone: string;
+        inPlan: boolean;
+        planTarget: number;
+        totalPaid: number;
+        decade1Paid: number;
+        decade2Paid: number;
+        decade3Paid: number;
+        paymentsCount: number;
+        decade1Count: number;
+        decade2Count: number;
+        decade3Count: number;
+        lastPaymentDate: string;
+        payments: Array<{
+          dateYmd: string;
+          amount: number;
+          decadeIdx: 0 | 1 | 2;
+          methodLabel: string;
+        }>;
+      }
+    >();
+
+    let totalPaymentsCount = 0;
+    const decadeCollectedTotals: [number, number, number] = [0, 0, 0];
+
+    const recordPeriodPayment = (
+      clientId: string,
+      amount: number,
+      dt: Date,
+      methodLabel: string
+    ) => {
+      const roundedAmt = Math.round(Number(amount || 0) * 100) / 100;
+      if (roundedAmt <= 0 || deletedIds.has(clientId)) return;
+      const cObj = clientsMap.get(clientId);
+      if (!cObj) return;
+      const dIdx = getDecadeIndexForDate(dt);
+      const dateYmd = this.safeIsoDateFromMs(dt.getTime(), safeStartYmd);
+
+      totalPaymentsCount += 1;
+      decadeCollectedTotals[dIdx] = Math.round((decadeCollectedTotals[dIdx] + roundedAmt) * 100) / 100;
+
+      const entry = paidClientsMap.get(clientId) || {
+        clientId,
+        clientName: cObj.name || 'Mijoz',
+        clientCode: cObj.clientCode || cObj.region || '',
+        clientPhone: cObj.phone || '',
+        inPlan: clientPlanTargetMap.has(clientId),
+        planTarget: clientPlanTargetMap.get(clientId) || 0,
+        totalPaid: 0,
+        decade1Paid: 0,
+        decade2Paid: 0,
+        decade3Paid: 0,
+        paymentsCount: 0,
+        decade1Count: 0,
+        decade2Count: 0,
+        decade3Count: 0,
+        lastPaymentDate: dateYmd,
+        payments: [],
+      };
+
+      entry.totalPaid = Math.round((entry.totalPaid + roundedAmt) * 100) / 100;
+      entry.paymentsCount += 1;
+      if (dIdx === 0) {
+        entry.decade1Paid = Math.round((entry.decade1Paid + roundedAmt) * 100) / 100;
+        entry.decade1Count += 1;
+      } else if (dIdx === 1) {
+        entry.decade2Paid = Math.round((entry.decade2Paid + roundedAmt) * 100) / 100;
+        entry.decade2Count += 1;
+      } else {
+        entry.decade3Paid = Math.round((entry.decade3Paid + roundedAmt) * 100) / 100;
+        entry.decade3Count += 1;
+      }
+      if (!entry.lastPaymentDate || dateYmd > entry.lastPaymentDate) {
+        entry.lastPaymentDate = dateYmd;
+      }
+      entry.payments.push({
+        dateYmd,
+        amount: roundedAmt,
+        decadeIdx: dIdx,
+        methodLabel,
+      });
+      paidClientsMap.set(clientId, entry);
+    };
+
+    clients.forEach((client) => {
+      if (!client.id || deletedIds.has(client.id)) return;
+      // Track dailyPlan payment signatures (dateYmd|amount) so mirrored client.logs entries never double-count
+      const planPaymentSigCounts = new Map<string, number>();
+      const registerPlanSig = (dt: Date, amt: number) => {
+        const ymd = this.safeIsoDateFromMs(dt.getTime(), safeStartYmd);
+        const key = `${ymd}|${Math.round(amt * 100)}`;
+        planPaymentSigCounts.set(key, (planPaymentSigCounts.get(key) || 0) + 1);
+      };
+
+      const clientDailyPlans = plansByClient.get(client.id) || [];
+      clientDailyPlans.forEach((dp) => {
+        if (dp.actionsHistory && dp.actionsHistory.length > 0) {
+          dp.actionsHistory.forEach((act) => {
+            const actTime = new Date(act.timestamp || dp.completedAt || dp.createdAt);
+            if (!Number.isFinite(actTime.getTime())) return;
+            if (actTime < startDateObj || actTime > endDateObj) return;
+            if (act.financialAction && act.financialAction.amount > 0) {
+              registerPlanSig(actTime, act.financialAction.amount);
+              recordPeriodPayment(
+                client.id,
+                act.financialAction.amount,
+                actTime,
+                formatMethodLabel(act.financialAction.method)
+              );
+            }
+            if (act.deliveryPayment) {
+              const overpaid = Math.max(
+                0,
+                (act.deliveryPayment.paidAmount || 0) - (act.deliveryPayment.totalAmount || 0)
+              );
+              if (overpaid > 0) {
+                registerPlanSig(actTime, overpaid);
+                recordPeriodPayment(
+                  client.id,
+                  overpaid,
+                  actTime,
+                  formatMethodLabel(act.deliveryPayment.paymentType)
+                );
+              }
+            }
+          });
+        } else if (dp.completedAt || dp.financialAction || dp.deliveryPayment) {
+          const compTime = new Date(dp.completedAt || dp.lastExecutedAt || dp.createdAt);
+          if (!Number.isFinite(compTime.getTime())) return;
+          if (compTime < startDateObj || compTime > endDateObj) return;
+          if (dp.financialAction && dp.financialAction.amount > 0) {
+            registerPlanSig(compTime, dp.financialAction.amount);
+            recordPeriodPayment(
+              client.id,
+              dp.financialAction.amount,
+              compTime,
+              formatMethodLabel(dp.financialAction.method)
+            );
+          }
+          if (dp.deliveryPayment) {
+            const overpaid = Math.max(
+              0,
+              (dp.deliveryPayment.paidAmount || 0) - (dp.deliveryPayment.totalAmount || 0)
+            );
+            if (overpaid > 0) {
+              registerPlanSig(compTime, overpaid);
+              recordPeriodPayment(
+                client.id,
+                overpaid,
+                compTime,
+                formatMethodLabel(dp.deliveryPayment.paymentType)
+              );
+            }
+          }
+        }
+      });
+
+      if (Array.isArray(client.logs)) {
+        client.logs.forEach((l) => {
+          const logTime = new Date(l.timestamp);
+          if (!Number.isFinite(logTime.getTime())) return;
+          if (logTime < startDateObj || logTime > endDateObj) return;
+          const logId = String(l.id || '');
+          const titleLower = String(l.title || '').toLowerCase();
+          const text = `${l.title || ''} ${l.details || ''}`.toLowerCase();
+          const isDebtAddition =
+            text.includes("qarz qo'shildi") ||
+            text.includes("qarzdorlik qo'shildi") ||
+            logId.endsWith('_whdebt');
+          if (
+            l.type === 'payment' &&
+            l.purpose !== 'product' &&
+            l.amountChanged &&
+            l.amountChanged > 0 &&
+            !logId.endsWith('_fin') &&
+            !logId.endsWith('_fin_edit') &&
+            !titleLower.startsWith('moliyaviy amaliyot') &&
+            !isDebtAddition
+          ) {
+            // Skip if this exact date + amount was already recorded from a dailyPlan (e.g. recovered or overwritten _pay log)
+            const ymd = this.safeIsoDateFromMs(logTime.getTime(), safeStartYmd);
+            const sigKey = `${ymd}|${Math.round(l.amountChanged * 100)}`;
+            const matchedCount = planPaymentSigCounts.get(sigKey) || 0;
+            if (matchedCount > 0) {
+              planPaymentSigCounts.set(sigKey, matchedCount - 1);
+              return;
+            }
+
+            const logMethod = text.includes('naqd')
+              ? 'naqd'
+              : text.includes('karta')
+                ? 'karta'
+                : text.includes('bank') || text.includes('hisob')
+                  ? 'bank'
+                  : text.includes('qr')
+                    ? 'qr'
+                    : '';
+            recordPeriodPayment(
+              client.id,
+              l.amountChanged,
+              logTime,
+              formatMethodLabel(logMethod)
+            );
+          }
+        });
+      }
+    });
+
+    const paidClientsInPeriod = Array.from(paidClientsMap.values()).sort(
+      (a, b) => b.totalPaid - a.totalPaid
+    );
+
+    const totalCollectedAll =
+      Math.round(paidClientsInPeriod.reduce((s, c) => s + c.totalPaid, 0) * 100) / 100;
 
     const rawTarget = plan.targets?.[0]?.targetAmount || 0;
     const effectiveTarget =
       plan.id === 'month_plan_seed_1' && baselineTotalOldDebt > 0 && (!plan.editHistory || plan.editHistory.length === 0)
         ? baselineTotalOldDebt
         : rawTarget > 0
-        ? rawTarget
-        : baselineTotalOldDebt;
+          ? rawTarget
+          : baselineTotalOldDebt;
 
-    const collectedRounded = Math.round(totalOldDebtRecovered * 100) / 100;
+    const collectedRounded = totalCollectedAll;
     const targetRounded = Math.round(effectiveTarget * 100) / 100;
     const percentage =
       targetRounded > 0
@@ -5624,7 +5714,7 @@ class StorageService {
       buildDecadeStat(
         1,
         '1-chi 10 kunlik (1–10 kunlar)',
-        plan.startDate,
+        safeStartYmd,
         d1EndDateStr,
         decTargets.decade1,
         decadeCollectedTotals[0]
@@ -5641,7 +5731,7 @@ class StorageService {
         3,
         '3-chi 10 kunlik (21-kundan yakunigacha)',
         d3StartDateStr,
-        plan.endDate,
+        safeEndYmd,
         decTargets.decade3,
         decadeCollectedTotals[2]
       ),
@@ -5651,27 +5741,24 @@ class StorageService {
       .filter((cp) => cp.clientId && !deletedIds.has(cp.clientId))
       .map((cp) => {
         const cObj = clientsMap.get(cp.clientId);
-        const prog = perClientProgressMap.get(cp.clientId) || {
-          totalCollected: 0,
-          decadeCollected: [0, 0, 0] as [number, number, number],
-        };
+        const paidRec = paidClientsMap.get(cp.clientId);
         const tTotal = Math.round((cp.targetAmount || 0) * 100) / 100;
-        const cTotal = prog.totalCollected;
+        const cTotal = paidRec ? paidRec.totalPaid : 0;
         const pctTotal =
           tTotal > 0 ? Math.min(100, Math.round(((cTotal / tTotal) * 100) * 10) / 10) : 0;
 
         const d1Target = Math.round((cp.decade1 || 0) * 100) / 100;
-        const d1Coll = prog.decadeCollected[0];
+        const d1Coll = paidRec ? paidRec.decade1Paid : 0;
         const d1Pct =
           d1Target > 0 ? Math.min(100, Math.round(((d1Coll / d1Target) * 100) * 10) / 10) : 0;
 
         const d2Target = Math.round((cp.decade2 || 0) * 100) / 100;
-        const d2Coll = prog.decadeCollected[1];
+        const d2Coll = paidRec ? paidRec.decade2Paid : 0;
         const d2Pct =
           d2Target > 0 ? Math.min(100, Math.round(((d2Coll / d2Target) * 100) * 10) / 10) : 0;
 
         const d3Target = Math.round((cp.decade3 || 0) * 100) / 100;
-        const d3Coll = prog.decadeCollected[2];
+        const d3Coll = paidRec ? paidRec.decade3Paid : 0;
         const d3Pct =
           d3Target > 0 ? Math.min(100, Math.round(((d3Coll / d3Target) * 100) * 10) / 10) : 0;
 
@@ -5706,7 +5793,7 @@ class StorageService {
 
     const nowMs = Date.now();
     const endMs = endDateObj.getTime();
-    const totalDays = Math.max(30, Math.round((endMs - startMs) / (1000 * 3600 * 24)));
+    const totalDays = inclusiveDays;
     const daysLeft = Math.max(0, Math.ceil((endMs - nowMs) / (1000 * 3600 * 24)));
     const isExpired = endMs < nowMs;
 
@@ -5714,6 +5801,7 @@ class StorageService {
       targetResults,
       decadeResults,
       clientPlanResults,
+      paidClientsInPeriod,
       overallPercentage: percentage,
       initialTotalDebt: Math.round(baselineTotalOldDebt * 100) / 100,
       totalDays,

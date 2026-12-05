@@ -1103,7 +1103,8 @@ const computeClientNameSimilarity = (
  */
 export async function parseMonthlyDebtPlanExcel(
   file: File,
-  allClients: Client[]
+  allClients: Client[],
+  clientMaxDebts?: Record<string, number>
 ): Promise<ParseDebtPlanExcelResult> {
   const errors: string[] = [];
   const validRows: ParsedDebtPlanRow[] = [];
@@ -1428,17 +1429,21 @@ export async function parseMonthlyDebtPlanExcel(
         continue;
       }
 
-      // Enforce strict cap against current debt
-      const maxDebt = round2(Math.max(0, matchedClient.currentDebt || 0));
+      // Enforce cap against effective debt (supports historical debt for past date ranges)
+      const rawMaxDebt =
+        clientMaxDebts && clientMaxDebts[matchedClient.id] !== undefined
+          ? clientMaxDebts[matchedClient.id]
+          : matchedClient.currentDebt || 0;
+      const maxDebt = round2(Math.max(0, rawMaxDebt));
       if (maxDebt <= 0) {
         errors.push(
-          `${r}-qator (${matchedClient.name}): mijozning hozirgi qarzi 0 USD — qarz undirish rejasiga summa kiritib bo'lmaydi!`
+          `${r}-qator (${matchedClient.name}): mijozning qarzi 0 USD — qarz undirish rejasiga summa kiritib bo'lmaydi!`
         );
         continue;
       }
       if (rowTotal > maxDebt + 0.01) {
         errors.push(
-          `${r}-qator (${matchedClient.name}): jami reja (${rowTotal} USD) hozirgi qarzidan (${maxDebt} USD) oshib ketgan!`
+          `${r}-qator (${matchedClient.name}): jami reja (${rowTotal} USD) qarz chegarasidan (${maxDebt} USD) oshib ketgan!`
         );
         continue;
       }

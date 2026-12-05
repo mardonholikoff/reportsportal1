@@ -340,10 +340,9 @@ export default function App() {
   ) => {
     if (!canManageMonthlyPlans) return;
     const currentUsername = user?.username || 'adminc';
-    const isEditingActive =
-      activeMonthlyPlan &&
-      activeMonthlyPlan.status === 'active' &&
-      new Date(`${activeMonthlyPlan.endDate}T23:59:59`).getTime() >= Date.now();
+    const isEditingActive = Boolean(
+      activeMonthlyPlan && activeMonthlyPlan.status === 'active'
+    );
 
     if (isEditingActive && activeMonthlyPlan) {
       const updatedPlan = storageService.updateMonthlyPlan(activeMonthlyPlan.id, {
@@ -381,6 +380,8 @@ export default function App() {
       return;
     }
 
+    const prevActiveDebtId =
+      activeMonthlyPlan && activeMonthlyPlan.status === 'active' ? activeMonthlyPlan.id : null;
     const newPlan = storageService.addMonthlyPlan({
       agentUsername: currentUsername,
       targets,
@@ -392,8 +393,13 @@ export default function App() {
       notes,
       status: 'active',
     });
-    setMonthlyPlans(storageService.getMonthlyPlans());
+    const allAfterAdd = storageService.getMonthlyPlans();
+    setMonthlyPlans(allAfterAdd);
     syncMonthlyPlanToFirestore(newPlan);
+    if (prevActiveDebtId) {
+      const demoted = allAfterAdd.find((p) => p.id === prevActiveDebtId);
+      if (demoted) syncMonthlyPlanToFirestore(demoted);
+    }
     addSystemLog({
       userId: currentUsername,
       userRole: user?.role || 'agent',
@@ -424,10 +430,9 @@ export default function App() {
   ) => {
     if (!canManageMonthlyPlans) return;
     const currentUsername = user?.username || 'adminc';
-    const isEditingActive =
-      activeMonthlyProductPlan &&
-      activeMonthlyProductPlan.status === 'active' &&
-      new Date(`${activeMonthlyProductPlan.endDate}T23:59:59`).getTime() >= Date.now();
+    const isEditingActive = Boolean(
+      activeMonthlyProductPlan && activeMonthlyProductPlan.status === 'active'
+    );
 
     if (isEditingActive && activeMonthlyProductPlan) {
       const updatedPlan = storageService.updateMonthlyProductPlan(activeMonthlyProductPlan.id, {
@@ -467,6 +472,10 @@ export default function App() {
       return;
     }
 
+    const prevActiveProdId =
+      activeMonthlyProductPlan && activeMonthlyProductPlan.status === 'active'
+        ? activeMonthlyProductPlan.id
+        : null;
     const newPlan = storageService.addMonthlyProductPlan({
       agentUsername: currentUsername,
       targets,
@@ -477,9 +486,14 @@ export default function App() {
       createdBy: currentUsername,
       notes,
     });
-    setMonthlyPlans(storageService.getMonthlyPlans());
+    const allAfterProdAdd = storageService.getMonthlyPlans();
+    setMonthlyPlans(allAfterProdAdd);
     setIsAdminMonthlyIndicatorOpen(true);
     syncMonthlyPlanToFirestore(newPlan);
+    if (prevActiveProdId) {
+      const demotedProd = allAfterProdAdd.find((p) => p.id === prevActiveProdId);
+      if (demotedProd) syncMonthlyPlanToFirestore(demotedProd);
+    }
     addSystemLog({
       userId: currentUsername,
       userRole: user?.role || 'agent',
@@ -1158,11 +1172,10 @@ export default function App() {
           const cleanRemoteMonthly = remoteMonthlyPlans.filter(
             (rp) => rp && rp.id && !deletedPlanIds.has(rp.id)
           );
-          if (cleanRemoteMonthly.length === 0) {
-            storageService.saveMonthlyPlans([]);
-            setMonthlyPlans([]);
-            return;
-          }
+          const remoteIds = new Set<string>(cleanRemoteMonthly.map((rp) => rp.id));
+
+          // Always filter local plans by deletedPlanIds so admin deletions propagate cleanly,
+          // but NEVER wipe non-deleted local plans just because a stale remote snapshot is empty!
           const localPlans = storageService
             .getMonthlyPlans()
             .filter((lp) => lp && lp.id && !deletedPlanIds.has(lp.id));
@@ -1171,6 +1184,8 @@ export default function App() {
 
           const mergedMap = new Map<string, MonthlyPlan>();
           localPlans.forEach((lp) => mergedMap.set(lp.id, lp));
+
+          const plansToRePush: MonthlyPlan[] = [];
 
           cleanRemoteMonthly.forEach((rp) => {
             const existing = localMap.get(rp.id);
@@ -1185,16 +1200,32 @@ export default function App() {
                 mergedMap.set(rp.id, rp);
               } else {
                 mergedMap.set(rp.id, existing);
-                syncMonthlyPlanToFirestore(existing);
+                plansToRePush.push(existing);
               }
+            }
+          });
+
+          // Any non-deleted local plan missing from remote snapshot is preserved and synced back to cloud
+          localPlans.forEach((lp) => {
+            if (!remoteIds.has(lp.id)) {
+              plansToRePush.push(lp);
             }
           });
 
           const mergedList = Array.from(mergedMap.values())
             .filter((mp) => !deletedPlanIds.has(mp.id))
-            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+            .sort(
+              (a, b) =>
+                new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+            );
           storageService.saveMonthlyPlans(mergedList);
           setMonthlyPlans([...storageService.getMonthlyPlans()]);
+
+          if (plansToRePush.length > 0) {
+            plansToRePush.forEach((planItem) => {
+              syncMonthlyPlanToFirestore(planItem);
+            });
+          }
         }
       },
       onAgentMonthlyPlanPermissionChange: (remotePerm: AgentMonthlyPlanPermission) => {
@@ -2618,7 +2649,11 @@ export default function App() {
                                     Qarz undirish indikatori
                                   </div>
                                   <div className="text-[10.5px] text-neutral-500 font-mono">
-                                    {activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate} ({adminMonthlyIndicator.debt.daysLeft} kun qoldi)
+                                    {activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate} (
+                                    {adminMonthlyIndicator.debt.isExpired
+                                      ? 'Yakunlangan davr'
+                                      : `${adminMonthlyIndicator.debt.daysLeft} kun qoldi`}
+                                    )
                                   </div>
                                 </div>
                               </div>
@@ -2756,20 +2791,6 @@ export default function App() {
                                 </span>
                               </div>
                             </div>
-
-                            {prodProgress.decadeResults && (
-                              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
-                                {prodProgress.decadeResults.map((dec) => (
-                                  <div
-                                    key={dec.decadeNumber}
-                                    className="px-2 py-1 rounded-lg bg-white/80 border border-indigo-200/70 text-[10px] flex items-center justify-between gap-1"
-                                  >
-                                    <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
-                                    <span className="font-mono font-extrabold text-indigo-800">{dec.percentage}%</span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
 
                             {/* Rejadagi mahsulotlarga moslik */}
                             <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5">
@@ -3486,7 +3507,11 @@ export default function App() {
                                 Qarz undirish indikatori
                               </div>
                               <div className="text-[10.5px] text-neutral-500 font-mono">
-                                {activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate} ({adminMonthlyIndicator.debt.daysLeft} kun qoldi)
+                                {activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate} (
+                                {adminMonthlyIndicator.debt.isExpired
+                                  ? 'Yakunlangan davr'
+                                  : `${adminMonthlyIndicator.debt.daysLeft} kun qoldi`}
+                                )
                               </div>
                             </div>
                           </div>
@@ -3644,20 +3669,6 @@ export default function App() {
                             </span>
                           </div>
                         </div>
-
-                        {prodProgress.decadeResults && (
-                          <div className="grid grid-cols-3 gap-1.5 pt-0.5">
-                            {prodProgress.decadeResults.map((dec) => (
-                              <div
-                                key={dec.decadeNumber}
-                                className="px-2 py-1 rounded-lg bg-white/80 border border-indigo-200/70 text-[10px] flex items-center justify-between gap-1"
-                              >
-                                <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
-                                <span className="font-mono font-extrabold text-indigo-800">{dec.percentage}%</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
 
                         {/* Rejadagi mahsulotlarga moslik */}
                         <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5">

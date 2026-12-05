@@ -23,6 +23,8 @@ import {
   Users,
   FileSpreadsheet,
   Trash2,
+  Banknote,
+  Search,
 } from 'lucide-react';
 
 interface Props {
@@ -47,11 +49,74 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
   // Agentlar kirganda 1 oylik rejani necha foizi bo'lgani va qancha pul tushgani faqat "Ochish"ni bossa ko'rinadi
   const [isDetailsOpen, setIsDetailsOpen] = useState<boolean>(() => !isAgent);
   const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
+  const [paidDecadeFilter, setPaidDecadeFilter] = useState<'all' | 1 | 2 | 3>('all');
+  const [paidSearch, setPaidSearch] = useState<string>('');
 
   const progress = useMemo(() => {
     if (!plan) return null;
     return storageService.calculateMonthlyPlanProgress(plan);
   }, [plan, clients, dailyPlans]);
+
+  const filteredPaidClients = useMemo(() => {
+    if (!progress) return [];
+    const list = progress.paidClientsInPeriod || [];
+    const q = paidSearch.trim().toLowerCase();
+    return list
+      .map((item) => {
+        const amount =
+          paidDecadeFilter === 'all'
+            ? item.totalPaid
+            : paidDecadeFilter === 1
+              ? item.decade1Paid
+              : paidDecadeFilter === 2
+                ? item.decade2Paid
+                : item.decade3Paid;
+        const count =
+          paidDecadeFilter === 'all'
+            ? item.paymentsCount
+            : paidDecadeFilter === 1
+              ? item.decade1Count
+              : paidDecadeFilter === 2
+                ? item.decade2Count
+                : item.decade3Count;
+        const matchingPayments =
+          paidDecadeFilter === 'all'
+            ? item.payments
+            : item.payments.filter((p) => p.decadeIdx === paidDecadeFilter - 1);
+        const lastDate =
+          matchingPayments.length > 0
+            ? matchingPayments.reduce(
+                (max, p) => (p.dateYmd > max ? p.dateYmd : max),
+                matchingPayments[0].dateYmd
+              )
+            : item.lastPaymentDate;
+        return {
+          ...item,
+          filteredAmount: amount,
+          filteredCount: count,
+          filteredPayments: matchingPayments,
+          filteredLastDate: lastDate,
+        };
+      })
+      .filter((item) => {
+        if (item.filteredAmount <= 0) return false;
+        if (!q) return true;
+        return (
+          item.clientName.toLowerCase().includes(q) ||
+          item.clientCode.toLowerCase().includes(q) ||
+          item.clientPhone.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.filteredAmount - a.filteredAmount);
+  }, [progress, paidDecadeFilter, paidSearch]);
+
+  const paidFilterTotalSum = useMemo(
+    () =>
+      Math.round(
+        filteredPaidClients.reduce((s, c) => s + c.filteredAmount, 0) * 100
+      ) / 100,
+    [filteredPaidClients]
+  );
 
   const handleExportExcel = async () => {
     if (!plan || !progress) return;
@@ -161,11 +226,17 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
               <span className="text-[11px] font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 px-2.5 py-0.5 rounded-full">
                 Faol reja ({getAgentDisplayName(plan.agentUsername)})
               </span>
-              {!progress.isExpired && onOpenCreatePlan && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30 px-2 py-0.5 rounded-full">
-                  <Lock className="w-3 h-3" />
-                  <span>Yangi reja bloklangan (Faqat tahrirlash)</span>
+              {progress.isExpired ? (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-indigo-500/25 text-indigo-100 border border-indigo-300/35 px-2 py-0.5 rounded-full">
+                  <span>Eski / yakunlangan davr</span>
                 </span>
+              ) : (
+                onOpenCreatePlan && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30 px-2 py-0.5 rounded-full">
+                    <Lock className="w-3 h-3" />
+                    <span>Yangi reja bloklangan (Faqat tahrirlash)</span>
+                  </span>
+                )
               )}
             </div>
             <div className="flex items-center gap-3 text-xs text-rose-100/90 mt-1 flex-wrap font-mono">
@@ -198,31 +269,18 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Right Side: Toggle Ochish/Yopish + 4 Percentage Summary Badges (only if open) + Action Button */}
+        {/* Right Side: Toggle Ochish/Yopish + Overall Percentage Badge (only if open) + Action Button */}
         <div className="flex items-center gap-2.5 self-start sm:self-center flex-wrap">
           {isDetailsOpen && (
             <div className="flex items-center gap-1.5 flex-wrap animate-in fade-in duration-150">
               <div className="px-3 py-1.5 rounded-2xl bg-white/15 border border-white/25 text-right">
                 <span className="text-[9px] uppercase tracking-wider text-rose-200 block font-bold">
-                  Umumiy 30 kunlik
+                  Umumiy {progress.totalDays} kunlik
                 </span>
                 <span className="text-base sm:text-lg font-extrabold font-mono text-white">
                   {progress.overallPercentage}%
                 </span>
               </div>
-              {progress.decadeResults.map((dec) => (
-                <div
-                  key={dec.decadeNumber}
-                  className="px-2.5 py-1.5 rounded-2xl bg-indigo-500/25 border border-indigo-300/30 text-right hidden md:block"
-                >
-                  <span className="text-[9px] uppercase tracking-wider text-indigo-100 block font-bold">
-                    {dec.decadeNumber}-chi 10 kunlik
-                  </span>
-                  <span className="text-sm font-extrabold font-mono text-white">
-                    {dec.percentage}%
-                  </span>
-                </div>
-              ))}
             </div>
           )}
 
@@ -273,9 +331,7 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
               className="flex items-center gap-1.5 bg-white text-rose-900 hover:bg-rose-50 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer min-h-[42px]"
             >
               <Edit3 className="w-4 h-4 text-rose-700" />
-              <span>
-                {progress.isExpired ? 'Yangi 1 oylik reja tuzish' : 'Mavjud rejani tahrirlash'}
-              </span>
+              <span>Mavjud rejani tahrirlash</span>
             </button>
           )}
 
@@ -348,36 +404,6 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
                     }`}
                     style={{ width: `${barWidth}%` }}
                   />
-                </div>
-
-                {/* Collected vs Remaining Stats */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-xs">
-                  <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-100">
-                    <span className="text-neutral-500 block text-[10px] uppercase font-bold">
-                      Yopilgan eski qarz (Jami tushgan pul):
-                    </span>
-                    <span className="font-mono font-bold text-emerald-700 text-sm">
-                      {formatMoney(t.collectedAmount)}
-                    </span>
-                  </div>
-
-                  <div className="p-2.5 rounded-xl bg-rose-50/60 border border-rose-100">
-                    <span className="text-neutral-500 block text-[10px] uppercase font-bold">
-                      Qolgan eski qarz:
-                    </span>
-                    <span className="font-mono font-bold text-rose-800 text-sm">
-                      {formatMoney(t.remainingAmount)}
-                    </span>
-                  </div>
-
-                  <div className="p-2.5 rounded-xl bg-neutral-50 border border-neutral-200/80">
-                    <span className="text-neutral-500 block text-[10px] uppercase font-bold">
-                      Reja tuzilgandagi eski qarzlar:
-                    </span>
-                    <span className="font-mono font-bold text-neutral-800 text-sm">
-                      {formatMoney(progress.initialTotalDebt)}
-                    </span>
-                  </div>
                 </div>
               </div>
             );
@@ -511,33 +537,6 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
                 </button>
               )}
             </div>
-
-            {progress.clientPlanResults.length > 0 && (() => {
-              const overallTargetAmount = progress.targetResults[0]?.targetAmount || 0;
-              const sumClientTarget = progress.clientPlanResults.reduce((s, c) => s + c.targetAmount, 0);
-              const sumClientD1 = progress.clientPlanResults.reduce((s, c) => s + c.decade1.target, 0);
-              const sumClientD2 = progress.clientPlanResults.reduce((s, c) => s + c.decade2.target, 0);
-              const sumClientD3 = progress.clientPlanResults.reduce((s, c) => s + c.decade3.target, 0);
-              const isValidRule = overallTargetAmount <= sumClientTarget;
-              return (
-                <div className={`p-2.5 rounded-xl border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
-                  isValidRule
-                    ? 'bg-emerald-100/60 border-emerald-300 text-emerald-950'
-                    : 'bg-amber-100/70 border-amber-300 text-amber-950'
-                }`}>
-                  <div>
-                    <span className="font-bold">Reja va mijozlar yig'indisi nisbati: </span>
-                    Rejaga undirish muddat oralig'idagi summa (<strong className="font-mono">{formatMoney(overallTargetAmount)} so'm</strong>) pastda tanlangan mijozlar yig'indisidan (<strong className="font-mono">{formatMoney(sumClientTarget)} so'm</strong>){' '}
-                    <span className="underline font-bold">
-                      {overallTargetAmount === sumClientTarget ? 'teng (=)' : overallTargetAmount < sumClientTarget ? 'pastroq (<)' : 'yuqori (!)'}
-                    </span>
-                  </div>
-                  <div className="font-mono text-[10px] text-neutral-700">
-                    Mijozlar 10 kunliklar yig'indisi: 1-dek: <b>{formatMoney(sumClientD1)}</b> | 2-dek: <b>{formatMoney(sumClientD2)}</b> | 3-dek: <b>{formatMoney(sumClientD3)}</b>
-                  </div>
-                </div>
-              );
-            })()}
 
             {progress.clientPlanResults.length === 0 ? (
               <div className="p-3.5 rounded-xl bg-white border border-emerald-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-neutral-600">
@@ -699,6 +698,204 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
                         </tr>
                       ))}
                     </tbody>
+                  </table>
+                </StickyTableWrapper>
+              </div>
+            )}
+          </div>
+
+          {/* 3.5 SHU DAVR MOBAYNIDA PUL TO'LAGAN MIJOZLAR (1, 2, 3-chi 10 kunlik filtri bilan) */}
+          <div className="p-4 rounded-2xl bg-sky-50/45 border border-sky-200/90 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Banknote className="w-4 h-4 text-sky-700" />
+                <h3 className="text-xs sm:text-sm font-bold text-neutral-900 uppercase tracking-wide">
+                  Shu davr mobaynida pul to&apos;lagan mijozlar ({filteredPaidClients.length} ta)
+                </h3>
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-mono font-extrabold">
+                  Jami: {formatMoney(paidFilterTotalSum)}
+                </span>
+              </div>
+
+              <div className="relative w-full sm:w-56">
+                <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={paidSearch}
+                  onChange={(e) => setPaidSearch(e.target.value)}
+                  placeholder="Mijoz nomi / kodi..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs text-neutral-800 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+            </div>
+
+            {/* 1-chi, 2-chi, 3-chi 10 kunlik filtrlari */}
+            <div className="flex items-center gap-2 flex-wrap">
+              {(() => {
+                const allList = progress.paidClientsInPeriod || [];
+                const d1Count = allList.filter((c) => c.decade1Paid > 0).length;
+                const d2Count = allList.filter((c) => c.decade2Paid > 0).length;
+                const d3Count = allList.filter((c) => c.decade3Paid > 0).length;
+                const dec1 = progress.decadeResults[0];
+                const dec2 = progress.decadeResults[1];
+                const dec3 = progress.decadeResults[2];
+
+                const filterTabs: Array<{
+                  key: 'all' | 1 | 2 | 3;
+                  title: string;
+                  subtitle: string;
+                  count: number;
+                }> = [
+                  {
+                    key: 'all',
+                    title: 'Barchasi',
+                    subtitle: `${plan.startDate} — ${plan.endDate}`,
+                    count: allList.length,
+                  },
+                  {
+                    key: 1,
+                    title: '1-chi 10 kunlik',
+                    subtitle: dec1 ? `${dec1.startDate} — ${dec1.endDate}` : '',
+                    count: d1Count,
+                  },
+                  {
+                    key: 2,
+                    title: '2-chi 10 kunlik',
+                    subtitle: dec2 ? `${dec2.startDate} — ${dec2.endDate}` : '',
+                    count: d2Count,
+                  },
+                  {
+                    key: 3,
+                    title: '3-chi 10 kunlik',
+                    subtitle: dec3 ? `${dec3.startDate} — ${dec3.endDate}` : '',
+                    count: d3Count,
+                  },
+                ];
+
+                return filterTabs.map((tab) => {
+                  const active = paidDecadeFilter === tab.key;
+                  return (
+                    <button
+                      key={String(tab.key)}
+                      type="button"
+                      onClick={() => setPaidDecadeFilter(tab.key)}
+                      className={`px-3 py-1.5 rounded-xl border text-left transition cursor-pointer ${
+                        active
+                          ? 'bg-sky-700 text-white border-sky-700 shadow-xs'
+                          : 'bg-white text-neutral-700 border-neutral-200 hover:border-sky-300 hover:bg-sky-50/70'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-bold">
+                        <span>{tab.title}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-extrabold ${
+                            active
+                              ? 'bg-white/20 text-white'
+                              : 'bg-sky-100 text-sky-800'
+                          }`}
+                        >
+                          {tab.count}
+                        </span>
+                      </div>
+                      {tab.subtitle && (
+                        <div
+                          className={`text-[10px] font-mono mt-0.5 ${
+                            active ? 'text-sky-100' : 'text-neutral-500'
+                          }`}
+                        >
+                          {tab.subtitle}
+                        </div>
+                      )}
+                    </button>
+                  );
+                });
+              })()}
+            </div>
+
+            {filteredPaidClients.length === 0 ? (
+              <div className="p-4 rounded-xl bg-white border border-dashed border-sky-200 text-center text-xs text-neutral-500">
+                Tanlangan davrda qarz to&apos;lovi qilgan mijozlar topilmadi.
+              </div>
+            ) : (
+              <div className="bg-white rounded-xl border border-neutral-200 overflow-hidden shadow-2xs">
+                <StickyTableWrapper maxHeightClassName="max-h-80">
+                  <table className="w-full text-left border-collapse min-w-[680px]">
+                    <thead className="bg-neutral-100 text-neutral-700 text-[11px] font-bold uppercase sticky top-0 z-20 border-b border-neutral-200">
+                      <tr>
+                        <th className="py-2.5 px-3 w-10">#</th>
+                        <th className="py-2.5 px-3">Mijoz</th>
+                        <th className="py-2.5 px-3 text-right">To&apos;langan summa</th>
+                        <th className="py-2.5 px-3">To&apos;lovlar tafsiloti</th>
+                        <th className="py-2.5 px-3 text-center">Holati</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-100 text-xs">
+                      {filteredPaidClients.map((pc, idx) => (
+                        <tr key={pc.clientId} className="hover:bg-sky-50/40 transition">
+                          <td className="py-2.5 px-3 font-mono font-bold text-neutral-500">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-neutral-900">{pc.clientName}</div>
+                            <div className="text-[10px] text-neutral-500 font-mono">
+                              {pc.clientCode ? `${pc.clientCode} • ` : ''}
+                              {pc.clientPhone || ''}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono">
+                            <div className="font-extrabold text-emerald-700 text-sm">
+                              {formatMoney(pc.filteredAmount)}
+                            </div>
+                            <div className="text-[10px] text-neutral-500">
+                              {pc.filteredCount} ta to&apos;lov
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex flex-wrap gap-1">
+                              {pc.filteredPayments.slice(0, 4).map((p, pIdx) => (
+                                <span
+                                  key={`${p.dateYmd}_${pIdx}`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-[10px] font-mono text-neutral-700"
+                                >
+                                  <span>{p.dateYmd}</span>
+                                  <span className="font-bold text-emerald-700">
+                                    {formatMoney(p.amount)}
+                                  </span>
+                                  <span className="text-neutral-500">({p.methodLabel})</span>
+                                </span>
+                              ))}
+                              {pc.filteredPayments.length > 4 && (
+                                <span className="text-[10px] text-neutral-500 font-semibold px-1 py-0.5">
+                                  +{pc.filteredPayments.length - 4} ta
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-center">
+                            {pc.inPlan ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                                Rejada ({formatMoney(pc.planTarget)})
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                Rejadan tashqari
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-sky-50 border-t-2 border-sky-200 text-xs font-extrabold">
+                      <tr>
+                        <td colSpan={2} className="py-2.5 px-3 text-sky-950">
+                          JAMI ({filteredPaidClients.length} ta mijoz)
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-emerald-800 text-sm">
+                          {formatMoney(paidFilterTotalSum)}
+                        </td>
+                        <td colSpan={2} />
+                      </tr>
+                    </tfoot>
                   </table>
                 </StickyTableWrapper>
               </div>

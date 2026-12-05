@@ -67,20 +67,27 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
   existingPlan,
   onSavePlan,
 }) => {
-  // Default start date (today) and end date (+30 days / 1 month minimum)
+  const formatLocalYmd = (d: Date): string => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const todayYmd = useMemo(() => formatLocalYmd(new Date()), []);
+
+  // Default start date (today) and end date (30 inclusive days)
   const defaultDates = useMemo(() => {
     const now = new Date();
-    const start = now.toISOString().slice(0, 10);
-    const nextMonth = new Date(now.getTime() + 30 * 24 * 3600 * 1000);
-    const end = nextMonth.toISOString().slice(0, 10);
+    const start = formatLocalYmd(now);
+    const nextMonth = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 29);
+    const end = formatLocalYmd(nextMonth);
     return { start, end };
   }, []);
 
-  // Determine if an active, non-expired 1-month plan already exists
+  // Determine if an active 1-month plan already exists (including past date ranges so they can be edited)
   const isEditingExisting = useMemo(() => {
-    if (!existingPlan || existingPlan.status !== 'active') return false;
-    const endMs = new Date(`${existingPlan.endDate}T23:59:59`).getTime();
-    return endMs >= Date.now();
+    return Boolean(existingPlan && existingPlan.status === 'active');
   }, [existingPlan]);
 
   // All clients from storage
@@ -188,8 +195,8 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
         let initEnd = existingPlan.endDate || defaultDates.end;
         const sMs = new Date(`${initStart}T00:00:00`).getTime();
         const eMs = new Date(`${initEnd}T00:00:00`).getTime();
-        if (Number.isFinite(sMs) && (!Number.isFinite(eMs) || Math.round((eMs - sMs) / (24 * 3600 * 1000)) < 30)) {
-          initEnd = new Date(sMs + 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+        if (Number.isFinite(sMs) && (!Number.isFinite(eMs) || eMs < sMs)) {
+          initEnd = initStart;
         }
         setStartDate(initStart);
         setEndDate(initEnd);
@@ -202,35 +209,167 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
     }
   }, [isOpen, existingPlan, defaultDates, allClients]);
 
-  // Calculate minimum allowed endDate (startDate + 30 days)
-  const minEndDate = useMemo(() => {
-    if (!startDate) return defaultDates.end;
-    const sMs = new Date(`${startDate}T00:00:00`).getTime();
-    if (isNaN(sMs)) return defaultDates.end;
-    return new Date(sMs + 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
-  }, [startDate, defaultDates.end]);
+  const isPastStartDate = useMemo(() => {
+    return Boolean(startDate && startDate < todayYmd);
+  }, [startDate, todayYmd]);
 
-  // Selected duration in days
+  // Effective maximum debt per client:
+  // - For today/future plans: strictly currentDebt.
+  // - For past start dates: currentDebt + debt payments collected since startDate (and saved initialDebt when editing),
+  //   so clients who already paid off during that past period can still be planned/edited.
+  const clientMaxDebtMap = useMemo<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    const savedMap = new Map<string, MonthlyPlanClientItem>();
+    if (existingPlan?.clientPlans && Array.isArray(existingPlan.clientPlans)) {
+      existingPlan.clientPlans.forEach((cp) => savedMap.set(cp.clientId, cp));
+    }
+
+    if (!isPastStartDate) {
+      allClients.forEach((c) => {
+        map[c.id] = Math.round(Math.max(0, c.currentDebt || 0) * 100) / 100;
+      });
+      return map;
+    }
+
+    const startMs = new Date(`${startDate}T00:00:00`).getTime();
+    const paidSinceStartByClient: Record<string, number> = {};
+
+    if (Number.isFinite(startMs)) {
+      const dailyPlans = storageService.getDailyPlans();
+      dailyPlans.forEach((dp) => {
+        const cid = dp.clientId;
+        if (!cid) return;
+
+        if (dp.actionsHistory && dp.actionsHistory.length > 0) {
+          dp.actionsHistory.forEach((act) => {
+            const actTime = act.timestamp ? new Date(act.timestamp).getTime() : NaN;
+            if (!Number.isFinite(actTime) || actTime < startMs) return;
+
+            if (act.financialAction && act.financialAction.amount > 0) {
+              paidSinceStartByClient[cid] =
+                (paidSinceStartByClient[cid] || 0) + act.financialAction.amount;
+            }
+            if (act.deliveryPayment) {
+              const overpayment = Math.max(
+                0,
+                (act.deliveryPayment.paidAmount || 0) - (act.deliveryPayment.totalAmount || 0)
+              );
+              if (overpayment > 0) {
+                paidSinceStartByClient[cid] = (paidSinceStartByClient[cid] || 0) + overpayment;
+              }
+            }
+            if (act.productsReturned && act.productsReturned.length > 0) {
+              const retSum = act.productsReturned.reduce(
+                (s, r) => s + (r.quantity || 0) * (r.unitPrice || 0),
+                0
+              );
+              if (retSum > 0) {
+                paidSinceStartByClient[cid] = (paidSinceStartByClient[cid] || 0) + retSum;
+              }
+            }
+          });
+        } else if (dp.completedAt) {
+          const actTime = new Date(dp.completedAt).getTime();
+          if (Number.isFinite(actTime) && actTime >= startMs) {
+            if (dp.financialAction && dp.financialAction.amount > 0) {
+              paidSinceStartByClient[cid] =
+                (paidSinceStartByClient[cid] || 0) + dp.financialAction.amount;
+            }
+            if (dp.deliveryPayment) {
+              const overpayment = Math.max(
+                0,
+                (dp.deliveryPayment.paidAmount || 0) - (dp.deliveryPayment.totalAmount || 0)
+              );
+              if (overpayment > 0) {
+                paidSinceStartByClient[cid] = (paidSinceStartByClient[cid] || 0) + overpayment;
+              }
+            }
+            if (dp.productsReturned && dp.productsReturned.length > 0) {
+              const retSum = dp.productsReturned.reduce(
+                (s, r) => s + (r.quantity || 0) * (r.unitPrice || 0),
+                0
+              );
+              if (retSum > 0) {
+                paidSinceStartByClient[cid] = (paidSinceStartByClient[cid] || 0) + retSum;
+              }
+            }
+          }
+        }
+      });
+
+      allClients.forEach((c) => {
+        if (!c.logs || !Array.isArray(c.logs)) return;
+        c.logs.forEach((l) => {
+          const text = `${l.title || ''} ${l.details || ''}`.toLowerCase();
+          const isDebtAddition =
+            text.includes("qarz qo'shildi") ||
+            text.includes("qarzdorlik qo'shildi") ||
+            (l.id && l.id.endsWith('_whdebt'));
+          if (
+            l.type === 'payment' &&
+            l.purpose !== 'product' &&
+            l.amountChanged &&
+            l.amountChanged > 0 &&
+            !(l.id && l.id.endsWith('_fin')) &&
+            !isDebtAddition
+          ) {
+            const lTime = l.timestamp ? new Date(l.timestamp).getTime() : NaN;
+            if (Number.isFinite(lTime) && lTime >= startMs) {
+              paidSinceStartByClient[c.id] =
+                (paidSinceStartByClient[c.id] || 0) + l.amountChanged;
+            }
+          }
+        });
+      });
+    }
+
+    allClients.forEach((c) => {
+      const paid = paidSinceStartByClient[c.id] || 0;
+      const savedCp = savedMap.get(c.id);
+      const savedFloor = savedCp
+        ? Math.max(Number(savedCp.initialDebt) || 0, Number(savedCp.targetAmount) || 0)
+        : 0;
+      const estimated = Math.max(0, (c.currentDebt || 0) + paid, savedFloor);
+      map[c.id] = Math.round(estimated * 100) / 100;
+    });
+
+    return map;
+  }, [allClients, isPastStartDate, startDate, existingPlan]);
+
+  const getClientMaxDebt = (c: Client): number => {
+    return clientMaxDebtMap[c.id] ?? Math.round(Math.max(0, c.currentDebt || 0) * 100) / 100;
+  };
+
+  // Selected duration in inclusive days (e.g. Nov 1 to Nov 30 = 30 days)
   const selectedDurationDays = useMemo(() => {
     if (!startDate || !endDate) return 0;
     const sMs = new Date(`${startDate}T00:00:00`).getTime();
     const eMs = new Date(`${endDate}T00:00:00`).getTime();
-    if (isNaN(sMs) || isNaN(eMs)) return 0;
-    return Math.round((eMs - sMs) / (24 * 3600 * 1000));
+    if (isNaN(sMs) || isNaN(eMs) || eMs < sMs) return 0;
+    return Math.round((eMs - sMs) / (24 * 3600 * 1000)) + 1;
   }, [startDate, endDate]);
 
-  // Compute exact 10-day window date labels
+  // Compute 3 decade date labels safely for any duration
   const decadeDateRanges = useMemo(() => {
-    const rawMs = startDate ? new Date(`${startDate}T00:00:00`).getTime() : Date.now();
-    const sMs = Number.isFinite(rawMs) ? rawMs : Date.now();
-    const d1End = new Date(sMs + 9 * 24 * 3600 * 1000).toISOString().slice(0, 10);
-    const d2Start = new Date(sMs + 10 * 24 * 3600 * 1000).toISOString().slice(0, 10);
-    const d2End = new Date(sMs + 19 * 24 * 3600 * 1000).toISOString().slice(0, 10);
-    const d3Start = new Date(sMs + 20 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    const DAY_MS = 24 * 3600 * 1000;
+    const rawStartMs = startDate ? new Date(`${startDate}T00:00:00`).getTime() : Date.now();
+    const sMs = Number.isFinite(rawStartMs) ? rawStartMs : Date.now();
+    const rawEndMs = endDate ? new Date(`${endDate}T00:00:00`).getTime() : sMs + 29 * DAY_MS;
+    const eMs = Number.isFinite(rawEndMs) && rawEndMs >= sMs ? rawEndMs : sMs + 29 * DAY_MS;
+    const totalDays = Math.max(1, Math.round((eMs - sMs) / DAY_MS) + 1);
+
+    const d1Days = totalDays >= 21 ? 10 : Math.max(1, Math.ceil(totalDays / 3));
+    const d2Days = totalDays >= 21 ? 10 : Math.max(1, Math.ceil((totalDays - d1Days) / 2));
+
+    const d1EndMs = Math.min(eMs, sMs + (d1Days - 1) * DAY_MS);
+    const d2StartMs = Math.min(eMs, d1EndMs + DAY_MS);
+    const d2EndMs = Math.min(eMs, d2StartMs + (d2Days - 1) * DAY_MS);
+    const d3StartMs = Math.min(eMs, d2EndMs + DAY_MS);
+
     return {
-      d1Range: `${startDate || '...'} — ${d1End}`,
-      d2Range: `${d2Start} — ${d2End}`,
-      d3Range: `${d3Start} — ${endDate || '...'}`,
+      d1Range: `${formatLocalYmd(new Date(sMs))} — ${formatLocalYmd(new Date(d1EndMs))}`,
+      d2Range: `${formatLocalYmd(new Date(d2StartMs))} — ${formatLocalYmd(new Date(d2EndMs))}`,
+      d3Range: `${formatLocalYmd(new Date(d3StartMs))} — ${formatLocalYmd(new Date(eMs))}`,
     };
   }, [startDate, endDate]);
 
@@ -239,7 +378,8 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
     const q = clientSearch.trim().toLowerCase();
     return allClients.filter((c) => {
       const draft = clientDrafts[c.id];
-      if (clientFilter === 'debtors' && c.currentDebt <= 0 && !draft?.selected) {
+      const effDebt = clientMaxDebtMap[c.id] ?? Math.max(0, c.currentDebt || 0);
+      if (clientFilter === 'debtors' && effDebt <= 0 && !draft?.selected) {
         return false;
       }
       if (clientFilter === 'selected' && !draft?.selected) {
@@ -253,7 +393,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
         (c.phone && c.phone.toLowerCase().includes(q))
       );
     });
-  }, [allClients, clientDrafts, clientSearch, clientFilter]);
+  }, [allClients, clientDrafts, clientSearch, clientFilter, clientMaxDebtMap]);
 
   // Summary of selected clients at the bottom (strictly drives top read-only Umumiy & 3x 10-day totals)
   const selectedClientsSummary = useMemo(() => {
@@ -296,24 +436,40 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
 
   const handleStartDateChange = (newStart: string) => {
     setStartDate(newStart);
-    if (newStart && endDate) {
+    if (newStart) {
       const sMs = new Date(`${newStart}T00:00:00`).getTime();
-      const eMs = new Date(`${endDate}T00:00:00`).getTime();
+      const eMs = endDate ? new Date(`${endDate}T00:00:00`).getTime() : NaN;
       if (!Number.isFinite(sMs)) return;
-      const diff = Number.isFinite(eMs) ? Math.round((eMs - sMs) / (24 * 3600 * 1000)) : 0;
-      if (diff < 30) {
-        const autoEnd = new Date(sMs + 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
-        setEndDate(autoEnd);
+      // Only adjust endDate automatically if endDate is missing or before newStart
+      if (!Number.isFinite(eMs) || eMs < sMs) {
+        const autoEnd = new Date(sMs + 29 * 24 * 3600 * 1000);
+        setEndDate(formatLocalYmd(autoEnd));
       }
     }
   };
 
   const setPresetDuration = (days: number) => {
-    const validDays = Math.max(30, days);
+    const validDays = Math.max(1, days);
     const rawMs = startDate ? new Date(`${startDate}T00:00:00`).getTime() : Date.now();
     const baseMs = Number.isFinite(rawMs) ? rawMs : Date.now();
-    const endObj = new Date(baseMs + validDays * 24 * 3600 * 1000);
-    setEndDate(endObj.toISOString().slice(0, 10));
+    const endObj = new Date(baseMs + (validDays - 1) * 24 * 3600 * 1000);
+    setEndDate(formatLocalYmd(endObj));
+  };
+
+  const setPresetPreviousMonth = () => {
+    const now = new Date();
+    const first = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const last = new Date(now.getFullYear(), now.getMonth(), 0);
+    setStartDate(formatLocalYmd(first));
+    setEndDate(formatLocalYmd(last));
+  };
+
+  const setPresetCurrentMonth = () => {
+    const now = new Date();
+    const first = new Date(now.getFullYear(), now.getMonth(), 1);
+    const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    setStartDate(formatLocalYmd(first));
+    setEndDate(formatLocalYmd(last));
   };
 
   // Per-client row handlers (all 3 decades start at 0, never auto-prefilled with debt)
@@ -340,11 +496,13 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
   };
 
   const handleClientDecadeChange = (client: Client, which: 1 | 2 | 3, valStr: string) => {
-    const maxDebt = Math.round(Math.max(0, client.currentDebt || 0) * 100) / 100;
+    const maxDebt = getClientMaxDebt(client);
 
     if (maxDebt <= 0) {
       setDebtLimitWarning(
-        `"${client.name}" mijozining hozirgi qarzi 0 USD — qarz undirish summasi kiritib bo'lmaydi!`
+        isPastStartDate
+          ? `"${client.name}" mijozining tanlangan davr boshidagi qarzi 0 USD — qarz undirish summasi kiritib bo'lmaydi!`
+          : `"${client.name}" mijozining hozirgi qarzi 0 USD — qarz undirish summasi kiritib bo'lmaydi!`
       );
       return;
     }
@@ -424,7 +582,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
     setClientDrafts((prev) => {
       const nextDrafts: Record<string, ClientDraftRow> = { ...prev };
       allClients.forEach((c) => {
-        if (c.currentDebt > 0) {
+        if (getClientMaxDebt(c) > 0) {
           const existing = nextDrafts[c.id];
           const d1 = existing?.decade1 ?? 0;
           const d2 = existing?.decade2 ?? 0;
@@ -523,7 +681,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
       await exportMonthlyDebtPlanToExcel({
         startDate,
         endDate,
-        totalDays: Math.max(30, selectedDurationDays),
+        totalDays: Math.max(1, selectedDurationDays),
         notes: notes.trim() || undefined,
         overallTarget: autoTargetAmount,
         overallCollected: Math.round(totalCol * 100) / 100,
@@ -565,24 +723,24 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
   const handleDownloadExcelTemplate = async () => {
     setErrorMsg(null);
     setExcelImportErrors([]);
-    if (!startDate || !endDate || selectedDurationDays < 30) {
+    if (!startDate || !endDate || selectedDurationDays < 1) {
       setErrorMsg(
-        "Excel shablonini yuklab olish uchun avval kamida 30 kunlik sana oralig'ini tanlang!"
+        "Excel shablonini yuklab olish uchun avval to'g'ri sana oralig'ini tanlang!"
       );
       return;
     }
 
     setIsDownloadingTemplate(true);
     try {
-      // Include all debtor clients (plus any already selected), debtors sorted by debt desc
+      // Include all debtor clients for the chosen period (plus any already selected), sorted by debt desc
       const templateClients = [...allClients]
-        .filter((c) => (c.currentDebt || 0) > 0 || clientDrafts[c.id]?.selected)
-        .sort((a, b) => (b.currentDebt || 0) - (a.currentDebt || 0))
+        .filter((c) => getClientMaxDebt(c) > 0 || clientDrafts[c.id]?.selected)
+        .sort((a, b) => getClientMaxDebt(b) - getClientMaxDebt(a))
         .map((c) => {
           const row = clientDrafts[c.id];
           return {
             clientName: c.name,
-            currentDebt: Math.max(0, c.currentDebt || 0),
+            currentDebt: getClientMaxDebt(c),
             decade1: row?.selected ? Number(row.decade1) || 0 : 0,
             decade2: row?.selected ? Number(row.decade2) || 0 : 0,
             decade3: row?.selected ? Number(row.decade3) || 0 : 0,
@@ -592,7 +750,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
       await exportMonthlyDebtPlanTemplateToExcel({
         startDate,
         endDate,
-        totalDays: Math.max(30, selectedDurationDays),
+        totalDays: Math.max(1, selectedDurationDays),
         d1Range: decadeDateRanges.d1Range,
         d2Range: decadeDateRanges.d2Range,
         d3Range: decadeDateRanges.d3Range,
@@ -613,16 +771,16 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
     setExcelImportSuccess(null);
     setExcelImportErrors([]);
 
-    if (!startDate || !endDate || selectedDurationDays < 30) {
+    if (!startDate || !endDate || selectedDurationDays < 1) {
       setErrorMsg(
-        "Excel faylni yuklashdan oldin kamida 30 kunlik sana oralig'ini (boshlanish va tugash sanasi) tanlang!"
+        "Excel faylni yuklashdan oldin to'g'ri sana oralig'ini (boshlanish va tugash sanasi) tanlang!"
       );
       return;
     }
 
     setIsImportingExcel(true);
     try {
-      const result = await parseMonthlyDebtPlanExcel(file, allClients);
+      const result = await parseMonthlyDebtPlanExcel(file, allClients, clientMaxDebtMap);
       if (result.errors.length > 0) {
         setExcelImportErrors(result.errors);
         return;
@@ -668,14 +826,14 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
       return;
     }
 
-    if (selectedDurationDays < 30) {
+    if (selectedDurationDays < 1) {
       setErrorMsg(
-        `Reja muddati eng kamida 30 kun bo'lishi shart! Hozir tanlangan muddat: ${selectedDurationDays} kun.`
+        "Tugash sanasi boshlanish sanasidan oldin bo'lishi mumkin emas! Iltimos, to'g'ri sana oralig'ini tanlang."
       );
       return;
     }
 
-    // Build clientPlans list from selected rows with total > 0, strictly enforcing <= currentDebt
+    // Build clientPlans list from selected rows with total > 0, strictly enforcing <= effective debt
     const clientPlans: MonthlyPlanClientItem[] = [];
     for (const c of allClients) {
       const row = clientDrafts[c.id];
@@ -687,10 +845,12 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
 
       if (cTot <= 0) continue;
 
-      const maxDebt = Math.round(Math.max(0, c.currentDebt || 0) * 100) / 100;
+      const maxDebt = getClientMaxDebt(c);
       if (cTot > maxDebt + 0.01) {
         setErrorMsg(
-          `"${c.name}" mijozining jami reja summasi (${cTot} USD) hozirgi qarzidan (${maxDebt} USD) oshib ketgan! Iltimos, hozirgi qarzdan oshirmay kiriting.`
+          isPastStartDate
+            ? `"${c.name}" mijozining jami reja summasi (${cTot} USD) tanlangan davrdagi maksimal qarzidan (${maxDebt} USD) oshib ketgan!`
+            : `"${c.name}" mijozining jami reja summasi (${cTot} USD) hozirgi qarzidan (${maxDebt} USD) oshib ketgan! Iltimos, hozirgi qarzdan oshirmay kiriting.`
         );
         return;
       }
@@ -817,11 +977,11 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-rose-700" />
                 <h3 className="text-xs sm:text-sm font-bold text-neutral-900 uppercase tracking-wide">
-                  1. Reja muddati (Eng kami 30 kun)
+                  1. Reja muddati (Eski, joriy yoki kelgusi sana oralig&apos;i)
                 </h3>
                 <span
                   className={`px-2 py-0.5 rounded-md text-[11px] font-bold font-mono ${
-                    selectedDurationDays >= 30
+                    selectedDurationDays >= 1
                       ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                       : 'bg-rose-100 text-rose-800 border border-rose-300'
                   }`}
@@ -831,6 +991,20 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={setPresetPreviousMonth}
+                  className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[11px] font-bold cursor-pointer transition"
+                >
+                  O&apos;tgan oy
+                </button>
+                <button
+                  type="button"
+                  onClick={setPresetCurrentMonth}
+                  className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-700 text-[11px] font-semibold cursor-pointer transition"
+                >
+                  Shu oy
+                </button>
                 <button
                   type="button"
                   onClick={() => setPresetDuration(30)}
@@ -883,18 +1057,28 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
 
               <div>
                 <label className="block text-xs font-bold text-neutral-700 mb-1">
-                  Tugash sanasi (Kamida +30 kun) <span className="text-rose-600">*</span>
+                  Tugash sanasi <span className="text-rose-600">*</span>
                 </label>
                 <input
                   type="date"
                   value={endDate}
-                  min={minEndDate}
+                  min={startDate || undefined}
                   onChange={(e) => setEndDate(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-xl border border-neutral-300 text-xs sm:text-sm font-mono font-semibold text-neutral-900 bg-white focus:outline-rose-600"
                   required
                 />
               </div>
             </div>
+
+            {isPastStartDate && (
+              <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-[11px] font-medium flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>
+                  Eski sana oralig&apos;i tanlandi ({startDate} — {endDate}). Ushbu davr ichidagi barcha
+                  qarz to&apos;lovlari indikatorda avtomatik hisobga olinadi.
+                </span>
+              </div>
+            )}
 
             {/* EXCEL ORQALI TAYYOR YUKLASH PANELI (Sana tanlangach avtomatik 1, 2 va 3-chi 10 kunliklar bilan tayyor) */}
             <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
@@ -917,7 +1101,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={handleDownloadExcelTemplate}
-                    disabled={isDownloadingTemplate || selectedDurationDays < 30}
+                    disabled={isDownloadingTemplate || selectedDurationDays < 1}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold shadow-2xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     title="Tanlangan sana oralig'i va 3 ta 10 kunlik bilan tayyor Excel shablonini yuklab olish"
                   >
@@ -939,7 +1123,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={isImportingExcel || selectedDurationDays < 30}
+                    disabled={isImportingExcel || selectedDurationDays < 1}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     title="To'ldirilgan Excel (.xlsx) faylni tekshirib rejaga yuklash"
                   >
@@ -1160,7 +1344,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
                       : 'text-neutral-600 hover:bg-neutral-100'
                   }`}
                 >
-                  Qarzdorlar ({allClients.filter((c) => c.currentDebt > 0).length})
+                  Qarzdorlar ({allClients.filter((c) => getClientMaxDebt(c) > 0).length})
                 </button>
                 <button
                   type="button"
@@ -1202,7 +1386,9 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
                     <tr>
                       <th className="py-2.5 px-3 w-10 text-center">Tanlash</th>
                       <th className="py-2.5 px-3">Mijoz F.I.Sh. / Telefon</th>
-                      <th className="py-2.5 px-3 text-right">Hozirgi qarzi</th>
+                      <th className="py-2.5 px-3 text-right">
+                        {isPastStartDate ? 'Davrdagi qarzi' : 'Hozirgi qarzi'}
+                      </th>
                       <th className="py-2.5 px-3 w-44 bg-rose-50/70">
                         Umumiy reja (USD) va Foizi (%)
                       </th>
@@ -1280,11 +1466,12 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
                               )
                             : 0;
 
+                        const maxDebt = getClientMaxDebt(client);
                         const debtCoveragePct =
-                          client.currentDebt > 0 && rowTot > 0
+                          maxDebt > 0 && rowTot > 0
                             ? Math.min(
                                 100,
-                                Math.round(((rowTot / client.currentDebt) * 100) * 10) / 10
+                                Math.round(((rowTot / maxDebt) * 100) * 10) / 10
                               )
                             : 0;
 
@@ -1321,7 +1508,12 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
                               </div>
                             </td>
                             <td className="py-2 px-3 text-right font-mono font-bold text-rose-800">
-                              {client.currentDebt > 0 ? formatMoney(client.currentDebt) : '0 $'}
+                              <div>{maxDebt > 0 ? formatMoney(maxDebt) : '0 $'}</div>
+                              {isPastStartDate && Math.abs(maxDebt - (client.currentDebt || 0)) > 0.01 && (
+                                <div className="text-[10px] font-normal text-neutral-500">
+                                  Hozir: {client.currentDebt > 0 ? formatMoney(client.currentDebt) : '0 $'}
+                                </div>
+                              )}
                             </td>
 
                             {/* 1) Umumiy reja (3 ta 10 kunlik yig'indisidan avtomatik, kulrang) */}
@@ -1352,7 +1544,6 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
 
                             {/* 2) 1-chi 10 kunlik va foizi (0 dan boshlanadi, faqat USD, qarzdan oshmaydi) */}
                             {(() => {
-                              const maxDebt = Math.round(Math.max(0, client.currentDebt || 0) * 100) / 100;
                               const maxD1 = Math.max(0, Math.round((maxDebt - rowD2 - rowD3) * 100) / 100);
                               const maxD2 = Math.max(0, Math.round((maxDebt - rowD1 - rowD3) * 100) / 100);
                               const maxD3 = Math.max(0, Math.round((maxDebt - rowD1 - rowD2) * 100) / 100);

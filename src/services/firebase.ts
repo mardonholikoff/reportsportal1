@@ -353,11 +353,76 @@ export function deleteLocalSystemLogs(logIds: string[]): void {
 // -------------------------------------------------------------
 const SHARED_CLOUD_DOC_ID = 'shared_cloud_state_v1';
 const SNAP_META_DOC_ID = 'sync_snap_v2_meta';
+const MONTHLY_PLANS_INDEX_DOC_ID = 'sync_snap_v2_monthly_plans_index';
+const MONTHLY_PLAN_DOC_MONTH_KEY = '__monthly_plan_doc__';
 const LEGACY_AGENT_MONTHLY_PLAN_PERM_DOC_ID = 'app_setting_agent_monthly_plan';
 const AGENT_MONTHLY_PLAN_PERM_DOC_ID = 'sync_snap_v2_agent_monthly_plan_perm';
 const FIRESTORE_REST_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
 
 let hasCleanedLegacyPermDoc = false;
+
+interface MonthlyPlansIndexDoc {
+  planIds: string[];
+  deletedMonthlyPlanIds: string[];
+  updatedAt: string;
+}
+
+function extractMonthlyPlanFromFirestoreDoc(docId: string, rawDoc: any): MonthlyPlan | null {
+  if (!rawDoc || typeof rawDoc !== 'object') return null;
+  if (
+    docId === SNAP_META_DOC_ID ||
+    docId === SHARED_CLOUD_DOC_ID ||
+    docId === MONTHLY_PLANS_INDEX_DOC_ID ||
+    docId === AGENT_MONTHLY_PLAN_PERM_DOC_ID ||
+    docId === LEGACY_AGENT_MONTHLY_PLAN_PERM_DOC_ID ||
+    docId.startsWith('sync_snap_v2_')
+  ) {
+    return null;
+  }
+  if (rawDoc.monthKey === MONTHLY_PLAN_DOC_MONTH_KEY && typeof rawDoc.payloadJson === 'string') {
+    try {
+      const parsed = JSON.parse(rawDoc.payloadJson);
+      if (isValidMonthlyPlanRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  if (isValidMonthlyPlanRecord(rawDoc)) {
+    return rawDoc;
+  }
+  return null;
+}
+
+function mergeMonthlyPlanLists(
+  lists: Array<MonthlyPlan[] | undefined | null>,
+  deletedPlanSet: Set<string>
+): MonthlyPlan[] {
+  const mpMap = new Map<string, MonthlyPlan>();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const mp of list) {
+      if (!isValidMonthlyPlanRecord(mp) || deletedPlanSet.has(mp.id)) continue;
+      const ex = mpMap.get(mp.id);
+      if (!ex) {
+        mpMap.set(mp.id, mp);
+        continue;
+      }
+      const exMs = new Date(ex.updatedAt || ex.createdAt || 0).getTime();
+      const newMs = new Date(mp.updatedAt || mp.createdAt || 0).getTime();
+      const exHist = ex.editHistory?.length || 0;
+      const newHist = mp.editHistory?.length || 0;
+      if (newHist > exHist || (newHist === exHist && newMs >= exMs)) {
+        mpMap.set(mp.id, mp);
+      }
+    }
+  }
+  return Array.from(mpMap.values()).sort(
+    (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+  );
+}
 
 function isValidMonthlyPlanRecord(mp: any): mp is MonthlyPlan {
   if (!mp || typeof mp !== 'object') return false;
@@ -470,14 +535,18 @@ async function readFirestoreDocJson(docId: string): Promise<any | null> {
   }
 }
 
-async function patchFirestoreDocJson(docId: string, jsonStr: string): Promise<'ok' | 'quota' | 'error'> {
+async function patchFirestoreDocJson(
+  docId: string,
+  jsonStr: string,
+  monthKey = '__sync_snapshot__'
+): Promise<'ok' | 'quota' | 'error'> {
   if (Date.now() < firestoreCooldownUntil) return 'quota';
   try {
     const url = `${FIRESTORE_REST_BASE}/monthlyPlans/${docId}?key=${firebaseConfig.apiKey}`;
     const bodyStr = JSON.stringify({
       fields: {
         id: { stringValue: docId },
-        monthKey: { stringValue: '__sync_snapshot__' },
+        monthKey: { stringValue: monthKey },
         payloadJson: { stringValue: jsonStr },
         updatedAt: { stringValue: new Date().toISOString() },
       },
@@ -562,39 +631,60 @@ function parseMonthlySnapshotDocs(
     let legacySnap: CloudStatePayload | null = null;
 
     let standalonePerm: AgentMonthlyPlanPermission | undefined;
+    let monthlyIndex: MonthlyPlansIndexDoc | null = null;
+    const standaloneMonthlyPlans: MonthlyPlan[] = [];
+
     for (const d of docs) {
       const data = d.data();
-      if (!data || typeof data.payloadJson !== 'string') continue;
-      if (d.id === SNAP_META_DOC_ID) {
+      if (!data) continue;
+      if (d.id === SNAP_META_DOC_ID && typeof data.payloadJson === 'string') {
         meta = JSON.parse(data.payloadJson);
-      } else if (d.id === AGENT_MONTHLY_PLAN_PERM_DOC_ID) {
+      } else if (d.id === MONTHLY_PLANS_INDEX_DOC_ID && typeof data.payloadJson === 'string') {
+        const parsedIdx = JSON.parse(data.payloadJson);
+        if (parsedIdx && typeof parsedIdx === 'object') {
+          monthlyIndex = {
+            planIds: Array.isArray(parsedIdx.planIds) ? parsedIdx.planIds : [],
+            deletedMonthlyPlanIds: Array.isArray(parsedIdx.deletedMonthlyPlanIds)
+              ? parsedIdx.deletedMonthlyPlanIds
+              : [],
+            updatedAt: typeof parsedIdx.updatedAt === 'string' ? parsedIdx.updatedAt : '',
+          };
+        }
+      } else if (d.id === AGENT_MONTHLY_PLAN_PERM_DOC_ID && typeof data.payloadJson === 'string') {
         const parsedPerm = JSON.parse(data.payloadJson);
         if (parsedPerm && typeof parsedPerm === 'object') {
           standalonePerm = parsedPerm as AgentMonthlyPlanPermission;
         }
-      } else if (d.id.startsWith('sync_snap_v2_clients_')) {
+      } else if (d.id.startsWith('sync_snap_v2_clients_') && typeof data.payloadJson === 'string') {
         const idx = Number(d.id.replace('sync_snap_v2_clients_', ''));
         const parsed = JSON.parse(data.payloadJson);
         if (!isNaN(idx) && Array.isArray(parsed?.items)) clientChunks.set(idx, parsed.items);
-      } else if (d.id.startsWith('sync_snap_v2_warehouse_')) {
+      } else if (d.id.startsWith('sync_snap_v2_warehouse_') && typeof data.payloadJson === 'string') {
         const idx = Number(d.id.replace('sync_snap_v2_warehouse_', ''));
         const parsed = JSON.parse(data.payloadJson);
         if (!isNaN(idx) && Array.isArray(parsed?.items)) whChunks.set(idx, parsed.items);
-      } else if (d.id.startsWith('sync_snap_v2_plans_')) {
+      } else if (d.id.startsWith('sync_snap_v2_plans_') && typeof data.payloadJson === 'string') {
         const idx = Number(d.id.replace('sync_snap_v2_plans_', ''));
         const parsed = JSON.parse(data.payloadJson);
         if (!isNaN(idx) && Array.isArray(parsed?.items)) planChunks.set(idx, parsed.items);
-      } else if (d.id.startsWith('sync_snap_v2_logs_')) {
+      } else if (d.id.startsWith('sync_snap_v2_logs_') && typeof data.payloadJson === 'string') {
         const idx = Number(d.id.replace('sync_snap_v2_logs_', ''));
         const parsed = JSON.parse(data.payloadJson);
         if (!isNaN(idx) && Array.isArray(parsed?.items)) logChunks.set(idx, parsed.items);
-      } else if (d.id === SHARED_CLOUD_DOC_ID) {
+      } else if (d.id === SHARED_CLOUD_DOC_ID && typeof data.payloadJson === 'string') {
         legacySnap = JSON.parse(data.payloadJson) as CloudStatePayload;
+      } else {
+        const mp = extractMonthlyPlanFromFirestoreDoc(d.id, data);
+        if (mp) {
+          standaloneMonthlyPlans.push(mp);
+        }
       }
     }
 
     if (
       meta ||
+      monthlyIndex ||
+      standaloneMonthlyPlans.length > 0 ||
       standalonePerm ||
       clientChunks.size > 0 ||
       whChunks.size > 0 ||
@@ -647,21 +737,45 @@ function parseMonthlySnapshotDocs(
         }
       }
 
+      const deletedPlanIdsSet = new Set<string>([
+        ...(Array.isArray(meta?.deletedPlanIds) ? meta.deletedPlanIds : []),
+        ...(monthlyIndex?.deletedMonthlyPlanIds || []),
+      ]);
+
+      const mergedMonthlyPlans = mergeMonthlyPlanLists(
+        [
+          Array.isArray(meta?.monthlyPlans) ? meta.monthlyPlans : undefined,
+          standaloneMonthlyPlans,
+        ],
+        deletedPlanIdsSet
+      );
+
+      const latestUpdatedAt = (() => {
+        const candidates = [meta?.updatedAt, monthlyIndex?.updatedAt].filter(
+          (x): x is string => typeof x === 'string' && x.length > 0
+        );
+        if (candidates.length === 0) return new Date().toISOString();
+        return candidates.sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0];
+      })();
+
       return {
         clients,
         warehouseProducts,
         dailyPlans,
-        monthlyPlans: Array.isArray(meta?.monthlyPlans)
-          ? meta.monthlyPlans.filter(isValidMonthlyPlanRecord)
-          : undefined,
+        monthlyPlans:
+          Array.isArray(meta?.monthlyPlans) ||
+          standaloneMonthlyPlans.length > 0 ||
+          Boolean(monthlyIndex)
+            ? mergedMonthlyPlans
+            : undefined,
         agentMonthlyPlanPermission: resolvedPerm,
         systemLogs,
         deletedClientIds: Array.isArray(meta?.deletedClientIds) ? meta.deletedClientIds : [],
         deletedWarehouseIds: Array.isArray(meta?.deletedWarehouseIds)
           ? meta.deletedWarehouseIds
           : [],
-        deletedPlanIds: Array.isArray(meta?.deletedPlanIds) ? meta.deletedPlanIds : [],
-        updatedAt: meta?.updatedAt || new Date().toISOString(),
+        deletedPlanIds: Array.from(deletedPlanIdsSet),
+        updatedAt: latestUpdatedAt,
         _metaClientChunks: Number(meta?.clientChunksCount) || 0,
         _metaWarehouseChunks: Number(meta?.warehouseChunksCount) || 0,
         _metaPlanChunks: Number(meta?.planChunksCount) || 0,
@@ -676,6 +790,7 @@ function parseMonthlySnapshotDocs(
 }
 
 let lastReadFirestoreMetaUpdatedAt = '';
+let lastReadMonthlyIndexUpdatedAt = '';
 let cachedFirestoreSnapshot: CloudStatePayload | null = null;
 let lastReadCloudWasUnchanged = false;
 
@@ -685,19 +800,77 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
   lastReadCloudWasUnchanged = false;
   let restResult: CloudStatePayload | null = null;
   try {
-    // 1. Try reading chunked v2 metadata + chunks via REST first
-    const meta = await readFirestoreDocJson(SNAP_META_DOC_ID);
+    // 1. Try reading chunked v2 metadata + dedicated monthly plans index via REST in parallel
+    const [meta, monthlyIndex] = await Promise.all([
+      readFirestoreDocJson(SNAP_META_DOC_ID),
+      readFirestoreDocJson(MONTHLY_PLANS_INDEX_DOC_ID),
+    ]);
+    const indexUpdatedAt =
+      monthlyIndex && typeof monthlyIndex.updatedAt === 'string' ? monthlyIndex.updatedAt : '';
+
     if (meta && typeof meta === 'object') {
       const metaUpdatedAt = typeof meta.updatedAt === 'string' ? meta.updatedAt : '';
-      if (
-        !forceFull &&
-        metaUpdatedAt &&
-        metaUpdatedAt === lastReadFirestoreMetaUpdatedAt &&
-        cachedFirestoreSnapshot
-      ) {
+      const metaUnchanged = Boolean(
+        metaUpdatedAt && metaUpdatedAt === lastReadFirestoreMetaUpdatedAt
+      );
+      const indexUnchanged = indexUpdatedAt === lastReadMonthlyIndexUpdatedAt;
+      if (!forceFull && metaUnchanged && indexUnchanged && cachedFirestoreSnapshot) {
         lastReadCloudWasUnchanged = true;
         return cachedFirestoreSnapshot;
       }
+
+      const deletedPlanIdsSet = new Set<string>([
+        ...(Array.isArray(meta.deletedPlanIds) ? meta.deletedPlanIds : []),
+        ...(Array.isArray(monthlyIndex?.deletedMonthlyPlanIds)
+          ? monthlyIndex.deletedMonthlyPlanIds
+          : []),
+      ]);
+
+      const standalonePlanIds = new Set<string>();
+      if (Array.isArray(monthlyIndex?.planIds)) {
+        monthlyIndex.planIds.forEach((id: unknown) => {
+          if (typeof id === 'string' && id && !deletedPlanIdsSet.has(id)) {
+            standalonePlanIds.add(id);
+          }
+        });
+      }
+      if (Array.isArray(meta.monthlyPlanIds)) {
+        meta.monthlyPlanIds.forEach((id: unknown) => {
+          if (typeof id === 'string' && id && !deletedPlanIdsSet.has(id)) {
+            standalonePlanIds.add(id);
+          }
+        });
+      }
+
+      // Fast path: if only monthlyPlansIndex changed (meta is unchanged), refresh ONLY standalone monthly plan docs
+      if (!forceFull && metaUnchanged && !indexUnchanged && cachedFirestoreSnapshot) {
+        const fetchedPlans = await Promise.all(
+          Array.from(standalonePlanIds).map((pid) => readFirestoreDocJson(pid))
+        );
+        const validStandalone = fetchedPlans.filter(isValidMonthlyPlanRecord);
+        const mergedMp = mergeMonthlyPlanLists(
+          [
+            Array.isArray(meta.monthlyPlans) ? meta.monthlyPlans : undefined,
+            validStandalone,
+          ],
+          deletedPlanIdsSet
+        );
+        const nextSnap: CloudStatePayload = {
+          ...cachedFirestoreSnapshot,
+          monthlyPlans: mergedMp,
+          deletedPlanIds: Array.from(
+            new Set<string>([
+              ...(cachedFirestoreSnapshot.deletedPlanIds || []),
+              ...Array.from(deletedPlanIdsSet),
+            ])
+          ),
+          updatedAt: indexUpdatedAt || cachedFirestoreSnapshot.updatedAt,
+        };
+        lastReadMonthlyIndexUpdatedAt = indexUpdatedAt;
+        cachedFirestoreSnapshot = nextSnap;
+        return nextSnap;
+      }
+
       const metaClientChunks = Number(meta.clientChunksCount) || 0;
       const metaWarehouseChunks = Number(meta.warehouseChunksCount) || 0;
       const metaPlanChunks = Number(meta.planChunksCount) || 0;
@@ -740,11 +913,20 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
           }))
         );
       }
+      Array.from(standalonePlanIds).forEach((pid) => {
+        fetchPromises.push(
+          readFirestoreDocJson(pid).then((d) => ({
+            type: 'monthly_plan',
+            items: isValidMonthlyPlanRecord(d) ? [d] : [],
+          }))
+        );
+      });
 
       const results = await Promise.all(fetchPromises);
       const clients: Client[] = [];
       const warehouseProducts: WarehouseProduct[] = [];
       const dailyPlans: any[] = [];
+      const standaloneMonthlyPlans: MonthlyPlan[] = [];
       const logsMap = new Map<string, SystemLog>();
       if (Array.isArray(meta.systemLogs)) {
         meta.systemLogs.forEach((l: SystemLog) => {
@@ -755,6 +937,7 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
         if (r.type === 'clients') clients.push(...r.items);
         else if (r.type === 'warehouse') warehouseProducts.push(...r.items);
         else if (r.type === 'plans') dailyPlans.push(...r.items);
+        else if (r.type === 'monthly_plan') standaloneMonthlyPlans.push(...r.items);
         else if (r.type === 'logs') {
           r.items.forEach((l: SystemLog) => {
             if (l && l.id) logsMap.set(l.id, l);
@@ -766,13 +949,24 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
         (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
       );
 
+      const mergedMonthlyPlans = mergeMonthlyPlanLists(
+        [
+          Array.isArray(meta.monthlyPlans) ? meta.monthlyPlans : undefined,
+          standaloneMonthlyPlans,
+        ],
+        deletedPlanIdsSet
+      );
+
       restResult = {
         clients,
         warehouseProducts,
         dailyPlans,
-        monthlyPlans: Array.isArray(meta.monthlyPlans)
-          ? meta.monthlyPlans.filter(isValidMonthlyPlanRecord)
-          : undefined,
+        monthlyPlans:
+          Array.isArray(meta.monthlyPlans) ||
+          standaloneMonthlyPlans.length > 0 ||
+          Boolean(monthlyIndex)
+            ? mergedMonthlyPlans
+            : undefined,
         agentMonthlyPlanPermission:
           meta.agentMonthlyPlanPermission && typeof meta.agentMonthlyPlanPermission === 'object'
             ? meta.agentMonthlyPlanPermission
@@ -780,31 +974,52 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
         systemLogs,
         deletedClientIds: Array.isArray(meta.deletedClientIds) ? meta.deletedClientIds : [],
         deletedWarehouseIds: Array.isArray(meta.deletedWarehouseIds) ? meta.deletedWarehouseIds : [],
-        deletedPlanIds: Array.isArray(meta.deletedPlanIds) ? meta.deletedPlanIds : [],
-        updatedAt: meta.updatedAt || new Date().toISOString(),
+        deletedPlanIds: Array.from(deletedPlanIdsSet),
+        updatedAt: meta.updatedAt || indexUpdatedAt || new Date().toISOString(),
         _metaClientChunks: metaClientChunks,
         _metaWarehouseChunks: metaWarehouseChunks,
         _metaPlanChunks: metaPlanChunks,
         _metaLogChunks: metaLogChunks,
       };
     } else {
-      // 2. If meta is missing, probe chunk 0 docs or legacy snapshot directly
+      // 2. If meta is missing, probe chunk 0 docs, monthly index, or legacy snapshot directly
       const [c0, w0, p0, legacy] = await Promise.all([
         readFirestoreDocJson('sync_snap_v2_clients_0'),
         readFirestoreDocJson('sync_snap_v2_warehouse_0'),
         readFirestoreDocJson('sync_snap_v2_plans_0'),
         readFirestoreDocJson(SHARED_CLOUD_DOC_ID),
       ]);
-      if (c0 || w0 || p0) {
+      const deletedFromIndex = new Set<string>(
+        Array.isArray(monthlyIndex?.deletedMonthlyPlanIds)
+          ? monthlyIndex.deletedMonthlyPlanIds
+          : []
+      );
+      const indexPlanIds: string[] = Array.isArray(monthlyIndex?.planIds)
+        ? monthlyIndex.planIds.filter(
+            (id: unknown): id is string => typeof id === 'string' && !deletedFromIndex.has(id)
+          )
+        : [];
+      const fetchedStandalone =
+        indexPlanIds.length > 0
+          ? (await Promise.all(indexPlanIds.map((pid) => readFirestoreDocJson(pid)))).filter(
+              isValidMonthlyPlanRecord
+            )
+          : [];
+
+      if (c0 || w0 || p0 || fetchedStandalone.length > 0 || monthlyIndex) {
         restResult = {
           clients: Array.isArray(c0?.items) ? c0.items : [],
           warehouseProducts: Array.isArray(w0?.items) ? w0.items : [],
           dailyPlans: Array.isArray(p0?.items) ? p0.items : [],
+          monthlyPlans:
+            fetchedStandalone.length > 0 || Boolean(monthlyIndex)
+              ? mergeMonthlyPlanLists([fetchedStandalone], deletedFromIndex)
+              : undefined,
           systemLogs: [],
           deletedClientIds: [],
           deletedWarehouseIds: [],
-          deletedPlanIds: [],
-          updatedAt: new Date().toISOString(),
+          deletedPlanIds: Array.from(deletedFromIndex),
+          updatedAt: indexUpdatedAt || new Date().toISOString(),
           _metaClientChunks: 0,
           _metaWarehouseChunks: 0,
           _metaPlanChunks: 0,
@@ -813,31 +1028,35 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
         restResult = legacy as CloudStatePayload;
       }
     }
+
+    const restHasExpectedClients =
+      !restResult?._metaClientChunks || (restResult?.clients.length || 0) > 0;
+    const restHasExpectedWh =
+      !restResult?._metaWarehouseChunks || (restResult?.warehouseProducts.length || 0) > 0;
+    const restHasExpectedPlans =
+      !restResult?._metaPlanChunks || (restResult?.dailyPlans.length || 0) > 0;
+
+    if (
+      restResult &&
+      restHasExpectedClients &&
+      restHasExpectedWh &&
+      restHasExpectedPlans &&
+      (restResult.clients.length > 0 ||
+        restResult.warehouseProducts.length > 0 ||
+        restResult.dailyPlans.length > 0 ||
+        (restResult.monthlyPlans && restResult.monthlyPlans.length > 0))
+    ) {
+      if (meta && typeof meta.updatedAt === 'string' && meta.updatedAt) {
+        lastReadFirestoreMetaUpdatedAt = meta.updatedAt;
+      } else if (restResult.updatedAt) {
+        lastReadFirestoreMetaUpdatedAt = restResult.updatedAt;
+      }
+      lastReadMonthlyIndexUpdatedAt = indexUpdatedAt;
+      cachedFirestoreSnapshot = restResult;
+      return restResult;
+    }
   } catch {
     restResult = null;
-  }
-
-  const restHasExpectedClients =
-    !restResult?._metaClientChunks || (restResult?.clients.length || 0) > 0;
-  const restHasExpectedWh =
-    !restResult?._metaWarehouseChunks || (restResult?.warehouseProducts.length || 0) > 0;
-  const restHasExpectedPlans =
-    !restResult?._metaPlanChunks || (restResult?.dailyPlans.length || 0) > 0;
-
-  if (
-    restResult &&
-    restHasExpectedClients &&
-    restHasExpectedWh &&
-    restHasExpectedPlans &&
-    (restResult.clients.length > 0 ||
-      restResult.warehouseProducts.length > 0 ||
-      restResult.dailyPlans.length > 0)
-  ) {
-    if (restResult.updatedAt) {
-      lastReadFirestoreMetaUpdatedAt = restResult.updatedAt;
-    }
-    cachedFirestoreSnapshot = restResult;
-    return restResult;
   }
 
   // 3. SDK WebChannel fallback via getDocsFromServer (works even if REST fetch is blocked on mobile network/browser)
@@ -1044,7 +1263,10 @@ function computeStateSignature(state: CloudStatePayload): string {
     .sort()
     .join(',');
   const mpSig = (state.monthlyPlans || [])
-    .map((m) => `${m.id}:${m.updatedAt || m.createdAt || ''}:${(m.editHistory || []).length}`)
+    .map(
+      (m) =>
+        `${m.id}:${m.planType || 'debt'}:${m.status || ''}:${m.startDate || ''}:${m.endDate || ''}:${m.targets?.[0]?.targetAmount || 0}:${(m.clientPlans || []).length}:${(m.productClientPlans || []).length}:${m.updatedAt || m.createdAt || ''}:${(m.editHistory || []).length}`
+    )
     .sort()
     .join('|');
   const permSig = state.agentMonthlyPlanPermission
@@ -1147,7 +1369,48 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
       const planChunks = chunkArrayByByteSize(compactPlans, 320_000);
       const logChunks = chunkArrayByByteSize(compactLogs, 300_000);
 
+      const cleanMonthlyPlans = cleanFirestoreData(currentPayload.monthlyPlans || []);
+      const deletedMonthlyPlanIds = (currentPayload.deletedPlanIds || []).filter(
+        (id) => typeof id === 'string' && (id.startsWith('mp_') || id.startsWith('mpp_'))
+      );
+
+      // Persist standalone monthly plan docs + lightweight index FIRST so monthly debt/product plans
+      // are NEVER lost even if large client/log chunks hit quota or take several seconds!
       let abortedByQuota = false;
+      for (const mp of cleanMonthlyPlans) {
+        if (!mp || !mp.id) continue;
+        const st = await patchFirestoreDocJson(
+          mp.id,
+          JSON.stringify(mp),
+          MONTHLY_PLAN_DOC_MONTH_KEY
+        );
+        if (st === 'quota') {
+          abortedByQuota = true;
+          break;
+        }
+      }
+      if (abortedByQuota) {
+        lastSuccess = false;
+        break;
+      }
+
+      const indexUpdatedAt = new Date().toISOString();
+      const idxSt = await patchFirestoreDocJson(
+        MONTHLY_PLANS_INDEX_DOC_ID,
+        JSON.stringify({
+          planIds: cleanMonthlyPlans.map((m) => m.id),
+          deletedMonthlyPlanIds,
+          updatedAt: indexUpdatedAt,
+        })
+      );
+      if (idxSt === 'quota') {
+        lastSuccess = false;
+        break;
+      }
+      if (idxSt === 'ok') {
+        lastReadMonthlyIndexUpdatedAt = indexUpdatedAt;
+      }
+
       for (let i = 0; i < clientChunks.length; i++) {
         const st = await patchFirestoreDocJson(
           `sync_snap_v2_clients_${i}`,
@@ -1209,21 +1472,32 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
       }
 
       const newUpdatedAt = new Date().toISOString();
-      const metaJson = JSON.stringify(
-        cleanFirestoreData({
-          clientChunksCount: clientChunks.length,
-          warehouseChunksCount: warehouseChunks.length,
-          planChunksCount: planChunks.length,
-          logChunksCount: logChunks.length,
-          systemLogs: compactLogs.slice(0, 80),
-          monthlyPlans: cleanFirestoreData(currentPayload.monthlyPlans || []),
-          agentMonthlyPlanPermission: currentPayload.agentMonthlyPlanPermission || null,
-          deletedClientIds: currentPayload.deletedClientIds || [],
-          deletedWarehouseIds: currentPayload.deletedWarehouseIds || [],
-          deletedPlanIds: currentPayload.deletedPlanIds || [],
-          updatedAt: newUpdatedAt,
-        })
-      );
+      const baseMetaObj = cleanFirestoreData({
+        clientChunksCount: clientChunks.length,
+        warehouseChunksCount: warehouseChunks.length,
+        planChunksCount: planChunks.length,
+        logChunksCount: logChunks.length,
+        systemLogs: compactLogs.slice(0, 80),
+        monthlyPlanIds: cleanMonthlyPlans.map((m) => m.id),
+        monthlyPlans: cleanMonthlyPlans,
+        agentMonthlyPlanPermission: currentPayload.agentMonthlyPlanPermission || null,
+        deletedClientIds: currentPayload.deletedClientIds || [],
+        deletedWarehouseIds: currentPayload.deletedWarehouseIds || [],
+        deletedPlanIds: currentPayload.deletedPlanIds || [],
+        updatedAt: newUpdatedAt,
+      });
+
+      // Guard against Firestore's 1 MiB single-document limit: if inline monthlyPlans + logs makes meta too large,
+      // omit the inline copy (standalone per-plan docs + monthlyPlanIds + index already hold the complete plans!).
+      let metaJson = JSON.stringify(baseMetaObj);
+      if (metaJson.length > 720_000) {
+        const slimMetaObj = {
+          ...baseMetaObj,
+          monthlyPlans: undefined,
+          systemLogs: compactLogs.slice(0, 40),
+        };
+        metaJson = JSON.stringify(cleanFirestoreData(slimMetaObj));
+      }
 
       const metaSt = await patchFirestoreDocJson(SNAP_META_DOC_ID, metaJson);
       if (metaSt === 'ok') {
@@ -1597,17 +1871,95 @@ export async function deleteWarehouseProductFromFirestore(productId: string): Pr
   scheduleCloudStatePush(50);
 }
 
-// Sync Monthly Plans
+// Sync Monthly Plans (direct immediate per-plan doc + lightweight index, so plans NEVER vanish!)
+const recentMonthlyPlanPushCache = new Map<string, { sig: string; at: number }>();
+
+async function syncMonthlyPlansIndexDoc(extraPlanId?: string, extraDeletedId?: string): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  try {
+    const remoteIndex = await readFirestoreDocJson(MONTHLY_PLANS_INDEX_DOC_ID);
+    const deletedSet = new Set<string>(
+      Array.from(getDeletedPlanIds()).filter((id) => id.startsWith('mp_') || id.startsWith('mpp_'))
+    );
+    if (Array.isArray(remoteIndex?.deletedMonthlyPlanIds)) {
+      remoteIndex.deletedMonthlyPlanIds.forEach((id: unknown) => {
+        if (typeof id === 'string' && id) {
+          deletedSet.add(id);
+          markPlanAsDeleted(id);
+        }
+      });
+    }
+    if (extraDeletedId) {
+      deletedSet.add(extraDeletedId);
+    }
+
+    const planIdsSet = new Set<string>();
+    if (Array.isArray(remoteIndex?.planIds)) {
+      remoteIndex.planIds.forEach((id: unknown) => {
+        if (typeof id === 'string' && id && !deletedSet.has(id)) {
+          planIdsSet.add(id);
+        }
+      });
+    }
+    storageService.getMonthlyPlans().forEach((mp) => {
+      if (mp && mp.id && !deletedSet.has(mp.id)) {
+        planIdsSet.add(mp.id);
+      }
+    });
+    if (extraPlanId && !deletedSet.has(extraPlanId)) {
+      planIdsSet.add(extraPlanId);
+    }
+
+    const updatedAt = new Date().toISOString();
+    const st = await patchFirestoreDocJson(
+      MONTHLY_PLANS_INDEX_DOC_ID,
+      JSON.stringify({
+        planIds: Array.from(planIdsSet),
+        deletedMonthlyPlanIds: Array.from(deletedSet),
+        updatedAt,
+      })
+    );
+    if (st === 'ok') {
+      lastReadMonthlyIndexUpdatedAt = updatedAt;
+    }
+  } catch {
+    // ignore transient network errors; background snapshot sync will retry
+  }
+}
+
 export async function syncMonthlyPlanToFirestore(plan: MonthlyPlan): Promise<void> {
-  pushToServerRelay({ monthlyPlans: [plan] });
-  scheduleCloudStatePush(100);
+  if (!plan || !plan.id) return;
+  const cleanPlan = cleanFirestoreData(plan);
+  const planSig = computeMonthlyPlansSliceSig([cleanPlan]);
+  const prevPush = recentMonthlyPlanPushCache.get(plan.id);
+  const now = Date.now();
+  if (prevPush && prevPush.sig === planSig && now - prevPush.at < 4000) {
+    return;
+  }
+  recentMonthlyPlanPushCache.set(plan.id, { sig: planSig, at: now });
+
+  // 1. Immediately persist to dedicated per-plan Firestore document (<200ms, full 1 MiB budget)
+  //    and push to server relay in parallel — NEVER wait for large client/log chunk uploads!
+  await Promise.allSettled([
+    patchFirestoreDocJson(plan.id, JSON.stringify(cleanPlan), MONTHLY_PLAN_DOC_MONTH_KEY),
+    pushToServerRelay({ monthlyPlans: [cleanPlan] }),
+  ]);
+
+  // 2. Update the tiny monthly plans index doc so all other devices & REST polls discover this plan immediately
+  await syncMonthlyPlansIndexDoc(plan.id);
+
+  // 3. Also schedule full cloud snapshot sync in the background
+  scheduleCloudStatePush(200);
 }
 
 export async function deleteMonthlyPlanFromFirestore(planId: string): Promise<void> {
   if (!planId) return;
   markPlanAsDeleted(planId);
+  recentMonthlyPlanPushCache.delete(planId);
   await Promise.allSettled([
     deleteFirestoreDoc(planId),
+    syncMonthlyPlansIndexDoc(undefined, planId),
     pushToServerRelay({ deletedPlanIds: [planId] }),
   ]);
   const payload = buildLocalCloudStatePayload();
@@ -1670,7 +2022,7 @@ function computeMonthlyPlansSliceSig(items: MonthlyPlan[]): string {
   return items
     .map(
       (m) =>
-        `${m.id}:${m.updatedAt || m.createdAt || ''}:${(m.editHistory || []).length}`
+        `${m.id}:${m.planType || 'debt'}:${m.status || ''}:${m.startDate || ''}:${m.endDate || ''}:${m.targets?.[0]?.targetAmount || 0}:${(m.clientPlans || []).length}:${(m.productClientPlans || []).length}:${m.updatedAt || m.createdAt || ''}:${(m.editHistory || []).length}`
     )
     .sort()
     .join('|');
@@ -1853,7 +2205,11 @@ export function subscribeToFirestoreData(callbacks: {
           }
           return;
         }
-        if (d.id === SNAP_META_DOC_ID || d.id.startsWith('sync_snap_v2_')) {
+        if (
+          d.id === SNAP_META_DOC_ID ||
+          d.id === MONTHLY_PLANS_INDEX_DOC_ID ||
+          d.id.startsWith('sync_snap_v2_')
+        ) {
           hasV2Update = true;
           return;
         }
@@ -1869,9 +2225,9 @@ export function subscribeToFirestoreData(callbacks: {
           }
           return;
         }
-        const rawDoc = d.data();
-        if (isValidMonthlyPlanRecord(rawDoc)) {
-          monthlyList.push(rawDoc);
+        const mp = extractMonthlyPlanFromFirestoreDoc(d.id, d.data());
+        if (mp) {
+          monthlyList.push(mp);
         }
       });
       if (hasV2Update) {
@@ -1882,7 +2238,8 @@ export function subscribeToFirestoreData(callbacks: {
             directSnap.warehouseProducts.length > 0 ||
             directSnap.dailyPlans.length > 0 ||
             Boolean(directSnap.agentMonthlyPlanPermission) ||
-            (directSnap.monthlyPlans && directSnap.monthlyPlans.length > 0))
+            (directSnap.monthlyPlans && directSnap.monthlyPlans.length > 0) ||
+            (directSnap.deletedPlanIds && directSnap.deletedPlanIds.length > 0))
         ) {
           latestOnSnapshotCloudPayload = directSnap;
           if (directSnap.updatedAt) {
@@ -1903,12 +2260,13 @@ export function subscribeToFirestoreData(callbacks: {
             }
           });
         }
-      }
-      if (callbacks.onMonthlyPlansChange && monthlyList.length > 0) {
-        const mpSig = computeMonthlyPlansSliceSig(monthlyList);
+      } else if (callbacks.onMonthlyPlansChange && monthlyList.length > 0) {
+        const deletedIds = getDeletedPlanIds();
+        const filteredStandalone = monthlyList.filter((m) => !deletedIds.has(m.id));
+        const mpSig = computeMonthlyPlansSliceSig(filteredStandalone);
         if (mpSig !== lastAppliedSliceSigs.monthlyPlans) {
           lastAppliedSliceSigs.monthlyPlans = mpSig;
-          callbacks.onMonthlyPlansChange(monthlyList);
+          callbacks.onMonthlyPlansChange(filteredStandalone);
         }
       }
     },
@@ -2006,7 +2364,7 @@ async function syncBidirectionalCloudAndRelay(
         lastReadCloudWasUnchanged &&
         relayUnchanged
       ) {
-        const localNowSig = `${storageService.getClients().length}:${storageService.getWarehouseProducts().length}:${storageService.getDailyPlans().length}:${getLocalSystemLogs().length}`;
+        const localNowSig = `${storageService.getClients().length}:${storageService.getWarehouseProducts().length}:${storageService.getDailyPlans().length}:${getLocalSystemLogs().length}:${computeMonthlyPlansSliceSig(storageService.getMonthlyPlans())}`;
         if (localNowSig === lastMergedLocalSig) {
           return true;
         }
@@ -2225,7 +2583,7 @@ async function syncBidirectionalCloudAndRelay(
           saveLocalSystemLogs(mergedPayload.systemLogs);
         }
       }
-      if (!callbacks.onMonthlyPlansChange && mergedMonthlyPlans.length > 0) {
+      if (!callbacks.onMonthlyPlansChange) {
         const mpSig = computeMonthlyPlansSliceSig(mergedMonthlyPlans);
         if (forceFull || mpSig !== lastAppliedSliceSigs.monthlyPlans) {
           lastAppliedSliceSigs.monthlyPlans = mpSig;
@@ -2241,7 +2599,7 @@ async function syncBidirectionalCloudAndRelay(
       }
       applyIncomingStateToCallbacks(mergedPayload, callbacks, forceFull);
       hasCompletedInitialCloudMerge = true;
-      lastMergedLocalSig = `${mergedClients.length}:${mergedWh.length}:${mergedPlans.length}:${mergedPayload.systemLogs.length}`;
+      lastMergedLocalSig = `${mergedClients.length}:${mergedWh.length}:${mergedPlans.length}:${mergedPayload.systemLogs.length}:${computeMonthlyPlansSliceSig(mergedMonthlyPlans)}`;
 
       // 8. Check if our merged state has data missing from Firestore Cloud Snapshot or if meta was zeroed
       const snapSig = cloudSnap ? computeStateSignature(cloudSnap) : '';
