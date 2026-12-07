@@ -250,13 +250,13 @@ export default function App() {
   const activeMonthlyPlan = useMemo(() => {
     const plan = storageService.getActiveMonthlyPlan(isAgent ? user?.username : undefined);
     return plan ? { ...plan } : null;
-  }, [monthlyPlans, clients, dailyPlans, isAgent, user]);
+  }, [monthlyPlans, isAgent, user]);
 
   // Active monthly product delivery plan for tracker (1 oylik qarz undiruv ostidagi yangi turdagi reja)
   const activeMonthlyProductPlan = useMemo(() => {
     const plan = storageService.getActiveMonthlyProductPlan(isAgent ? user?.username : undefined);
     return plan ? { ...plan } : null;
-  }, [monthlyPlans, clients, dailyPlans, isAgent, user]);
+  }, [monthlyPlans, isAgent, user]);
 
   // Live indicator calculations for Admin & Agent (updates immediately whenever clients pay or receive products)
   const adminMonthlyIndicator = useMemo(() => {

@@ -1069,7 +1069,11 @@ export const ExecutePlanModal: React.FC<Props> = ({
   const isAnyBlock234Checked = Boolean(hasPayment || hasProducts || hasReturns);
   const isActionConfirmed = Boolean(isPlannedActionConfirmed || isAnyBlock234Checked);
 
-  const clientProducts = client?.products || [];
+  const resolvedClient = useMemo(
+    () => client || (planItem ? storageService.getClientById(planItem.clientId) : null),
+    [client, planItem?.clientId, isOpen]
+  );
+  const clientProducts = resolvedClient?.products || [];
 
   // Calculate base sum (before discounts)
   const rawBaseDeliveredSum = useMemo(() => {
@@ -1679,6 +1683,115 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   const totalReturnCount = totalDirectReturnCount + totalExtraReturnCount;
 
+  const currentClientDebt = useMemo(
+    () => Math.max(0, Math.round((resolvedClient?.currentDebt || 0) * 100) / 100),
+    [resolvedClient]
+  );
+  const currentClientAdvance = useMemo(
+    () => Math.max(0, Math.round((resolvedClient?.currentAdvance || 0) * 100) / 100),
+    [resolvedClient]
+  );
+
+  const balanceImpactSummary = useMemo(() => {
+    const currentNetDebt = Math.round((currentClientDebt - currentClientAdvance) * 100) / 100;
+
+    // Previously saved values on this plan (already reflected in resolvedClient balance)
+    const oldFinAmt = Math.max(
+      0,
+      Math.round((existingFinancialData.totalFinancialAmount || 0) * 100) / 100
+    );
+    const oldProducts = existingSoldData.productsDelivered || [];
+    const oldDeliveryPayment = existingSoldData.deliveryPayment;
+    const oldProdTotalValue = oldProducts.reduce(
+      (sum, p) =>
+        sum + (p.totalPrice !== undefined ? p.totalPrice : (p.quantity || 0) * (p.unitPrice || 0)),
+      0
+    );
+    const oldPayType = oldDeliveryPayment?.paymentType || 'qarzga';
+    const oldProdPaidAmt =
+      oldProducts.length === 0
+        ? 0
+        : oldDeliveryPayment?.paidAmount !== undefined
+        ? oldDeliveryPayment.paidAmount
+        : oldPayType === 'qarzga'
+        ? 0
+        : oldProdTotalValue;
+    const oldProdNetDebtEffect =
+      oldProducts.length > 0 ? Math.round((oldProdTotalValue - oldProdPaidAmt) * 100) / 100 : 0;
+
+    // Current form values
+    const newFinAmt =
+      hasPayment && totalPaymentUsd > 0 ? Math.max(0, Math.round(totalPaymentUsd * 100) / 100) : 0;
+    const finDebtDelta = Math.round((oldFinAmt - newFinAmt) * 100) / 100;
+
+    const validFormProducts = hasProducts ? products.filter((p) => p.name.trim() !== '') : [];
+    const hasFormDeliveredProducts = validFormProducts.length > 0;
+    const newProdTotalValue = hasFormDeliveredProducts
+      ? Math.max(0, Math.round(totalDeliveredSum * 100) / 100)
+      : 0;
+    const newProdPaidAmt = hasFormDeliveredProducts
+      ? Math.max(0, Math.round(totalDeliveryPaidUsd * 100) / 100)
+      : 0;
+    const newProdNetDebtEffect = hasFormDeliveredProducts
+      ? Math.round((newProdTotalValue - newProdPaidAmt) * 100) / 100
+      : 0;
+    const prodDebtDelta = Math.round((newProdNetDebtEffect - oldProdNetDebtEffect) * 100) / 100;
+
+    const returnVal =
+      hasReturns && totalReturnValue > 0 ? Math.round(totalReturnValue * 100) / 100 : 0;
+    const returnDebtDelta = returnVal > 0 ? -returnVal : 0;
+
+    const totalNetDebtDelta =
+      Math.round((finDebtDelta + prodDebtDelta + returnDebtDelta) * 100) / 100;
+    const projectedNetDebt = Math.round((currentNetDebt + totalNetDebtDelta) * 100) / 100;
+    const projectedDebt = projectedNetDebt >= 0 ? projectedNetDebt : 0;
+    const projectedAdvance =
+      projectedNetDebt < 0 ? Math.round(Math.abs(projectedNetDebt) * 100) / 100 : 0;
+
+    const hasAnyPreviewActivity = Boolean(
+      newFinAmt > 0 ||
+        oldFinAmt > 0 ||
+        hasFormDeliveredProducts ||
+        oldProducts.length > 0 ||
+        returnVal > 0 ||
+        totalNetDebtDelta !== 0
+    );
+
+    return {
+      currentNetDebt,
+      oldFinAmt,
+      newFinAmt,
+      finDebtDelta,
+      hasSavedProducts: oldProducts.length > 0,
+      hasFormDeliveredProducts,
+      newProdTotalValue,
+      newProdPaidAmt,
+      newProdNetDebtEffect,
+      oldProdNetDebtEffect,
+      prodDebtDelta,
+      returnVal,
+      returnDebtDelta,
+      totalNetDebtDelta,
+      projectedNetDebt,
+      projectedDebt,
+      projectedAdvance,
+      hasAnyPreviewActivity,
+    };
+  }, [
+    currentClientDebt,
+    currentClientAdvance,
+    existingFinancialData,
+    existingSoldData,
+    hasPayment,
+    totalPaymentUsd,
+    hasProducts,
+    products,
+    totalDeliveredSum,
+    totalDeliveryPaidUsd,
+    hasReturns,
+    totalReturnValue,
+  ]);
+
   // Open Nakladnoy Modal for current state (Delivered or Returned products)
   const handleOpenNakladnoy = () => {
     if (!planItem) return;
@@ -2246,6 +2359,23 @@ export const ExecutePlanModal: React.FC<Props> = ({
                     </span>
                   </span>
                 )}
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold font-mono border ${
+                    currentClientDebt > 0
+                      ? 'bg-rose-100/90 text-rose-800 border-rose-200'
+                      : currentClientAdvance > 0
+                      ? 'bg-emerald-100/90 text-emerald-800 border-emerald-200'
+                      : 'bg-neutral-100 text-neutral-700 border-neutral-200'
+                  }`}
+                >
+                  {currentClientDebt > 0 ? (
+                    <>Hozirgi qarzdorlik: {formatMoney(currentClientDebt)}</>
+                  ) : currentClientAdvance > 0 ? (
+                    <>Hozirgi haqdorlik (avans): {formatMoney(currentClientAdvance)}</>
+                  ) : (
+                    <>Hozirgi qarzdorlik: 0 $</>
+                  )}
+                </span>
               </div>
             </div>
             <button
@@ -4864,6 +4994,171 @@ export const ExecutePlanModal: React.FC<Props> = ({
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Balance Impact Summary (Eski qarzga ta'siri va yangi holati — 6. Eslatma qo'yish pastida) */}
+            {balanceImpactSummary.hasAnyPreviewActivity && (
+              <div className="p-3.5 sm:p-4 rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/80 via-white to-emerald-50/40 space-y-2.5 shadow-2xs">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                      <Calculator className="w-4 h-4" />
+                    </div>
+                    <span className="text-xs sm:text-sm font-extrabold text-neutral-900">
+                      Mijoz qarziga ta&apos;siri va yangi holat
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold font-mono border ${
+                      balanceImpactSummary.totalNetDebtDelta > 0
+                        ? 'bg-rose-100 text-rose-800 border-rose-200'
+                        : balanceImpactSummary.totalNetDebtDelta < 0
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        : 'bg-neutral-100 text-neutral-700 border-neutral-200'
+                    }`}
+                  >
+                    Jami o&apos;zgarish:{' '}
+                    {balanceImpactSummary.totalNetDebtDelta > 0
+                      ? `+${formatMoney(balanceImpactSummary.totalNetDebtDelta)}`
+                      : balanceImpactSummary.totalNetDebtDelta < 0
+                      ? `-${formatMoney(Math.abs(balanceImpactSummary.totalNetDebtDelta))}`
+                      : '0 $'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {/* Eski (Hozirgi) holat */}
+                  <div className="p-2.5 rounded-xl bg-white border border-neutral-200 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-neutral-600">
+                      Hozirgi (eski) holat:
+                    </span>
+                    <span
+                      className={`text-xs sm:text-sm font-extrabold font-mono ${
+                        currentClientDebt > 0
+                          ? 'text-rose-700'
+                          : currentClientAdvance > 0
+                          ? 'text-emerald-700'
+                          : 'text-neutral-700'
+                      }`}
+                    >
+                      {currentClientDebt > 0
+                        ? `${formatMoney(currentClientDebt)} (Qarz)`
+                        : currentClientAdvance > 0
+                        ? `${formatMoney(currentClientAdvance)} (Avans)`
+                        : '0 $'}
+                    </span>
+                  </div>
+
+                  {/* Yangi holat (saqlangandan keyin) */}
+                  <div
+                    className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+                      balanceImpactSummary.projectedDebt > 0
+                        ? 'bg-rose-50/70 border-rose-200'
+                        : 'bg-emerald-50/80 border-emerald-200'
+                    }`}
+                  >
+                    <span className="text-[11px] font-bold text-neutral-800">
+                      Yangi holat (saqlangandan keyin):
+                    </span>
+                    <span
+                      className={`text-xs sm:text-sm font-extrabold font-mono ${
+                        balanceImpactSummary.projectedDebt > 0
+                          ? 'text-rose-800'
+                          : 'text-emerald-800'
+                      }`}
+                    >
+                      {balanceImpactSummary.projectedDebt > 0
+                        ? `${formatMoney(balanceImpactSummary.projectedDebt)} (Qarzdorlik)`
+                        : balanceImpactSummary.projectedAdvance > 0
+                        ? `${formatMoney(balanceImpactSummary.projectedAdvance)} (Haqdorlik / Avans)`
+                        : "0 $ (Qarz to'liq yopildi)"}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Tafsilotlar */}
+                <div className="p-2.5 rounded-xl bg-white/90 border border-indigo-100 space-y-1 text-[11px]">
+                  {(balanceImpactSummary.newFinAmt > 0 || balanceImpactSummary.oldFinAmt > 0) && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-neutral-600 font-medium">
+                        Moliyaviy amaliyot (qarz to&apos;lovi):
+                        {balanceImpactSummary.oldFinAmt > 0 && (
+                          <span className="text-neutral-400 font-mono ml-1">
+                            (avval saqlangan: {formatMoney(balanceImpactSummary.oldFinAmt)})
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        className={`font-mono font-bold ${
+                          balanceImpactSummary.finDebtDelta < 0
+                            ? 'text-emerald-700'
+                            : balanceImpactSummary.finDebtDelta > 0
+                            ? 'text-rose-700'
+                            : 'text-neutral-600'
+                        }`}
+                      >
+                        {balanceImpactSummary.oldFinAmt > 0
+                          ? balanceImpactSummary.finDebtDelta === 0
+                            ? `${formatMoney(balanceImpactSummary.newFinAmt)} (o'zgarishsiz)`
+                            : `${formatMoney(balanceImpactSummary.newFinAmt)} (${balanceImpactSummary.finDebtDelta > 0 ? `+${formatMoney(balanceImpactSummary.finDebtDelta)}` : `-${formatMoney(Math.abs(balanceImpactSummary.finDebtDelta))}`} qarzga ta'sir)`
+                          : `-${formatMoney(balanceImpactSummary.newFinAmt)}`}
+                      </span>
+                    </div>
+                  )}
+
+                  {(balanceImpactSummary.hasFormDeliveredProducts ||
+                    balanceImpactSummary.hasSavedProducts) && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-neutral-600 font-medium">
+                        Berilgan mahsulot ({formatMoney(balanceImpactSummary.newProdTotalValue)}
+                        {balanceImpactSummary.newProdPaidAmt > 0
+                          ? `, to'landi: ${formatMoney(balanceImpactSummary.newProdPaidAmt)}`
+                          : ''}
+                        ):
+                        {balanceImpactSummary.hasSavedProducts && (
+                          <span className="text-neutral-400 font-mono ml-1">
+                            (avvalgi qarz ta&apos;siri:{' '}
+                            {balanceImpactSummary.oldProdNetDebtEffect >= 0
+                              ? `+${formatMoney(balanceImpactSummary.oldProdNetDebtEffect)}`
+                              : `-${formatMoney(Math.abs(balanceImpactSummary.oldProdNetDebtEffect))}`}
+                            )
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        className={`font-mono font-bold ${
+                          balanceImpactSummary.prodDebtDelta > 0
+                            ? 'text-rose-700'
+                            : balanceImpactSummary.prodDebtDelta < 0
+                            ? 'text-emerald-700'
+                            : 'text-neutral-600'
+                        }`}
+                      >
+                        {balanceImpactSummary.hasSavedProducts
+                          ? balanceImpactSummary.prodDebtDelta === 0
+                            ? "0 $ (o'zgarishsiz)"
+                            : balanceImpactSummary.prodDebtDelta > 0
+                            ? `+${formatMoney(balanceImpactSummary.prodDebtDelta)}`
+                            : `-${formatMoney(Math.abs(balanceImpactSummary.prodDebtDelta))}`
+                          : balanceImpactSummary.newProdNetDebtEffect > 0
+                          ? `+${formatMoney(balanceImpactSummary.newProdNetDebtEffect)}`
+                          : balanceImpactSummary.newProdNetDebtEffect < 0
+                          ? `-${formatMoney(Math.abs(balanceImpactSummary.newProdNetDebtEffect))}`
+                          : "0 $ (to'liq to'landi)"}
+                      </span>
+                    </div>
+                  )}
+
+                  {balanceImpactSummary.returnVal > 0 && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-neutral-600 font-medium">Qaytarilgan mahsulot:</span>
+                      <span className="font-mono font-bold text-emerald-700">
+                        -{formatMoney(balanceImpactSummary.returnVal)}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

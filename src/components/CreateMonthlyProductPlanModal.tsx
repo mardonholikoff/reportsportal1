@@ -148,6 +148,7 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
   } | null>(null);
 
   const colSeqRef = useRef<number>(1);
+  const initializedOpenSessionRef = useRef<boolean>(false);
 
   const isEditMode = useMemo(() => {
     if (!existingPlan) return false;
@@ -157,7 +158,12 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
 
   // Initialize modal state whenever opened
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      initializedOpenSessionRef.current = false;
+      return;
+    }
+    if (initializedOpenSessionRef.current) return;
+    initializedOpenSessionRef.current = true;
 
     const initCols: ProductColumnDef[] = [];
     const initMatrix: Record<string, Record<string, number | ''>> = {};

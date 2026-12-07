@@ -138,6 +138,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
   const [excelImportSuccess, setExcelImportSuccess] = useState<string | null>(null);
   const [excelImportErrors, setExcelImportErrors] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const initializedOpenSessionRef = useRef<boolean>(false);
 
   // Per-client draft map (clientId -> ClientDraftRow)
   const [clientDrafts, setClientDrafts] = useState<Record<string, ClientDraftRow>>({});
@@ -145,67 +146,72 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
   const [clientFilter, setClientFilter] = useState<'debtors' | 'selected' | 'all'>('debtors');
 
   useEffect(() => {
-    if (isOpen) {
-      setErrorMsg(null);
-      setDebtLimitWarning(null);
-      setExcelImportSuccess(null);
-      setExcelImportErrors([]);
-      setEditReason('');
-      setClientSearch('');
+    if (!isOpen) {
+      initializedOpenSessionRef.current = false;
+      return;
+    }
+    if (initializedOpenSessionRef.current) return;
+    initializedOpenSessionRef.current = true;
 
-      // Initialize client drafts: saved clients keep their saved values, all others start with 0 in all 3 decades
-      const initDrafts: Record<string, ClientDraftRow> = {};
-      const existingClientPlanMap = new Map<string, MonthlyPlanClientItem>();
-      if (existingPlan?.clientPlans && Array.isArray(existingPlan.clientPlans)) {
-        existingPlan.clientPlans.forEach((cp) => {
-          existingClientPlanMap.set(cp.clientId, cp);
-        });
-      }
+    setErrorMsg(null);
+    setDebtLimitWarning(null);
+    setExcelImportSuccess(null);
+    setExcelImportErrors([]);
+    setEditReason('');
+    setClientSearch('');
 
-      allClients.forEach((c) => {
-        const savedCp = existingClientPlanMap.get(c.id);
-        if (savedCp) {
-          const d1 = Math.round((Number(savedCp.decade1) || 0) * 100) / 100;
-          const d2 = Math.round((Number(savedCp.decade2) || 0) * 100) / 100;
-          const d3 = Math.round((Number(savedCp.decade3) || 0) * 100) / 100;
-          const rowSum = Math.round((d1 + d2 + d3) * 100) / 100;
-          initDrafts[c.id] = {
-            selected: true,
-            targetAmount: rowSum,
-            decade1: d1,
-            decade2: d2,
-            decade3: d3,
-          };
-        } else {
-          // Har bir klientning 3 ta 10 kunlik qiymati 0 dan boshlanadi
-          initDrafts[c.id] = {
-            selected: false,
-            targetAmount: 0,
-            decade1: 0,
-            decade2: 0,
-            decade3: 0,
-          };
-        }
+    // Initialize client drafts: saved clients keep their saved values, all others start with 0 in all 3 decades
+    const initDrafts: Record<string, ClientDraftRow> = {};
+    const existingClientPlanMap = new Map<string, MonthlyPlanClientItem>();
+    if (existingPlan?.clientPlans && Array.isArray(existingPlan.clientPlans)) {
+      existingPlan.clientPlans.forEach((cp) => {
+        existingClientPlanMap.set(cp.clientId, cp);
       });
-      setClientDrafts(initDrafts);
-      setClientFilter('debtors');
+    }
 
-      if (existingPlan) {
-        const initStart = existingPlan.startDate || defaultDates.start;
-        let initEnd = existingPlan.endDate || defaultDates.end;
-        const sMs = new Date(`${initStart}T00:00:00`).getTime();
-        const eMs = new Date(`${initEnd}T00:00:00`).getTime();
-        if (Number.isFinite(sMs) && (!Number.isFinite(eMs) || eMs < sMs)) {
-          initEnd = initStart;
-        }
-        setStartDate(initStart);
-        setEndDate(initEnd);
-        setNotes(existingPlan.notes || '');
+    allClients.forEach((c) => {
+      const savedCp = existingClientPlanMap.get(c.id);
+      if (savedCp) {
+        const d1 = Math.round((Number(savedCp.decade1) || 0) * 100) / 100;
+        const d2 = Math.round((Number(savedCp.decade2) || 0) * 100) / 100;
+        const d3 = Math.round((Number(savedCp.decade3) || 0) * 100) / 100;
+        const rowSum = Math.round((d1 + d2 + d3) * 100) / 100;
+        initDrafts[c.id] = {
+          selected: true,
+          targetAmount: rowSum,
+          decade1: d1,
+          decade2: d2,
+          decade3: d3,
+        };
       } else {
-        setStartDate(defaultDates.start);
-        setEndDate(defaultDates.end);
-        setNotes('');
+        // Har bir klientning 3 ta 10 kunlik qiymati 0 dan boshlanadi
+        initDrafts[c.id] = {
+          selected: false,
+          targetAmount: 0,
+          decade1: 0,
+          decade2: 0,
+          decade3: 0,
+        };
       }
+    });
+    setClientDrafts(initDrafts);
+    setClientFilter('debtors');
+
+    if (existingPlan) {
+      const initStart = existingPlan.startDate || defaultDates.start;
+      let initEnd = existingPlan.endDate || defaultDates.end;
+      const sMs = new Date(`${initStart}T00:00:00`).getTime();
+      const eMs = new Date(`${initEnd}T00:00:00`).getTime();
+      if (Number.isFinite(sMs) && (!Number.isFinite(eMs) || eMs < sMs)) {
+        initEnd = initStart;
+      }
+      setStartDate(initStart);
+      setEndDate(initEnd);
+      setNotes(existingPlan.notes || '');
+    } else {
+      setStartDate(defaultDates.start);
+      setEndDate(defaultDates.end);
+      setNotes('');
     }
   }, [isOpen, existingPlan, defaultDates, allClients]);
 
