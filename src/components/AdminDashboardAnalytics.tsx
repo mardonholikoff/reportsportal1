@@ -99,7 +99,7 @@ type ProductDeliverySortMode =
   | 'name_asc';
 
 type ActionFilterType = 'all' | 'telefon qilindi' | 'joyiga borildi' | 'telefon qilindi + joyiga borildi';
-type AnalyticsActionItem = ActionExportItem & { clientId?: string };
+type AnalyticsActionItem = ActionExportItem & { clientId?: string; dateStr?: string };
 
 const MONTH_NAMES = [
   'Yanvar',
@@ -128,6 +128,33 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6'
   >(forcedBlockView || 'block1');
   const effectiveBlockView = forcedBlockView || activeBlockView;
+
+  const toLocalYMD = (raw?: string | Date | null, fallback = ''): string => {
+    if (!raw) return fallback;
+    if (raw instanceof Date) {
+      if (isNaN(raw.getTime())) return fallback;
+      return `${raw.getFullYear()}-${String(raw.getMonth() + 1).padStart(2, '0')}-${String(raw.getDate()).padStart(2, '0')}`;
+    }
+    const trimmed = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const d = new Date(trimmed);
+    if (!isNaN(d.getTime())) {
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    return trimmed.length >= 10 ? trimmed.slice(0, 10) : fallback;
+  };
+
+  const alignTimestampToDateStr = (ts: string, targetDateStr: string): string => {
+    if (!targetDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(targetDateStr)) return ts;
+    if (ts && toLocalYMD(ts) === targetDateStr) return ts;
+    const [y, m, d] = targetDateStr.split('-').map(Number);
+    const orig = ts ? new Date(ts) : null;
+    const hours = orig && !isNaN(orig.getTime()) ? orig.getHours() : 12;
+    const mins = orig && !isNaN(orig.getTime()) ? orig.getMinutes() : 0;
+    const secs = orig && !isNaN(orig.getTime()) ? orig.getSeconds() : 0;
+    const dt = new Date(y, m - 1, d, hours, mins, secs);
+    return isNaN(dt.getTime()) ? `${targetDateStr}T12:00:00.000Z` : dt.toISOString();
+  };
 
   // =========================================================================
   // 1-BLOK DATA & STATES (Ombordagi mahsulotlar soni tahliliy jadvali)
@@ -350,7 +377,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
   const applyB2QuickDate = (preset: 'all' | 'today' | 'yesterday' | 'thisMonth') => {
     const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
+    const todayStr = toLocalYMD(now);
     if (preset === 'all') {
       setB2StartDate('');
       setB2EndDate('');
@@ -360,7 +387,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     } else if (preset === 'yesterday') {
       const y = new Date(now);
       y.setDate(now.getDate() - 1);
-      const yStr = y.toISOString().slice(0, 10);
+      const yStr = toLocalYMD(y);
       setB2StartDate(yStr);
       setB2EndDate(yStr);
     } else if (preset === 'thisMonth') {
@@ -1182,10 +1209,10 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     const today = new Date();
     const past = new Date(today);
     past.setDate(today.getDate() - 30);
-    return past.toISOString().slice(0, 10);
+    return toLocalYMD(past);
   });
   const [actionEndDate, setActionEndDate] = useState<string>(() => {
-    return new Date().toISOString().slice(0, 10);
+    return toLocalYMD(new Date());
   });
 
   // 2. Amal turi bo'yicha filtr: 'telefon qilindi', 'joyiga borildi', 'telefon qilindi + joyiga borildi', 'all'
@@ -1271,14 +1298,10 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         parseLegacyAddress(plan.clientAddress || client?.address || '').district;
       const locationStr = [reg, dist].filter(Boolean).join(', ') || plan.clientAddress || client?.address || '-';
 
-      const opDateStr = (
+      const opDateStr =
         getClosedDateKey(plan) ||
         getPlanDateKey(plan) ||
-        plan.closedAt ||
-        plan.planDate ||
-        plan.createdAt ||
-        ''
-      ).slice(0, 10);
+        toLocalYMD(plan.closedAt || plan.planDate || plan.completedAt || plan.createdAt);
       const canonicalClientId = client?.id || plan.clientId || '';
       const cleanPhone = (plan.clientPhone || client?.phone || '').replace(/\D/g, '');
       const cleanName = (plan.clientName || client?.name || '').trim().toLowerCase();
@@ -1419,7 +1442,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           ? 'telefon qilindi'
           : 'joyiga borildi';
 
-      const displayTimestamp =
+      const rawDisplayTimestamp =
         plan.closedAt ||
         plan.completedAt ||
         plan.lastExecutedAt ||
@@ -1427,6 +1450,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         (plan.planDate
           ? `${plan.planDate.slice(0, 10)}${(plan.createdAt || '').slice(10) || 'T12:00:00'}`
           : plan.createdAt);
+      const displayTimestamp = alignTimestampToDateStr(rawDisplayTimestamp, opDateStr);
 
       const existing = dailyClientMap.get(dailyKey);
       if (!existing) {
@@ -1439,6 +1463,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         dailyClientMap.set(dailyKey, {
           id: `${canonicalClientId || plan.id}_${opDateStr}`,
           clientId: canonicalClientId || plan.clientId,
+          dateStr: opDateStr,
           timestamp: displayTimestamp,
           agentUsername: formattedAgent,
           agents: initialAgentsList,
@@ -1543,8 +1568,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const baseFilteredActionItems = useMemo(() => {
     return allActionItems.filter((item) => {
       // 1. Date range filter
-      if (item.timestamp) {
-        const itemD = item.timestamp.slice(0, 10);
+      const itemD = item.dateStr || (item.timestamp ? toLocalYMD(item.timestamp) : '');
+      if (itemD) {
         if (actionStartDate && itemD < actionStartDate) return false;
         if (actionEndDate && itemD > actionEndDate) return false;
       }
@@ -2276,6 +2301,10 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       }
     };
 
+    // Track raw action/completion dates + amounts covered by plans so orphaned/shifted _fin or _prod logs don't duplicate
+    const coveredPlanFinSignatures = new Set<string>();
+    const coveredPlanProdSignatures = new Set<string>();
+
     // 1. From DailyPlans (actionsHistory & top-level fields with complete fallback parity)
     internalPlans.forEach((plan) => {
       const client = internalClientsMap.get(plan.clientId);
@@ -2310,15 +2339,31 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           rawActions.length === 1 && planDateFallback
             ? planDateFallback
             : toB5LocalYMD(ts, planDateFallback);
+        const alignedTs = alignTimestampToDateStr(ts, dateStr);
         const author = act.author || plan.lastExecutedBy || plan.closedBy || plan.agentUsername || 'agentp1';
+
+        const candidateRawDates = new Set<string>(
+          [
+            dateStr,
+            toB5LocalYMD(ts),
+            toB5LocalYMD(plan.completedAt),
+            toB5LocalYMD(plan.createdAt),
+            toB5LocalYMD(plan.closedAt),
+            ...(act.productsDelivered || []).map((p) => toB5LocalYMD((p as any).date)),
+          ].filter(Boolean)
+        );
 
         // A. Shunchaki to'lov (Section 2: financialAction)
         const fin = act.financialAction;
         if (fin && fin.amount > 0) {
           anyActionHadFin = true;
+          const finAmt = round2(fin.amount);
+          candidateRawDates.forEach((d) => {
+            coveredPlanFinSignatures.add(`${plan.clientId}_${d}_${finAmt}`);
+          });
           pushFinancialActionItem(fin, {
             idPrefix: fin.splits && fin.splits.length > 0 ? `plan_fin_sp_${plan.id}_${actIdx}` : `plan_fin_${plan.id}_${actIdx}`,
-            timestamp: ts,
+            timestamp: alignedTs,
             dateStr,
             clientId: plan.clientId,
             clientName,
@@ -2333,13 +2378,17 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           act.deliveryPayment || (rawActions.length === 1 ? plan.deliveryPayment : undefined);
         if (dp && dp.paidAmount > 0) {
           anyActionHadDeliveryPay = true;
+          const dpPaid = round2(dp.paidAmount);
+          candidateRawDates.forEach((d) => {
+            coveredPlanProdSignatures.add(`${plan.clientId}_${d}_${dpPaid}`);
+          });
           const prods = act.productsDelivered || plan.productsDelivered || [];
           const prodSummary = prods
             .map((p) => `${p.name} (${p.quantity} ${p.unit})`)
             .join(', ');
           pushDeliveryPaymentItem(dp, {
             idPrefix: `plan_deliv_${plan.id}_${actIdx}`,
-            timestamp: ts,
+            timestamp: alignedTs,
             dateStr,
             clientId: plan.clientId,
             clientName,
@@ -2354,11 +2403,16 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       // Fallback if actionsHistory existed without top-level financialAction / deliveryPayment
       if (!anyActionHadFin && plan.financialAction && plan.financialAction.amount > 0) {
         const ts = plan.lastExecutedAt || plan.completedAt || plan.closedAt || plan.createdAt;
-        const dateStr = toB5LocalYMD(ts, planDateFallback);
+        const dateStr = planDateFallback || toB5LocalYMD(ts);
+        const alignedTs = alignTimestampToDateStr(ts, dateStr);
         const author = plan.lastExecutedBy || plan.closedBy || plan.agentUsername || 'agentp1';
+        const finAmt = round2(plan.financialAction.amount);
+        [dateStr, toB5LocalYMD(ts), toB5LocalYMD(plan.completedAt), toB5LocalYMD(plan.createdAt)]
+          .filter(Boolean)
+          .forEach((d) => coveredPlanFinSignatures.add(`${plan.clientId}_${d}_${finAmt}`));
         pushFinancialActionItem(plan.financialAction, {
           idPrefix: `plan_fin_top_${plan.id}`,
-          timestamp: ts,
+          timestamp: alignedTs,
           dateStr,
           clientId: plan.clientId,
           clientName,
@@ -2370,14 +2424,19 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
       if (!anyActionHadDeliveryPay && plan.deliveryPayment && plan.deliveryPayment.paidAmount > 0) {
         const ts = plan.lastExecutedAt || plan.completedAt || plan.closedAt || plan.createdAt;
-        const dateStr = toB5LocalYMD(ts, planDateFallback);
+        const dateStr = planDateFallback || toB5LocalYMD(ts);
+        const alignedTs = alignTimestampToDateStr(ts, dateStr);
         const author = plan.lastExecutedBy || plan.closedBy || plan.agentUsername || 'agentp1';
+        const dpPaid = round2(plan.deliveryPayment.paidAmount);
+        [dateStr, toB5LocalYMD(ts), toB5LocalYMD(plan.completedAt), toB5LocalYMD(plan.createdAt)]
+          .filter(Boolean)
+          .forEach((d) => coveredPlanProdSignatures.add(`${plan.clientId}_${d}_${dpPaid}`));
         const prodSummary = (plan.productsDelivered || [])
           .map((p) => `${p.name} (${p.quantity} ${p.unit})`)
           .join(', ');
         pushDeliveryPaymentItem(plan.deliveryPayment, {
           idPrefix: `plan_deliv_top_${plan.id}`,
-          timestamp: ts,
+          timestamp: alignedTs,
           dateStr,
           clientId: plan.clientId,
           clientName,
@@ -2467,6 +2526,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           }
           if (paidUsd <= 0) return;
 
+          if (
+            logId.endsWith('_prod') &&
+            coveredPlanProdSignatures.has(`${client.id}_${logDateStr}_${round2(paidUsd)}`)
+          ) {
+            return;
+          }
+
           const mLabel = log.paymentMethodLabel || "Mahsulot to'lovi";
           const mLower = mLabel.toLowerCase();
           const mKey = mLower.includes('karta')
@@ -2507,16 +2573,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
         if (!isPaymentLog) return;
 
-        // If this is a plan-linked _fin log, skip ONLY if plan-derived items already represent it on client+date
-        if (logId.endsWith('_fin')) {
-          const existingFinPay = planTotalsByClientDatePurpose.get(
-            `${client.id}_${logDateStr}_payment`
-          );
-          if (existingFinPay && (existingFinPay.usd > 0 || existingFinPay.uzs > 0)) {
-            return;
-          }
-        }
-
         const rate = isConverted
           ? log.exchangeRate && log.exchangeRate > 0
             ? log.exchangeRate
@@ -2530,6 +2586,19 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             : 0;
 
         if (calcUsd <= 0) return;
+
+        // If this is a plan-linked _fin log, skip ONLY if plan-derived items already represent it on client+date or shifted plan signature
+        if (logId.endsWith('_fin')) {
+          const existingFinPay = planTotalsByClientDatePurpose.get(
+            `${client.id}_${logDateStr}_payment`
+          );
+          if (
+            (existingFinPay && (existingFinPay.usd > 0 || existingFinPay.uzs > 0)) ||
+            coveredPlanFinSignatures.has(`${client.id}_${logDateStr}_${round2(calcUsd)}`)
+          ) {
+            return;
+          }
+        }
 
         const purpose = log.purpose === 'product' ? 'product' : 'payment';
         const mLabel = log.paymentMethodLabel || "To'lov";
@@ -2999,9 +3068,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const [b6ClientShowMode, setB6ClientShowMode] = useState<'all' | 'active_only'>('all');
   const [b6MarkFilter, setB6MarkFilter] = useState<'all' | 't' | 'b' | 't+b'>('all');
   const [isExportingB6, setIsExportingB6] = useState<boolean>(false);
-
-  const toLocalYMD = (d: Date) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
   const handleB6PresetChange = (preset: 'thisMonth' | 'last7' | 'last15' | 'last31') => {
     setB6DatePreset(preset);
@@ -4779,7 +4845,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const today = new Date().toISOString().slice(0, 10);
+                      const today = toLocalYMD(new Date());
                       setActionStartDate(today);
                       setActionEndDate(today);
                     }}
@@ -4793,8 +4859,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                       const today = new Date();
                       const past = new Date(today);
                       past.setDate(today.getDate() - 7);
-                      setActionStartDate(past.toISOString().slice(0, 10));
-                      setActionEndDate(today.toISOString().slice(0, 10));
+                      setActionStartDate(toLocalYMD(past));
+                      setActionEndDate(toLocalYMD(today));
                     }}
                     className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-neutral-100 hover:bg-neutral-200 text-neutral-800 cursor-pointer"
                   >
@@ -4805,8 +4871,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     onClick={() => {
                       const today = new Date();
                       const first = new Date(today.getFullYear(), today.getMonth(), 1);
-                      setActionStartDate(first.toISOString().slice(0, 10));
-                      setActionEndDate(today.toISOString().slice(0, 10));
+                      setActionStartDate(toLocalYMD(first));
+                      setActionEndDate(toLocalYMD(today));
                     }}
                     className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-neutral-100 hover:bg-neutral-200 text-neutral-800 cursor-pointer"
                   >
@@ -4818,8 +4884,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                       const today = new Date();
                       const past = new Date(today);
                       past.setDate(today.getDate() - 30);
-                      setActionStartDate(past.toISOString().slice(0, 10));
-                      setActionEndDate(today.toISOString().slice(0, 10));
+                      setActionStartDate(toLocalYMD(past));
+                      setActionEndDate(toLocalYMD(today));
                     }}
                     className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-100 hover:bg-rose-200 text-rose-900 cursor-pointer font-bold"
                   >

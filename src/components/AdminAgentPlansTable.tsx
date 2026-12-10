@@ -113,8 +113,13 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
   useEffect(() => {
     if (!navigationTarget) return;
     const targetDate = navigationTarget.planDate;
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const yesterdayStr = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const fmtLocal = (dt: Date) =>
+      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const nowLocal = new Date();
+    const todayStr = fmtLocal(nowLocal);
+    const yesterdayDt = new Date(nowLocal);
+    yesterdayDt.setDate(nowLocal.getDate() - 1);
+    const yesterdayStr = fmtLocal(yesterdayDt);
 
     if (targetDate === todayStr) {
       setDateFilter('today');

@@ -77,6 +77,28 @@ export function isClosedPlanExpired7Days(_plan: DailyPlanItem): boolean {
   return false;
 }
 
+export function toLocalDateKey(raw?: string | Date | null): string {
+  if (!raw) return '';
+  if (raw instanceof Date) {
+    if (isNaN(raw.getTime())) return '';
+    return `${raw.getFullYear()}-${String(raw.getMonth() + 1).padStart(2, '0')}-${String(raw.getDate()).padStart(2, '0')}`;
+  }
+  const trimmed = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const d = new Date(trimmed);
+  if (!isNaN(d.getTime())) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  return trimmed.length >= 10 ? trimmed.slice(0, 10) : '';
+}
+
+function buildDateSyncedIso(ymd: string, refNow: Date = new Date()): string {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return refNow.toISOString();
+  const [y, m, d] = ymd.split('-').map(Number);
+  if (isNaN(y) || isNaN(m) || isNaN(d)) return refNow.toISOString();
+  return new Date(y, m - 1, d, 12, refNow.getMinutes(), refNow.getSeconds()).toISOString();
+}
+
 export function getPlanDateKey(p: DailyPlanItem | null | undefined): string {
   if (!p) return '';
   if (p.isClosed || p.status === 'yopildi') {
@@ -1865,17 +1887,35 @@ class StorageService {
       }
     }
     const wasClosed = Boolean(plan.isClosed || plan.status === 'yopildi');
-    const nowStr = new Date().toISOString();
+    const now = new Date();
+    const nowStr = now.toISOString();
+    const todayLocalKey = toLocalDateKey(now);
+    const oldDateKeys = new Set<string>(
+      [
+        getClosedDateKey(plan),
+        getPlanDateKey(plan),
+        toLocalDateKey(plan.completedAt),
+        toLocalDateKey(plan.actionsHistory?.[0]?.timestamp),
+        toLocalDateKey(plan.createdAt),
+      ].filter(Boolean)
+    );
+    const explicitTargetDate =
+      targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate.trim()) ? targetDate.trim() : '';
     const effectiveDateKey =
-      (targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate.trim()) ? targetDate.trim() : '') ||
+      explicitTargetDate ||
       getClosedDateKey(plan) ||
       (plan as any).lastClosedDateKey ||
       getPlanDateKey(plan) ||
-      nowStr.slice(0, 10);
+      todayLocalKey;
     const effectiveTimestamp =
-      effectiveDateKey !== nowStr.slice(0, 10)
-        ? `${effectiveDateKey}T${nowStr.slice(11)}`
+      explicitTargetDate || effectiveDateKey !== todayLocalKey
+        ? buildDateSyncedIso(effectiveDateKey, now)
         : nowStr;
+    const hasDateShift = Boolean(
+      explicitTargetDate &&
+        (!oldDateKeys.has(explicitTargetDate) ||
+          Array.from(oldDateKeys).some((k) => k !== explicitTargetDate))
+    );
 
     const existingFin = getPlanFinancialActionData(plan);
     const oldFinAmount = existingFin.totalFinancialAmount || 0;
@@ -1889,7 +1929,7 @@ class StorageService {
           .filter((p) => p.name.trim() !== '' && (p.quantity || 0) > 0)
           .map((p) => ({
             ...p,
-            date: (p as any).date || effectiveTimestamp,
+            date: hasDateShift || !(p as any).date ? effectiveTimestamp : (p as any).date,
           }))
       : undefined;
 
@@ -1935,10 +1975,13 @@ class StorageService {
       plan.status = hasFinancialOrProductOps ? 'bajarildi' : 'rejalashtirilgan';
       plan.closedWithoutAction = false;
     }
-    if (hasFinancialOrProductOps && !plan.completedAt) {
+    if (hasFinancialOrProductOps && (!plan.completedAt || hasDateShift)) {
       plan.completedAt = effectiveTimestamp;
     } else if (!hasFinancialOrProductOps && !wasClosed) {
       delete plan.completedAt;
+    }
+    if (hasDateShift && effectiveDateKey) {
+      plan.planDate = effectiveDateKey;
     }
     plan.lastExecutedBy = author;
     plan.lastExecutedAt = nowStr;
@@ -2015,7 +2058,10 @@ class StorageService {
     plan.actionsHistory = hasFinancialOrProductOps
       ? [
           {
-            timestamp: plan.actionsHistory?.[0]?.timestamp || effectiveTimestamp,
+            timestamp:
+              hasDateShift || !plan.actionsHistory?.[0]?.timestamp
+                ? effectiveTimestamp
+                : plan.actionsHistory[0].timestamp,
             author,
             actionDone: report.actionDone,
             financialAction: effectiveFinancialAction,
@@ -2090,13 +2136,11 @@ class StorageService {
       const finDebtDelta = Math.round((oldFinAmount - newFinAmt) * 100) / 100;
       currentNetDebt = Math.round((currentNetDebt + finDebtDelta) * 100) / 100;
 
-      let paymentLogIdx = clientLogs.findIndex(
-        (l) =>
-          l.type === 'payment' &&
-          (l.id.endsWith('_fin') || l.purpose === 'payment') &&
-          planDatePrefix &&
-          (l.timestamp || '').slice(0, 10) === planDatePrefix
-      );
+      let paymentLogIdx = clientLogs.findIndex((l) => {
+        if (l.type !== 'payment' || (!l.id.endsWith('_fin') && l.purpose !== 'payment')) return false;
+        const lDate = toLocalDateKey(l.timestamp);
+        return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
+      });
       if (paymentLogIdx === -1 && oldFinAmount > 0) {
         paymentLogIdx = clientLogs.findIndex(
           (l) => l.type === 'payment' && (l.id.endsWith('_fin') || l.purpose === 'payment')
@@ -2113,6 +2157,10 @@ class StorageService {
           clientLogs[paymentLogIdx] = {
             ...clientLogs[paymentLogIdx],
             author,
+            timestamp:
+              hasDateShift || !clientLogs[paymentLogIdx].timestamp
+                ? effectiveTimestamp
+                : clientLogs[paymentLogIdx].timestamp,
             title: `Moliyaviy amaliyot: ${report.financialAction.methodLabel}`,
             details: updatedLogDetails,
             amountChanged: newFinAmt,
@@ -2236,13 +2284,16 @@ class StorageService {
       const prodDebtDelta = Math.round((newNetDebtEffect - oldNetDebtEffect) * 100) / 100;
       currentNetDebt = Math.round((currentNetDebt + prodDebtDelta) * 100) / 100;
 
-      let prodLogIdx = clientLogs.findIndex(
-        (l) =>
-          l.type === 'product_added' &&
-          (l.id.endsWith('_prod') || l.id.endsWith('_prod_edit') || l.purpose === 'product') &&
-          planDatePrefix &&
-          (l.timestamp || '').slice(0, 10) === planDatePrefix
-      );
+      let prodLogIdx = clientLogs.findIndex((l) => {
+        if (
+          l.type !== 'product_added' ||
+          (!l.id.endsWith('_prod') && !l.id.endsWith('_prod_edit') && l.purpose !== 'product')
+        ) {
+          return false;
+        }
+        const lDate = toLocalDateKey(l.timestamp);
+        return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
+      });
       if (prodLogIdx === -1 && oldProducts.length > 0) {
         prodLogIdx = clientLogs.findIndex(
           (l) =>
@@ -2428,17 +2479,35 @@ class StorageService {
     if (planIndex === -1) return { success: false };
 
     const plan = plans[planIndex];
-    const nowStr = new Date().toISOString();
+    const now = new Date();
+    const nowStr = now.toISOString();
+    const todayLocalKey = toLocalDateKey(now);
+    const oldDateKeys = new Set<string>(
+      [
+        getClosedDateKey(plan),
+        getPlanDateKey(plan),
+        toLocalDateKey(plan.completedAt),
+        toLocalDateKey(plan.actionsHistory?.[0]?.timestamp),
+        toLocalDateKey(plan.createdAt),
+      ].filter(Boolean)
+    );
+    const explicitTargetDate =
+      targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate.trim()) ? targetDate.trim() : '';
     const effectiveDateKey =
-      (targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate.trim()) ? targetDate.trim() : '') ||
+      explicitTargetDate ||
       getClosedDateKey(plan) ||
       (plan as any).lastClosedDateKey ||
       getPlanDateKey(plan) ||
-      nowStr.slice(0, 10);
+      todayLocalKey;
     const effectiveTimestamp =
-      effectiveDateKey !== nowStr.slice(0, 10)
-        ? `${effectiveDateKey}T${nowStr.slice(11)}`
+      explicitTargetDate || effectiveDateKey !== todayLocalKey
+        ? buildDateSyncedIso(effectiveDateKey, now)
         : nowStr;
+    const hasDateShift = Boolean(
+      explicitTargetDate &&
+        (!oldDateKeys.has(explicitTargetDate) ||
+          Array.from(oldDateKeys).some((k) => k !== explicitTargetDate))
+    );
 
     const existingSold = getPlanSoldProductsData(plan);
     const oldProducts = existingSold.productsDelivered || [];
@@ -2448,7 +2517,7 @@ class StorageService {
       .filter((p) => p.name.trim() !== '' && (p.quantity || 0) > 0)
       .map((p) => ({
         ...p,
-        date: (p as any).date || effectiveTimestamp,
+        date: hasDateShift || !(p as any).date ? effectiveTimestamp : (p as any).date,
       }));
     if (newProducts.length === 0 && oldProducts.length === 0) return { success: false };
 
@@ -2552,7 +2621,10 @@ class StorageService {
         if (i === targetIdx) {
           historyCopy[i] = {
             ...historyCopy[i],
-            timestamp: historyCopy[i].timestamp || effectiveTimestamp,
+            timestamp:
+              hasDateShift || !historyCopy[i].timestamp
+                ? effectiveTimestamp
+                : historyCopy[i].timestamp,
             productsDelivered: newProducts.length > 0 ? newProducts : undefined,
             deliveryPayment: newProducts.length > 0 ? newDeliveryPayment : undefined,
             reportNote:
@@ -2599,7 +2671,7 @@ class StorageService {
     if (!plan.isClosed && plan.status !== 'yopildi') {
       if (hasRemainingOpsAfterProdEdit) {
         plan.status = 'bajarildi';
-        if (!plan.completedAt) plan.completedAt = effectiveTimestamp;
+        if (!plan.completedAt || hasDateShift) plan.completedAt = effectiveTimestamp;
         if (!plan.actionDone) plan.actionDone = plan.plannedAction || 'joyiga borildi';
       } else {
         plan.status = 'rejalashtirilgan';
@@ -2608,6 +2680,11 @@ class StorageService {
         delete plan.completedAt;
         delete plan.actionDone;
       }
+    } else if (hasDateShift && plan.completedAt) {
+      plan.completedAt = effectiveTimestamp;
+    }
+    if (hasDateShift && effectiveDateKey) {
+      plan.planDate = effectiveDateKey;
     }
     plan.closedWithoutAction = false;
 
@@ -2670,13 +2747,13 @@ class StorageService {
     const planDatePrefix = effectiveDateKey || (plan.planDate || plan.createdAt || '').slice(0, 10);
 
     // Mavjud mahsulot topshirish (_prod) logini topib yangilaymiz (ikkilanib hisoblanmasligi uchun)
-    let prodLogIdx = clientLogs.findIndex(
-      (l) =>
-        l.type === 'product_added' &&
-        (l.id.endsWith('_prod') || l.purpose === 'product') &&
-        planDatePrefix &&
-        (l.timestamp || '').slice(0, 10) === planDatePrefix
-    );
+    let prodLogIdx = clientLogs.findIndex((l) => {
+      if (l.type !== 'product_added' || (!l.id.endsWith('_prod') && l.purpose !== 'product')) {
+        return false;
+      }
+      const lDate = toLocalDateKey(l.timestamp);
+      return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
+    });
     if (prodLogIdx === -1) {
       prodLogIdx = clientLogs.findIndex(
         (l) => l.type === 'product_added' && (l.id.endsWith('_prod') || l.purpose === 'product')
@@ -2692,6 +2769,10 @@ class StorageService {
             ? clientLogs[prodLogIdx].id
             : 'log_' + Date.now() + '_prod',
           author,
+          timestamp:
+            hasDateShift || !clientLogs[prodLogIdx].timestamp
+              ? effectiveTimestamp
+              : clientLogs[prodLogIdx].timestamp,
           title: 'Yangi mahsulotlar topshirildi',
           details: updatedProdDetails,
           amountChanged: debtAdded,
@@ -2758,17 +2839,35 @@ class StorageService {
     if (planIndex === -1) return { success: false };
 
     const plan = { ...plans[planIndex] };
-    const nowStr = new Date().toISOString();
+    const now = new Date();
+    const nowStr = now.toISOString();
+    const todayLocalKey = toLocalDateKey(now);
+    const oldDateKeys = new Set<string>(
+      [
+        getClosedDateKey(plan),
+        getPlanDateKey(plan),
+        toLocalDateKey(plan.completedAt),
+        toLocalDateKey(plan.actionsHistory?.[0]?.timestamp),
+        toLocalDateKey(plan.createdAt),
+      ].filter(Boolean)
+    );
+    const explicitTargetDate =
+      targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate.trim()) ? targetDate.trim() : '';
     const effectiveDateKey =
-      (targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate.trim()) ? targetDate.trim() : '') ||
+      explicitTargetDate ||
       getClosedDateKey(plan) ||
       (plan as any).lastClosedDateKey ||
       getPlanDateKey(plan) ||
-      nowStr.slice(0, 10);
+      todayLocalKey;
     const effectiveTimestamp =
-      effectiveDateKey !== nowStr.slice(0, 10)
-        ? `${effectiveDateKey}T${nowStr.slice(11)}`
+      explicitTargetDate || effectiveDateKey !== todayLocalKey
+        ? buildDateSyncedIso(effectiveDateKey, now)
         : nowStr;
+    const hasDateShift = Boolean(
+      explicitTargetDate &&
+        (!oldDateKeys.has(explicitTargetDate) ||
+          Array.from(oldDateKeys).some((k) => k !== explicitTargetDate))
+    );
 
     // 1. Oldingi moliyaviy to'lov summasini aniqlaymiz
     const existingFin = getPlanFinancialActionData(plan);
@@ -2807,6 +2906,10 @@ class StorageService {
         if (i === targetIdx) {
           historyCopy[i] = {
             ...historyCopy[i],
+            timestamp:
+              hasDateShift || !historyCopy[i].timestamp
+                ? effectiveTimestamp
+                : historyCopy[i].timestamp,
             author,
             financialAction: updatedFinAction,
             reportNote: updateData.reportNote?.trim() || historyCopy[i].reportNote,
@@ -2826,7 +2929,7 @@ class StorageService {
     } else if (updatedFinAction) {
       plan.actionsHistory = [
         {
-          timestamp: plan.completedAt || effectiveTimestamp,
+          timestamp: hasDateShift || !plan.completedAt ? effectiveTimestamp : plan.completedAt,
           author,
           actionDone: plan.actionDone || plan.plannedAction || 'joyiga borildi',
           financialAction: updatedFinAction,
@@ -2845,7 +2948,7 @@ class StorageService {
     if (!plan.isClosed && plan.status !== 'yopildi') {
       if (hasRemainingOpsAfterFinEdit) {
         plan.status = 'bajarildi';
-        if (!plan.completedAt) plan.completedAt = effectiveTimestamp;
+        if (!plan.completedAt || hasDateShift) plan.completedAt = effectiveTimestamp;
         if (!plan.actionDone) plan.actionDone = plan.plannedAction || 'joyiga borildi';
       } else {
         plan.status = 'rejalashtirilgan';
@@ -2858,6 +2961,10 @@ class StorageService {
       plan.closedWithoutAction = !hasRemainingOpsAfterFinEdit && !plan.actionDone;
       (plan as any).unperformedClose = plan.closedWithoutAction;
       (plan as any).closedUpdatedAt = nowStr;
+      if (hasDateShift && plan.completedAt) plan.completedAt = effectiveTimestamp;
+    }
+    if (hasDateShift && effectiveDateKey) {
+      plan.planDate = effectiveDateKey;
     }
 
     plans[planIndex] = plan;
@@ -2876,16 +2983,14 @@ class StorageService {
     const newAdvance = updatedNetDebt < 0 ? Math.abs(updatedNetDebt) : 0;
 
     const clientLogs = [...(client.logs || [])];
-    const planDatePrefix = (plan.planDate || plan.createdAt || '').slice(0, 10);
+    const planDatePrefix = effectiveDateKey || (plan.planDate || plan.createdAt || '').slice(0, 10);
 
     // Mavjud to'lov logini topib yangilaymiz (ikkilanib hisoblanmasligi uchun)
-    let paymentLogIdx = clientLogs.findIndex(
-      (l) =>
-        l.type === 'payment' &&
-        (l.id.endsWith('_fin') || l.purpose === 'payment') &&
-        planDatePrefix &&
-        (l.timestamp || '').slice(0, 10) === planDatePrefix
-    );
+    let paymentLogIdx = clientLogs.findIndex((l) => {
+      if (l.type !== 'payment' || (!l.id.endsWith('_fin') && l.purpose !== 'payment')) return false;
+      const lDate = toLocalDateKey(l.timestamp);
+      return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
+    });
     if (paymentLogIdx === -1) {
       paymentLogIdx = clientLogs.findIndex(
         (l) => l.type === 'payment' && (l.id.endsWith('_fin') || l.purpose === 'payment')
@@ -2905,6 +3010,10 @@ class StorageService {
         clientLogs[paymentLogIdx] = {
           ...clientLogs[paymentLogIdx],
           author,
+          timestamp:
+            hasDateShift || !clientLogs[paymentLogIdx].timestamp
+              ? effectiveTimestamp
+              : clientLogs[paymentLogIdx].timestamp,
           title: `To'lov qabul qilindi (${updatedFinAction.methodLabel})`,
           details: updatedLogDetails,
           amountChanged: newAmount,
@@ -2972,6 +3081,15 @@ class StorageService {
     const targetPlanDateKey = getPlanDateKey(targetPlan);
     const targetRawDateSlice =
       targetPlan.planDate || (targetPlan.createdAt ? targetPlan.createdAt.slice(0, 10) : '');
+    const oldPlanDates = new Set<string>(
+      [
+        targetPlanDateKey,
+        getClosedDateKey(targetPlan),
+        toLocalDateKey(targetPlan.completedAt),
+        toLocalDateKey(targetPlan.actionsHistory?.[0]?.timestamp),
+        toLocalDateKey(targetPlan.createdAt),
+      ].filter(Boolean)
+    );
 
     const now = new Date();
     const realWallNowStr = now.toISOString();
@@ -2998,6 +3116,9 @@ class StorageService {
     }
     const nowStr = effectiveClosedAt;
     const closedDateKey = getClosedDateKey({ closedAt: effectiveClosedAt } as DailyPlanItem);
+    const hasValidClosedDateKey = Boolean(closedDateKey && /^\d{4}-\d{2}-\d{2}$/.test(closedDateKey));
+    const isDateChanged =
+      hasValidClosedDateKey && Array.from(oldPlanDates).some((d) => d !== closedDateKey);
     unmarkPlanAsDeleted(`plan_rec_${targetClientId}_${targetPlanDateKey}`);
     if (closedDateKey) {
       unmarkPlanAsDeleted(`plan_rec_${targetClientId}_${closedDateKey}`);
@@ -3034,11 +3155,48 @@ class StorageService {
         p.closedAt = effectiveClosedAt;
         (p as any).closedDisplayDate = effectiveClosedAt;
         (p as any).closedUpdatedAt = realWallNowStr;
-        if (closedDateKey && /^\d{4}-\d{2}-\d{2}$/.test(closedDateKey)) {
+        if (hasValidClosedDateKey) {
           p.planDate = closedDateKey;
           (p as any).lastClosedDateKey = closedDateKey;
           if (getPlanDateKey({ createdAt: p.createdAt } as DailyPlanItem) !== closedDateKey) {
             p.createdAt = effectiveClosedAt;
+          }
+          // Keep internal completedAt, actionsHistory timestamps, and product delivery dates synchronized with closedDateKey
+          if (p.completedAt && toLocalDateKey(p.completedAt) !== closedDateKey) {
+            p.completedAt = effectiveClosedAt;
+          }
+          if (Array.isArray(p.actionsHistory) && p.actionsHistory.length > 0) {
+            p.actionsHistory = p.actionsHistory.map((act) => ({
+              ...act,
+              timestamp:
+                !act.timestamp ||
+                oldPlanDates.has(toLocalDateKey(act.timestamp)) ||
+                isDateChanged
+                  ? effectiveClosedAt
+                  : act.timestamp,
+              productsDelivered: Array.isArray(act.productsDelivered)
+                ? act.productsDelivered.map((prod) => ({
+                    ...prod,
+                    date:
+                      !(prod as any).date ||
+                      oldPlanDates.has(toLocalDateKey((prod as any).date)) ||
+                      isDateChanged
+                        ? effectiveClosedAt
+                        : (prod as any).date,
+                  }))
+                : act.productsDelivered,
+            }));
+          }
+          if (Array.isArray(p.productsDelivered) && p.productsDelivered.length > 0) {
+            p.productsDelivered = p.productsDelivered.map((prod) => ({
+              ...prod,
+              date:
+                !(prod as any).date ||
+                oldPlanDates.has(toLocalDateKey((prod as any).date)) ||
+                isDateChanged
+                  ? effectiveClosedAt
+                  : (prod as any).date,
+            }));
           }
         }
         p.closedBy = author;
@@ -3051,10 +3209,27 @@ class StorageService {
     }
     this.saveDailyPlans(plans);
 
-    // Audit logga yozish
+    // Audit logga yozish va bog'liq _fin / _prod loglar sanasini sinxronlashtirish
     const client = this.getClients().find((c) => c.id === targetClientId);
     if (client) {
-      const clientLogs = client.logs || [];
+      const clientLogs = [...(client.logs || [])];
+      if (hasValidClosedDateKey && isDateChanged) {
+        for (let idx = 0; idx < clientLogs.length; idx++) {
+          const logItem = clientLogs[idx];
+          const logId = String(logItem?.id || '');
+          const logDate = toLocalDateKey(logItem?.timestamp);
+          if (
+            (logId.endsWith('_fin') || logId.endsWith('_prod')) &&
+            oldPlanDates.has(logDate) &&
+            logDate !== closedDateKey
+          ) {
+            clientLogs[idx] = {
+              ...logItem,
+              timestamp: effectiveClosedAt,
+            };
+          }
+        }
+      }
       clientLogs.unshift({
         id: 'log_' + Date.now() + '_close',
         clientId: client.id,

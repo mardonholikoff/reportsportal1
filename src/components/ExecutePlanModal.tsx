@@ -765,10 +765,24 @@ export const ExecutePlanModal: React.FC<Props> = ({
   const [reminderSuccessMsg, setReminderSuccessMsg] = useState<string | null>(null);
 
   // Close Date State (Default: Bugun / Today, with quick buttons Kecha, Kechadan oldin, custom date input)
-  const getTodayDateStr = (): string => new Date().toISOString().slice(0, 10);
-  const getYesterdayDateStr = (): string => new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-  const getDayBeforeYesterdayDateStr = (): string => new Date(Date.now() - 172800000).toISOString().slice(0, 10);
+  const formatLocalYmd = (dt: Date): string =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  const getTodayDateStr = (): string => formatLocalYmd(new Date());
+  const getYesterdayDateStr = (): string => {
+    const dt = new Date();
+    dt.setDate(dt.getDate() - 1);
+    return formatLocalYmd(dt);
+  };
+  const getDayBeforeYesterdayDateStr = (): string => {
+    const dt = new Date();
+    dt.setDate(dt.getDate() - 2);
+    return formatLocalYmd(dt);
+  };
   const [closeDate, setCloseDate] = useState<string>(() => getTodayDateStr());
+  const originalPlanDate = useMemo(
+    () => (planItem ? getClosedDateKey(planItem) || getPlanDateKey(planItem) || '' : ''),
+    [planItem]
+  );
 
   // Nakladnoy modal state
   const [nakladnoyData, setNakladnoyData] = useState<NakladnoyData | null>(null);
@@ -2471,6 +2485,22 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       />
                     </div>
                   </div>
+                  {originalPlanDate && closeDate && closeDate !== originalPlanDate && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px]">
+                      <span className="font-semibold">
+                        Diqqat: Reja asl sanasi ({originalPlanDate.split('-').reverse().join('.')}) dan{' '}
+                        <strong className="font-mono">{closeDate.split('-').reverse().join('.')}</strong>{' '}
+                        sanasiga ko&apos;chirilmoqda.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCloseDate(originalPlanDate)}
+                        className="px-2 py-0.5 rounded-lg bg-amber-200/80 hover:bg-amber-300 text-amber-950 font-bold transition cursor-pointer"
+                      >
+                        Asl sanaga qaytarish
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
