@@ -57,6 +57,58 @@ export const exportUzsConversionsToExcel = async (
   const getConvertedUsd = (i: UzsConversionAnalyticsItem) =>
     typeof i.convertedUsd === 'number' ? i.convertedUsd : i.isConverted ? i.amountUsd : 0;
 
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
+  const extractChannelAmounts = (item: UzsConversionAnalyticsItem) => {
+    let qrUzs = 0;
+    let naqdUzs = 0;
+    let naqdUsd = 0;
+    let bankUzs = 0;
+
+    if (item.methodBreakdowns && item.methodBreakdowns.length > 0) {
+      item.methodBreakdowns.forEach((sp) => {
+        const m = (sp.method || '').toLowerCase();
+        const lbl = (sp.methodLabel || '').toLowerCase();
+        const isQr = m.includes('qr') || lbl.includes('qr');
+        const isBank = m.includes('bank') || lbl.includes('bank');
+        const uzsAmt = sp.isConverted && sp.amountUzs > 0 ? Math.round(sp.amountUzs) : 0;
+        const usdAmt = round2(sp.amountUsd || 0);
+
+        if (uzsAmt > 0) {
+          if (isQr) qrUzs += uzsAmt;
+          else if (isBank) bankUzs += uzsAmt;
+          else naqdUzs += uzsAmt;
+        } else if (!sp.isConverted && usdAmt > 0) {
+          naqdUsd = round2(naqdUsd + usdAmt);
+        }
+      });
+    } else {
+      const m = (item.paymentMethod || '').toLowerCase();
+      const lbl = (item.paymentMethodLabel || '').toLowerCase();
+      const isQr = m.includes('qr') || lbl.includes('qr');
+      const isBank = m.includes('bank') || lbl.includes('bank');
+      const uzsAmt = item.isConverted && item.amountUzs > 0 ? Math.round(item.amountUzs) : 0;
+      const pureUsd = getDirectUsd(item);
+
+      if (uzsAmt > 0) {
+        if (isQr) qrUzs += uzsAmt;
+        else if (isBank) bankUzs += uzsAmt;
+        else naqdUzs += uzsAmt;
+      }
+      if (pureUsd > 0) {
+        naqdUsd = round2(naqdUsd + pureUsd);
+      }
+    }
+
+    return { qrUzs, naqdUzs, naqdUsd, bankUzs };
+  };
+
+  const rowChannels = items.map(extractChannelAmounts);
+  const totalQrUzs = rowChannels.reduce((s, c) => s + c.qrUzs, 0);
+  const totalNaqdUzs = rowChannels.reduce((s, c) => s + c.naqdUzs, 0);
+  const totalNaqdUsd = round2(rowChannels.reduce((s, c) => s + c.naqdUsd, 0));
+  const totalBankUzs = rowChannels.reduce((s, c) => s + c.bankUzs, 0);
+
   // Title Row
   sheet.mergeCells('A1:L1');
   const titleCell = sheet.getCell('A1');
@@ -73,13 +125,11 @@ export const exportUzsConversionsToExcel = async (
   // Subtitle Row
   sheet.mergeCells('A2:L2');
   const subCell = sheet.getCell('A2');
-  const totalUzs = items.reduce((s, i) => s + (i.isConverted ? i.amountUzs : 0), 0);
-  const totalUsd = Math.round(items.reduce((s, i) => s + i.amountUsd, 0) * 100) / 100;
-  const convertedUsd =
-    Math.round(items.reduce((s, i) => s + getConvertedUsd(i), 0) * 100) / 100;
-  const nonConvertedUsd =
-    Math.round(items.reduce((s, i) => s + getDirectUsd(i), 0) * 100) / 100;
-  subCell.value = `Davr: ${dateRangeLabel} | Yo'nalish: ${purposeFilterLabel} | So'm: ${new Intl.NumberFormat('uz-UZ').format(totalUzs)} so'm (Konvertatsiya bilan: ${convertedUsd.toLocaleString('uz-UZ')} USD) | Dollar (konvertatsiyasiz): ${nonConvertedUsd.toLocaleString('uz-UZ')} USD | Jami: ${totalUsd.toLocaleString('uz-UZ')} USD`;
+  const totalUsd = round2(items.reduce((s, i) => s + i.amountUsd, 0));
+  const convertedUsd = round2(items.reduce((s, i) => s + getConvertedUsd(i), 0));
+  const nonConvertedUsd = round2(items.reduce((s, i) => s + getDirectUsd(i), 0));
+  const fmtInt = (n: number) => new Intl.NumberFormat('uz-UZ').format(Math.round(n));
+  subCell.value = `Davr: ${dateRangeLabel} | Yo'nalish: ${purposeFilterLabel} | QR: ${fmtInt(totalQrUzs)} so'm | Naqd pul so'm: ${fmtInt(totalNaqdUzs)} so'm | Bank: ${fmtInt(totalBankUzs)} so'm | Naqd pul dollar: ${totalNaqdUsd.toLocaleString('uz-UZ')} USD | Jami: ${totalUsd.toLocaleString('uz-UZ')} USD`;
   subCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1F2937' } };
   subCell.fill = {
     type: 'pattern',
@@ -98,11 +148,11 @@ export const exportUzsConversionsToExcel = async (
     'Mijoz F.I.Sh.',
     'Telefon',
     "Shunchaki to'lov yoki Mahsulot uchun",
-    "To'lov usuli",
-    "Konvertatsiya bo'lgan yoki yo'q",
-    "Qabul qilingan so'm miqdori",
+    'QR',
+    "Naqd pul so'm",
+    'Bank',
+    'Naqd pul dollar',
     'Kurs',
-    'Qabul qilingan dollar miqdori (konvertatsiyasiz)',
     'Jami dollar qiymati',
     "Kim qo'shgan va Izoh",
   ];
@@ -112,10 +162,16 @@ export const exportUzsConversionsToExcel = async (
     const cell = headerRow.getCell(idx + 1);
     cell.value = h;
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF111827' } };
+    let bgColor = 'FFFDE68A'; // Amber-200 default
+    if (idx === 5) bgColor = 'FFE0E7FF'; // Indigo-100 for QR
+    else if (idx === 6) bgColor = 'FFFEF3C7'; // Amber-100 for Naqd pul so'm
+    else if (idx === 7) bgColor = 'FFDBEAFE'; // Blue-100 for Bank
+    else if (idx === 8) bgColor = 'FFCCFBF1'; // Teal-100 for Naqd pul dollar
+    else if (idx === 10) bgColor = 'FFD1FAE5'; // Emerald-100 for Jami USD
     cell.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: idx === 9 ? 'FFCCFBF1' : 'FFFDE68A' }, // Teal-100 for pure USD, Amber-200 for others
+      fgColor: { argb: bgColor },
     };
     cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
     cell.border = thinBorder;
@@ -129,38 +185,18 @@ export const exportUzsConversionsToExcel = async (
     { key: 'clientName', width: 28 },
     { key: 'clientPhone', width: 16 },
     { key: 'purpose', width: 22 },
-    { key: 'method', width: 22 },
-    { key: 'isConverted', width: 22 },
-    { key: 'uzs', width: 22 },
-    { key: 'rate', width: 15 },
-    { key: 'directUsd', width: 22 },
+    { key: 'qr', width: 18 },
+    { key: 'naqdUzs', width: 20 },
+    { key: 'bank', width: 18 },
+    { key: 'naqdUsd', width: 20 },
+    { key: 'rate', width: 14 },
     { key: 'usd', width: 18 },
     { key: 'authorNote', width: 38 },
   ];
 
-  const mixedClientIds = new Set<string>();
-  const clientStatus = new Map<string, { conv: boolean; pure: boolean }>();
-  items.forEach((it) => {
-    if (!it.clientId) return;
-    const st = clientStatus.get(it.clientId) || { conv: false, pure: false };
-    if (it.isConverted) st.conv = true;
-    if (getDirectUsd(it) > 0) st.pure = true;
-    clientStatus.set(it.clientId, st);
-  });
-  clientStatus.forEach((st, cid) => {
-    if (st.conv && st.pure) mixedClientIds.add(cid);
-  });
-
   items.forEach((item, index) => {
-    const directUsd = getDirectUsd(item);
-    const hasMixed =
-      (item.isConverted && directUsd > 0) ||
-      (item.isConverted && mixedClientIds.has(item.clientId));
-    const convText = hasMixed
-      ? '+ (sof dollar ham bor)'
-      : item.isConverted
-      ? '+'
-      : '-';
+    const ch = rowChannels[index];
+    const hasUzs = ch.qrUzs > 0 || ch.naqdUzs > 0 || ch.bankUzs > 0;
 
     const row = sheet.addRow([
       index + 1,
@@ -168,11 +204,11 @@ export const exportUzsConversionsToExcel = async (
       item.clientName,
       item.clientPhone || '-',
       item.purpose === 'product' ? 'Mahsulot uchun' : "Shunchaki to'lov",
-      item.paymentMethodLabel,
-      convText,
-      item.isConverted ? item.amountUzs : '-',
-      item.isConverted ? item.exchangeRate : '-',
-      directUsd > 0 ? directUsd : '-',
+      ch.qrUzs > 0 ? ch.qrUzs : '-',
+      ch.naqdUzs > 0 ? ch.naqdUzs : '-',
+      ch.bankUzs > 0 ? ch.bankUzs : '-',
+      ch.naqdUsd > 0 ? ch.naqdUsd : '-',
+      hasUzs && item.exchangeRate > 0 ? item.exchangeRate : '-',
       item.amountUsd,
       `@${item.author}${item.productsSummary ? ` | Mahsulot: ${item.productsSummary}` : ''}${item.note ? ` | Izoh: ${item.note}` : ''}`,
     ]);
@@ -181,40 +217,52 @@ export const exportUzsConversionsToExcel = async (
     row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
       cell.border = thinBorder;
       cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF111827' } };
-      if (
-        colNumber === 1 ||
-        colNumber === 2 ||
-        colNumber === 4 ||
-        colNumber === 5 ||
-        colNumber === 6 ||
-        colNumber === 7
-      ) {
+      if (colNumber === 1 || colNumber === 2 || colNumber === 4 || colNumber === 5) {
         cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
-        if (colNumber === 7) {
-          cell.font = {
-            name: 'Calibri',
-            size: 11,
-            bold: true,
-            color: { argb: item.isConverted || hasMixed ? 'FF065F46' : 'FF6B7280' },
-          };
+      } else if (colNumber === 6) {
+        if (ch.qrUzs > 0) {
+          cell.alignment = { vertical: 'middle', horizontal: 'right' };
+          cell.numFmt = '#,##0';
+          cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF3730A3' } };
+        } else {
+          cell.alignment = { vertical: 'middle', horizontal: 'center' };
+          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF9CA3AF' } };
         }
-      } else if (colNumber === 8 || colNumber === 9) {
-        if (item.isConverted) {
+      } else if (colNumber === 7) {
+        if (ch.naqdUzs > 0) {
           cell.alignment = { vertical: 'middle', horizontal: 'right' };
           cell.numFmt = '#,##0';
           cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF92400E' } };
         } else {
           cell.alignment = { vertical: 'middle', horizontal: 'center' };
-          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF6B7280' } };
+          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF9CA3AF' } };
         }
-      } else if (colNumber === 10) {
-        if (directUsd > 0) {
+      } else if (colNumber === 8) {
+        if (ch.bankUzs > 0) {
+          cell.alignment = { vertical: 'middle', horizontal: 'right' };
+          cell.numFmt = '#,##0';
+          cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1D4ED8' } };
+        } else {
+          cell.alignment = { vertical: 'middle', horizontal: 'center' };
+          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF9CA3AF' } };
+        }
+      } else if (colNumber === 9) {
+        if (ch.naqdUsd > 0) {
           cell.alignment = { vertical: 'middle', horizontal: 'right' };
           cell.numFmt = '#,##0.00';
           cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F766E' } };
         } else {
           cell.alignment = { vertical: 'middle', horizontal: 'center' };
-          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF6B7280' } };
+          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF9CA3AF' } };
+        }
+      } else if (colNumber === 10) {
+        if (hasUzs && item.exchangeRate > 0) {
+          cell.alignment = { vertical: 'middle', horizontal: 'right' };
+          cell.numFmt = '#,##0';
+          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF374151' } };
+        } else {
+          cell.alignment = { vertical: 'middle', horizontal: 'center' };
+          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF9CA3AF' } };
         }
       } else if (colNumber === 11) {
         cell.alignment = { vertical: 'middle', horizontal: 'right' };
@@ -233,11 +281,11 @@ export const exportUzsConversionsToExcel = async (
     '',
     '',
     '',
-    '',
-    '',
-    totalUzs,
+    totalQrUzs,
+    totalNaqdUzs,
+    totalBankUzs,
+    totalNaqdUsd,
     '-',
-    nonConvertedUsd,
     totalUsd,
     `Konvertatsiya bilan: ${convertedUsd} USD | Konvertatsiyasiz: ${nonConvertedUsd} USD`,
   ]);
@@ -250,10 +298,10 @@ export const exportUzsConversionsToExcel = async (
       fgColor: { argb: 'FFFEF3C7' },
     };
     cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF111827' } };
-    if (colNumber === 8) {
+    if (colNumber === 6 || colNumber === 7 || colNumber === 8) {
       cell.alignment = { vertical: 'middle', horizontal: 'right' };
       cell.numFmt = '#,##0';
-    } else if (colNumber === 10 || colNumber === 11) {
+    } else if (colNumber === 9 || colNumber === 11) {
       cell.alignment = { vertical: 'middle', horizontal: 'right' };
       cell.numFmt = '#,##0.00';
     } else {
