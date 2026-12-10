@@ -18,7 +18,15 @@ import {
   ClientReminder,
   WarehouseStockChangeLog,
   AgentMonthlyPlanPermission,
+  ManagedUserProfile,
 } from '../types';
+import {
+  buildDefaultBuiltInProfiles,
+  ensureBuiltInProfilesSeeded,
+  finalizeExpiredProfileDeletions,
+  normalizeManagedProfile,
+  normalizeUsernameKey,
+} from '../utils/authCrypto';
 import { parseLegacyAddress, formatAddress } from '../utils/location';
 import {
   getInitialDebtForClient,
@@ -38,6 +46,7 @@ const DAILY_PLANS_KEY = 'savdo_daily_plans_v1';
 const WAREHOUSE_KEY = 'savdo_warehouse_products_v1';
 const MONTHLY_PLANS_KEY = 'savdo_monthly_plans_v1';
 const AGENT_MONTHLY_PLAN_PERMISSION_KEY = 'savdo_agent_monthly_plan_permission_v1';
+export const MANAGED_PROFILES_KEY = 'savdo_managed_profiles_v1';
 export const DELETED_CLIENT_IDS_KEY = 'savdo_deleted_client_ids_v1';
 export const DELETED_WAREHOUSE_IDS_KEY = 'savdo_deleted_warehouse_ids_v1';
 export const DELETED_PLAN_IDS_KEY = 'savdo_deleted_plan_ids_v1';
@@ -325,6 +334,7 @@ class StorageService {
   private warehouseCache: WarehouseProduct[] | null = null;
   private monthlyPlansCache: MonthlyPlan[] | null = null;
   private agentMonthlyPlanPermissionCache: AgentMonthlyPlanPermission | null = null;
+  private managedProfilesCache: ManagedUserProfile[] | null = null;
   private notifyPending: boolean = false;
 
   constructor() {
@@ -402,6 +412,8 @@ class StorageService {
     this.plansCache = null;
     this.warehouseCache = null;
     this.monthlyPlansCache = null;
+    this.agentMonthlyPlanPermissionCache = null;
+    this.managedProfilesCache = null;
     deletedClientIdsCache = null;
     deletedWarehouseIdsCache = null;
   }
@@ -4692,6 +4704,89 @@ class StorageService {
     } catch (e) {
       console.error('Failed to save agent monthly plan permission:', e);
     }
+  }
+
+  public getManagedProfiles(): ManagedUserProfile[] {
+    if (this.managedProfilesCache) {
+      const check = finalizeExpiredProfileDeletions(this.managedProfilesCache);
+      if (check.finalized.length > 0) {
+        this.saveManagedProfiles(check.profiles);
+      }
+      return check.profiles;
+    }
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem(MANAGED_PROFILES_KEY) : null;
+      let parsedList: ManagedUserProfile[] = [];
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          parsedList = parsed
+            .map((p) => normalizeManagedProfile(p))
+            .filter((p): p is ManagedUserProfile => Boolean(p));
+        }
+      }
+      const seeded = ensureBuiltInProfilesSeeded(
+        parsedList.length > 0 ? parsedList : buildDefaultBuiltInProfiles()
+      );
+      const { profiles: finalizedList, finalized } = finalizeExpiredProfileDeletions(seeded);
+      this.managedProfilesCache = finalizedList;
+      if (typeof window !== 'undefined' && (!raw || finalized.length > 0)) {
+        try {
+          localStorage.setItem(MANAGED_PROFILES_KEY, JSON.stringify(finalizedList));
+        } catch {
+          // ignore quota error
+        }
+      }
+      return finalizedList;
+    } catch {
+      const defaults = buildDefaultBuiltInProfiles();
+      this.managedProfilesCache = defaults;
+      return defaults;
+    }
+  }
+
+  public saveManagedProfiles(profiles: ManagedUserProfile[]): ManagedUserProfile[] {
+    try {
+      const normalized = Array.isArray(profiles)
+        ? profiles
+            .map((p) => normalizeManagedProfile(p))
+            .filter((p): p is ManagedUserProfile => Boolean(p))
+        : [];
+      const seeded = ensureBuiltInProfilesSeeded(normalized);
+      const { profiles: finalList } = finalizeExpiredProfileDeletions(seeded);
+      this.managedProfilesCache = finalList;
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(MANAGED_PROFILES_KEY, JSON.stringify(finalList));
+        window.dispatchEvent(new CustomEvent('savdo-profiles-updated'));
+      }
+      this.notify();
+      return finalList;
+    } catch (e) {
+      console.error('Failed to save managed profiles:', e);
+      return this.managedProfilesCache || buildDefaultBuiltInProfiles();
+    }
+  }
+
+  public invalidateManagedProfilesCache(): void {
+    this.managedProfilesCache = null;
+  }
+
+  public getManagedProfileByUsername(username?: string | null): ManagedUserProfile | null {
+    const clean = normalizeUsernameKey(username);
+    if (!clean) return null;
+    return this.getManagedProfiles().find((p) => p.username === clean) || null;
+  }
+
+  public finalizeExpiredManagedProfiles(): {
+    profiles: ManagedUserProfile[];
+    finalized: ManagedUserProfile[];
+  } {
+    const current = this.getManagedProfiles();
+    const res = finalizeExpiredProfileDeletions(current);
+    if (res.finalized.length > 0) {
+      this.saveManagedProfiles(res.profiles);
+    }
+    return res;
   }
 
   public addMonthlyPlan(

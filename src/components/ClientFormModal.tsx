@@ -7,7 +7,7 @@ import {
   hasClientCreationLog,
   getClientSubsequentOpsBreakdown,
   computeExpectedBalanceFromInitial,
-  ASSIGNABLE_AGENTS,
+  getAssignableAgents,
   getClientAssignedAgent,
   getAgentDisplayName,
 } from '../utils/format';
@@ -920,7 +920,7 @@ export const ClientFormModal: React.FC<Props> = ({
                     {!editingClient && (
                       <option value="">— Agentni tanlang (Mirsaid / Eldorbek) —</option>
                     )}
-                    {ASSIGNABLE_AGENTS.map((ag) => (
+                    {getAssignableAgents().map((ag) => (
                       <option key={ag.username} value={ag.username}>
                         {ag.name} (@{ag.username})
                       </option>

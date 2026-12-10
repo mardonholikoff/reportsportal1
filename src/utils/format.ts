@@ -59,12 +59,40 @@ export function formatShortDate(isoString: string): string {
   return formatDateDMY(isoString);
 }
 
+const MANAGED_PROFILES_STORAGE_KEY = 'savdo_managed_profiles_v1';
+
+function readStoredProfilesFast(): Array<{
+  username?: string;
+  name?: string;
+  role?: string;
+  status?: string;
+}> {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(MANAGED_PROFILES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export function getAgentDisplayName(username?: string | null): string {
-  if (!username) return 'Noma\'lum';
+  if (!username) return "Noma'lum";
   const raw = username.trim();
   const clean = raw.replace(/^@/, '').toLowerCase();
+  const stored = readStoredProfilesFast();
+  const matched = stored.find(
+    (p) => typeof p?.username === 'string' && p.username.trim().toLowerCase() === clean
+  );
+  if (matched && typeof matched.name === 'string' && matched.name.trim()) {
+    return matched.name.trim();
+  }
   if (clean === 'agentc1' || clean === 'eldorbek') return 'Eldorbek';
   if (clean === 'agentp1' || clean === 'mirsaid') return 'Mirsaid';
+  if (clean === 'adminc1') return 'Administrator (adminc1)';
+  if (clean === 'adminc') return 'Administrator (adminc)';
   return raw;
 }
 
@@ -72,6 +100,36 @@ export const ASSIGNABLE_AGENTS = [
   { username: 'agentp1', name: 'Mirsaid' },
   { username: 'agentc1', name: 'Eldorbek' },
 ] as const;
+
+export function getAssignableAgents(): Array<{ username: string; name: string }> {
+  const stored = readStoredProfilesFast();
+  if (stored.length === 0) {
+    return ASSIGNABLE_AGENTS.map((a) => ({ username: a.username, name: a.name }));
+  }
+  const byUsername = new Map<string, { username: string; name: string }>();
+  for (const def of ASSIGNABLE_AGENTS) {
+    const found = stored.find(
+      (p) => typeof p?.username === 'string' && p.username.trim().toLowerCase() === def.username
+    );
+    if (!found || found.status !== 'deleted') {
+      byUsername.set(def.username, {
+        username: def.username,
+        name: found?.name?.trim() || def.name,
+      });
+    }
+  }
+  for (const p of stored) {
+    const uname = typeof p?.username === 'string' ? p.username.trim().toLowerCase() : '';
+    if (!uname || p.role !== 'agent' || p.status === 'deleted') continue;
+    if (!byUsername.has(uname)) {
+      byUsername.set(uname, {
+        username: uname,
+        name: (p.name || uname).trim(),
+      });
+    }
+  }
+  return Array.from(byUsername.values());
+}
 
 export const MIRSAID_DEFAULT_CLIENT_CODES = new Set<string>([
   'K013', 'K017', 'K033', 'K034', 'K059', 'K072', 'K073', 'K077', 'K086',

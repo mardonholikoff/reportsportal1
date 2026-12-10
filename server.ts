@@ -2,6 +2,12 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
+import {
+  buildDefaultBuiltInProfiles,
+  ensureBuiltInProfilesSeeded,
+  finalizeExpiredProfileDeletions,
+  mergeManagedProfilesLists,
+} from './src/utils/authCrypto';
 
 const PORT = 3000;
 const DATA_DIR = path.join(process.cwd(), '.data');
@@ -29,6 +35,7 @@ interface SharedStateStore {
     updatedAt: string;
     updatedBy: string;
   };
+  managedProfiles?: Record<string, any>;
   deletedClientIds: string[];
   deletedWarehouseIds: string[];
   deletedPlanIds: string[];
@@ -60,12 +67,17 @@ function isLegacyWipedRecord(id?: string | null): boolean {
 }
 
 function createEmptyState(): SharedStateStore {
+  const defaultProfiles: Record<string, any> = {};
+  for (const p of buildDefaultBuiltInProfiles()) {
+    defaultProfiles[p.username] = p;
+  }
   return {
     clients: {},
     dailyPlans: {},
     warehouseProducts: {},
     monthlyPlans: {},
     systemLogs: {},
+    managedProfiles: defaultProfiles,
     deletedClientIds: [],
     deletedWarehouseIds: [],
     deletedPlanIds: [],
@@ -81,6 +93,16 @@ function loadState(): SharedStateStore {
     if (fs.existsSync(STATE_FILE)) {
       const raw = fs.readFileSync(STATE_FILE, 'utf8');
       const parsed = JSON.parse(raw);
+      const rawProfiles = Array.isArray(parsed.managedProfiles)
+        ? parsed.managedProfiles
+        : parsed.managedProfiles && typeof parsed.managedProfiles === 'object'
+        ? Object.values(parsed.managedProfiles)
+        : [];
+      const normalizedProfiles = mergeManagedProfilesLists([rawProfiles]);
+      const profilesMap: Record<string, any> = {};
+      for (const p of normalizedProfiles) {
+        profilesMap[p.username] = p;
+      }
       return {
         clients: parsed.clients || {},
         dailyPlans: parsed.dailyPlans || {},
@@ -95,6 +117,7 @@ function loadState(): SharedStateStore {
                 updatedBy: String(parsed.agentMonthlyPlanPermission.updatedBy || ''),
               }
             : undefined,
+        managedProfiles: profilesMap,
         deletedClientIds: Array.isArray(parsed.deletedClientIds) ? parsed.deletedClientIds : [],
         deletedWarehouseIds: Array.isArray(parsed.deletedWarehouseIds)
           ? parsed.deletedWarehouseIds
@@ -109,6 +132,37 @@ function loadState(): SharedStateStore {
   return createEmptyState();
 }
 
+function finalizeExpiredServerProfiles(): boolean {
+  const currentList = sharedState.managedProfiles
+    ? Object.values(sharedState.managedProfiles)
+    : buildDefaultBuiltInProfiles();
+  const seeded = ensureBuiltInProfilesSeeded(currentList);
+  const { profiles: nextList, finalized } = finalizeExpiredProfileDeletions(seeded);
+  if (finalized.length > 0) {
+    const nextMap: Record<string, any> = {};
+    for (const p of nextList) {
+      nextMap[p.username] = p;
+    }
+    sharedState.managedProfiles = nextMap;
+    for (const fp of finalized) {
+      const logId = `log_del_final_${fp.username}_${Date.now()}`;
+      sharedState.systemLogs[logId] = {
+        id: logId,
+        timestamp: new Date().toISOString(),
+        userId: fp.deleteRequestedBy || 'adminc1',
+        userRole: 'admin',
+        actionType: 'profil_ochirildi',
+        actionTitle: `Profil 12 soatlik muddat tugagach o'chirildi (@${fp.username})`,
+        details: `${fp.name} (@${fp.username}, ${fp.role}) profili 12 soatlik kutish muddati tugagani sababli avtomatik o'chirildi. Barcha eski yozuvlari tizimda saqlanib qoldi.`,
+        ipAddress: 'server',
+      };
+    }
+    scheduleSaveState(true);
+    return true;
+  }
+  return false;
+}
+
 const sharedState: SharedStateStore = loadState();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let cloudPushInFlight = false;
@@ -117,6 +171,7 @@ let serverFirestoreCooldownUntil = 0;
 let serverFirestoreConsecutive429s = 0;
 const SNAP_META_DOC_ID = 'sync_snap_v2_meta';
 const MONTHLY_PLANS_INDEX_DOC_ID = 'sync_snap_v2_monthly_plans_index';
+const MANAGED_PROFILES_DOC_ID = 'sync_snap_v2_managed_profiles';
 const MONTHLY_PLAN_DOC_MONTH_KEY = '__monthly_plan_doc__';
 
 function chunkItemsBySize<T>(items: T[], maxBytes = 320_000): T[][] {
@@ -317,6 +372,14 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
       if (aborted) break;
 
       const pushedAt = new Date().toISOString();
+      if (Array.isArray(snapshot.managedProfiles) && snapshot.managedProfiles.length > 0) {
+        const profRes = await patchServerFirestoreDoc(
+          MANAGED_PROFILES_DOC_ID,
+          JSON.stringify({ profiles: snapshot.managedProfiles, updatedAt: pushedAt })
+        );
+        if (profRes === 'quota') break;
+      }
+
       const metaPayloadObj: Record<string, any> = {
         clientChunksCount: clientChunks.length,
         warehouseChunksCount: warehouseChunks.length,
@@ -326,6 +389,7 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
         monthlyPlanIds: cleanMonthlyPlans.map((m: any) => m.id),
         monthlyPlans: cleanMonthlyPlans,
         agentMonthlyPlanPermission: snapshot.agentMonthlyPlanPermission || null,
+        managedProfiles: snapshot.managedProfiles || null,
         deletedClientIds: snapshot.deletedClientIds || [],
         deletedWarehouseIds: snapshot.deletedWarehouseIds || [],
         deletedPlanIds: snapshot.deletedPlanIds || [],
@@ -351,12 +415,18 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
 async function pullServerStateFromFirestoreCloud(forceFull = false): Promise<void> {
   if (!firebaseCfg || !firebaseCfg.projectId || !firebaseCfg.apiKey) return;
   try {
-    const [meta, monthlyIndex] = await Promise.all([
+    const [meta, monthlyIndex, profilesDoc] = await Promise.all([
       readServerFirestoreDoc(SNAP_META_DOC_ID),
       readServerFirestoreDoc(MONTHLY_PLANS_INDEX_DOC_ID),
+      readServerFirestoreDoc(MANAGED_PROFILES_DOC_ID),
     ]);
     const indexUpdatedAt =
       monthlyIndex && typeof monthlyIndex.updatedAt === 'string' ? monthlyIndex.updatedAt : '';
+    const standaloneProfiles = Array.isArray(profilesDoc)
+      ? profilesDoc
+      : Array.isArray(profilesDoc?.profiles)
+      ? profilesDoc.profiles
+      : undefined;
 
     if (meta && typeof meta === 'object') {
       const metaUpdatedAt = typeof meta.updatedAt === 'string' ? meta.updatedAt : '';
@@ -445,6 +515,10 @@ async function pullServerStateFromFirestoreCloud(forceFull = false): Promise<voi
             meta.agentMonthlyPlanPermission && typeof meta.agentMonthlyPlanPermission === 'object'
               ? meta.agentMonthlyPlanPermission
               : undefined,
+          managedProfiles: mergeManagedProfilesLists([
+            Array.isArray(meta.managedProfiles) ? meta.managedProfiles : undefined,
+            standaloneProfiles,
+          ]),
           systemLogs: Array.from(combinedLogsMap.values()),
           deletedClientIds: Array.isArray(meta.deletedClientIds) ? meta.deletedClientIds : [],
           deletedWarehouseIds: Array.isArray(meta.deletedWarehouseIds) ? meta.deletedWarehouseIds : [],
@@ -663,6 +737,19 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
     }
   }
 
+  if (Array.isArray(payload.managedProfiles)) {
+    const existingList = sharedState.managedProfiles
+      ? Object.values(sharedState.managedProfiles)
+      : buildDefaultBuiltInProfiles();
+    const mergedList = mergeManagedProfilesLists([existingList, payload.managedProfiles]);
+    const nextMap: Record<string, any> = {};
+    for (const p of mergedList) {
+      nextMap[p.username] = p;
+    }
+    sharedState.managedProfiles = nextMap;
+  }
+  finalizeExpiredServerProfiles();
+
   if (Array.isArray(payload.systemLogs)) {
     for (const l of payload.systemLogs) {
       if (!l || !l.id || isLegacyWipedRecord(l.id)) continue;
@@ -732,6 +819,9 @@ function serializeStateResponse() {
       updatedAt: '',
       updatedBy: '',
     },
+    managedProfiles: mergeManagedProfilesLists([
+      sharedState.managedProfiles ? Object.values(sharedState.managedProfiles) : [],
+    ]),
     systemLogs: Object.values(sharedState.systemLogs)
       .filter((l: any) => l && l.id && !isLegacyWipedRecord(l.id))
       .sort(
@@ -758,6 +848,7 @@ async function startServer() {
   // Initial pull from Firestore cloud snapshot on startup
   pullServerStateFromFirestoreCloud(true);
   setInterval(() => {
+    finalizeExpiredServerProfiles();
     pullServerStateFromFirestoreCloud(false);
   }, 15000);
 
@@ -765,6 +856,7 @@ async function startServer() {
   app.use(express.json({ limit: '50mb' }));
 
   app.get('/api/sync-state', (req, res) => {
+    finalizeExpiredServerProfiles();
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const sinceParam = Number(req.query.since || 0);
     if (sinceParam > 0 && sinceParam === sharedState.updatedAt) {

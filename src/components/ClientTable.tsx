@@ -8,7 +8,7 @@ import {
   getAgentDisplayName,
   getInitialDebtForClient,
   getClientLogNetDelta,
-  ASSIGNABLE_AGENTS,
+  getAssignableAgents,
   getClientAssignedAgent,
   getClientAssignedAgentAtTime,
   doesClientMatchAssignedAgentFilter,
@@ -1923,7 +1923,7 @@ export const ClientTable: React.FC<Props> = ({
                       title="Biriktirilgan agent bo'yicha filtr"
                     >
                       <option value="all">Barcha biriktirilgan agentlar</option>
-                      {ASSIGNABLE_AGENTS.map((ag) => (
+                      {getAssignableAgents().map((ag) => (
                         <option key={ag.username} value={ag.username}>
                           Agent: {ag.name}
                         </option>
@@ -2832,7 +2832,7 @@ export const ClientTable: React.FC<Props> = ({
                     title="Biriktirilgan agent bo'yicha filtr (tarixiy biriktirish saqlanadi)"
                   >
                     <option value="all">Biriktirilgan agent: Barchasi</option>
-                    {ASSIGNABLE_AGENTS.map((ag) => (
+                    {getAssignableAgents().map((ag) => (
                       <option key={ag.username} value={ag.username}>
                         Agent: {ag.name}
                       </option>

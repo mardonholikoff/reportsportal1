@@ -3,12 +3,20 @@ import { Eye, EyeOff, Lock, User, AlertCircle } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
-  onLogin: (username: string, pass: string) => Promise<boolean>;
+  onLogin: (username: string, pass: string) => Promise<boolean | { ok: boolean }>;
   isLoading: boolean;
   error: string | null;
+  authNotice?: string | null;
+  onClearNotice?: () => void;
 }
 
-export const LoginView: React.FC<Props> = ({ onLogin, isLoading, error }) => {
+export const LoginView: React.FC<Props> = ({
+  onLogin,
+  isLoading,
+  error,
+  authNotice,
+  onClearNotice,
+}) => {
   const [username, setUsername] = useState('adminc');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -36,6 +44,24 @@ export const LoginView: React.FC<Props> = ({ onLogin, isLoading, error }) => {
       <div className="flex-1 flex items-center justify-center px-4 py-8">
         <div className="w-full max-w-sm bg-white rounded-3xl shadow-xl border border-rose-100/90 overflow-hidden p-6 sm:p-8">
           <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
+            {authNotice && (
+              <div className="flex items-start justify-between gap-2 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                  <span className="font-semibold leading-snug">{authNotice}</span>
+                </div>
+                {onClearNotice && (
+                  <button
+                    type="button"
+                    onClick={onClearNotice}
+                    className="text-[11px] font-bold text-amber-800 hover:text-amber-950 shrink-0 cursor-pointer"
+                  >
+                    Yopish
+                  </button>
+                )}
+              </div>
+            )}
+
             {error && (
               <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />

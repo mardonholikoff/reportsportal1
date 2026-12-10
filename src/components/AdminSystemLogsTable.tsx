@@ -493,6 +493,15 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
       case 'ombor_kirimi':
       case 'ombor_ochirish':
         return 'bg-teal-50 text-teal-800 border-teal-200';
+      case 'profil_yaratish':
+      case 'profil_tahrirlash':
+      case 'profil_ochirish_bekor':
+        return 'bg-violet-50 text-violet-800 border-violet-200';
+      case 'profil_muzlatish':
+        return 'bg-sky-50 text-sky-800 border-sky-200';
+      case 'profil_ochirish_rejalashtirildi':
+      case 'profil_ochirildi':
+        return 'bg-rose-100 text-rose-900 border-rose-300';
       default:
         return 'bg-neutral-100 text-neutral-800 border-neutral-200';
     }

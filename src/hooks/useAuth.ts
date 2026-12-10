@@ -1,21 +1,44 @@
-import { useState, useEffect } from 'react';
-import { AuthUser } from '../types';
+import { useState, useEffect, useCallback } from 'react';
+import { AuthUser, ManagedUserProfile } from '../types';
+import { storageService, MANAGED_PROFILES_KEY } from '../services/storage';
+import {
+  mergeManagedProfilesLists,
+  normalizeUsernameKey,
+  verifyProfileCredentials,
+} from '../utils/authCrypto';
 
 const AUTH_STORAGE_KEY = 'savdo_auth_session_v1';
 
+export interface LoginAttemptResult {
+  ok: boolean;
+  user?: AuthUser;
+  error?: string;
+}
+
 export function useAuth() {
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
   const [user, setUser] = useState<AuthUser | null>(() => {
     if (typeof window === 'undefined') return null;
     const session = localStorage.getItem(AUTH_STORAGE_KEY);
     if (session) {
       try {
         const parsed = JSON.parse(session) as AuthUser;
-        if (parsed && parsed.username === 'agentc1') {
-          parsed.name = 'Eldorbek';
-        } else if (parsed && parsed.username === 'agentp1') {
-          parsed.name = 'Mirsaid';
+        if (!parsed || !parsed.username) return null;
+        const cleanU = normalizeUsernameKey(parsed.username);
+        const profile = storageService.getManagedProfileByUsername(cleanU);
+        if (cleanU !== 'adminc1') {
+          if (!profile || profile.status === 'deleted' || profile.isFrozen) {
+            localStorage.removeItem(AUTH_STORAGE_KEY);
+            return null;
+          }
         }
-        return parsed;
+        return {
+          ...parsed,
+          username: profile?.username || cleanU,
+          name: profile?.name || parsed.name,
+          role: profile?.role || parsed.role,
+        };
       } catch {
         return null;
       }
@@ -34,84 +57,187 @@ export function useAuth() {
     }
   }, [user]);
 
-  const login = async (usernameInput: string, passwordInput: string): Promise<boolean> => {
+  const enforceActiveSessionWithProfiles = useCallback(
+    (profilesInput?: ManagedUserProfile[]) => {
+      if (!user) return;
+      const cleanU = normalizeUsernameKey(user.username);
+      if (cleanU === 'adminc1') return;
+
+      const list = Array.isArray(profilesInput)
+        ? profilesInput
+        : storageService.getManagedProfiles();
+      const profile = list.find((p) => p.username === cleanU);
+
+      if (!profile || profile.status === 'deleted') {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+        setUser(null);
+        setAuthNotice(
+          "Ushbu profil tizimdan o'chirilgan! Tizimdan chiqarildingiz. Barcha eski yozuvlaringiz bazada saqlanib qoladi."
+        );
+        return;
+      }
+
+      if (profile.isFrozen) {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+        setUser(null);
+        setAuthNotice(
+          "Sizning profilingiz administrator (adminc1) tomonidan muzlatildi! Tizimdan foydalanish va kirish vaqtincha bloklangan."
+        );
+        return;
+      }
+
+      if (profile.name !== user.name || profile.role !== user.role) {
+        setUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                name: profile.name,
+                role: profile.role,
+              }
+            : null
+        );
+      }
+    },
+    [user]
+  );
+
+  // Enforce immediately on profile updates across tabs or sync
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleProfileUpdate = () => {
+      storageService.invalidateManagedProfilesCache();
+      enforceActiveSessionWithProfiles(storageService.getManagedProfiles());
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === MANAGED_PROFILES_KEY) {
+        handleProfileUpdate();
+      }
+    };
+    window.addEventListener('savdo-profiles-updated', handleProfileUpdate);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('savdo-profiles-updated', handleProfileUpdate);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, [enforceActiveSessionWithProfiles]);
+
+  const login = async (
+    usernameInput: string,
+    passwordInput: string
+  ): Promise<LoginAttemptResult> => {
     setIsLoading(true);
     setError(null);
+    setAuthNotice(null);
 
-    // Small delay to provide natural interactive feedback
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 150));
 
-    const u = usernameInput.trim();
-    const p = passwordInput.trim();
-
-    // 1. Admin users: adminc1 (parol qat'iy ravishda: c1adminc1)
-    if (u === 'adminc1') {
-      if (p === 'c1adminc1') {
-        const authUser: AuthUser = {
-          username: 'adminc1',
-          name: 'Administrator (adminc1)',
-          role: 'admin',
-          token: 'auth_' + Date.now(),
-        };
-        setUser(authUser);
-        setIsLoading(false);
-        return true;
-      } else {
-        setError("adminc1 uchun parol noto'g'ri kiritildi! Iltimos, qaytadan tekshirib ko'ring.");
-        setIsLoading(false);
-        return false;
+    // Refresh managed profiles from relay if online so newly created/frozen/deleted profiles reflect immediately on login
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      try {
+        const controller =
+          typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
+        const res = await fetch('/api/sync-state', {
+          cache: 'no-store',
+          signal: controller?.signal,
+        });
+        if (timer) clearTimeout(timer);
+        if (res.ok) {
+          const ct = res.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            const payload = await res.json();
+            if (Array.isArray(payload?.managedProfiles)) {
+              const merged = mergeManagedProfilesLists([
+                storageService.getManagedProfiles(),
+                payload.managedProfiles,
+              ]);
+              storageService.saveManagedProfiles(merged);
+            }
+          }
+        }
+      } catch {
+        // Offline or relay unavailable: fall back to cached localStorage profiles
       }
     }
 
-    // 2. Boshqa admin foydalanuvchilar (masalan adminc)
-    if (
-      (u === 'adminc' && (p === 'cadmin' || p === 'adminc')) ||
-      (u.toLowerCase().startsWith('admin') && (p === 'cadmin' || p === 'admin' || p === u || p.startsWith('cadmin')))
-    ) {
-      const authUser: AuthUser = {
-        username: u,
-        name: 'Bosh Administrator',
-        role: 'admin',
-        token: 'auth_' + Date.now(),
-      };
-      setUser(authUser);
+    storageService.finalizeExpiredManagedProfiles();
+
+    const cleanUsername = normalizeUsernameKey(usernameInput);
+    const p = passwordInput.trim();
+
+    if (!cleanUsername || !p) {
+      const msg = "Login va parolni to'liq kiriting.";
+      setError(msg);
       setIsLoading(false);
-      return true;
+      return { ok: false, error: msg };
     }
 
-    // 2. Agent users: agentp1 / 1pagent, agentc1 / 1cagent (cagent)
-    if (
-      (u === 'agentp1' && (p === '1pagent' || p === 'agentp1')) ||
-      (u === 'agentc1' && (p === '1cagent' || p === 'cagent' || p === '1pagent' || p === 'agentc1')) ||
-      (u.toLowerCase().startsWith('agent') && (p === '1pagent' || p === '1cagent' || p === 'cagent' || p === u))
-    ) {
-      const authUser: AuthUser = {
-        username: u,
-        name: u === 'agentc1' ? 'Eldorbek' : u === 'agentp1' ? 'Mirsaid' : 'Savdo Agenti',
-        role: 'agent',
-        token: 'auth_' + Date.now(),
-      };
-      setUser(authUser);
+    const profile = storageService.getManagedProfileByUsername(cleanUsername);
+    if (!profile) {
+      const msg = "Login yoki parol noto'g'ri kiritildi! Iltimos, qaytadan tekshirib ko'ring.";
+      setError(msg);
       setIsLoading(false);
-      return true;
+      return { ok: false, error: msg };
     }
 
-    // Invalid credentials
-    setError("Login yoki parol noto'g'ri kiritildi! Iltimos, qaytadan tekshirib ko'ring.");
+    if (profile.status === 'deleted') {
+      const msg =
+        "Ushbu profil tizimdan o'chirilgan! Tizimga kirish mumkin emas.";
+      setError(msg);
+      setIsLoading(false);
+      return { ok: false, error: msg };
+    }
+
+    if (profile.isFrozen) {
+      const msg =
+        "Sizning profilingiz muzlatilgan! Tizimga kirish vaqtincha bloklangan. Administrator (adminc1) bilan bog'laning.";
+      setError(msg);
+      setIsLoading(false);
+      return { ok: false, error: msg };
+    }
+
+    const valid = verifyProfileCredentials(profile, p);
+    if (!valid) {
+      const msg =
+        cleanUsername === 'adminc1'
+          ? "adminc1 uchun parol noto'g'ri kiritildi! Iltimos, qaytadan tekshirib ko'ring."
+          : "Login yoki parol noto'g'ri kiritildi! Iltimos, qaytadan tekshirib ko'ring.";
+      setError(msg);
+      setIsLoading(false);
+      return { ok: false, error: msg };
+    }
+
+    const authUser: AuthUser = {
+      username: profile.username,
+      name: profile.name,
+      role: profile.role,
+      token: 'auth_' + Date.now(),
+    };
+    setUser(authUser);
     setIsLoading(false);
-    return false;
+    return { ok: true, user: authUser };
   };
 
-  const logout = () => {
+  const logout = useCallback((notice?: string | null) => {
     setUser(null);
     localStorage.removeItem(AUTH_STORAGE_KEY);
-  };
+    if (notice) {
+      setAuthNotice(notice);
+    } else {
+      setAuthNotice(null);
+    }
+  }, []);
+
+  const clearAuthNotice = useCallback(() => setAuthNotice(null), []);
 
   return {
     user,
     isAuthenticated: !!user,
     isLoading,
     error,
+    authNotice,
+    clearAuthNotice,
+    enforceActiveSessionWithProfiles,
     login,
     logout,
   };

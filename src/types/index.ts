@@ -330,6 +330,12 @@ export interface SystemLog {
     | 'mijoz_ochirish'
     | 'ombor_kirimi'
     | 'ombor_ochirish'
+    | 'profil_yaratish'
+    | 'profil_tahrirlash'
+    | 'profil_muzlatish'
+    | 'profil_ochirish_rejalashtirildi'
+    | 'profil_ochirish_bekor'
+    | 'profil_ochirildi'
     | string;
   actionTitle: string;
   details: string;
@@ -449,4 +455,31 @@ export interface AgentMonthlyPlanPermission {
   updatedAt: string;
   updatedBy: string;
 }
+
+export type ManagedProfileStatus = 'active' | 'pending_delete' | 'deleted';
+
+export interface ManagedUserProfile {
+  id: string;
+  username: string;
+  name: string;
+  role: 'admin' | 'agent';
+  isBuiltIn?: boolean;
+  isProtected?: boolean;
+  passwordHash?: string;
+  passwordSalt?: string;
+  hasCustomPassword?: boolean;
+  isFrozen: boolean;
+  frozenAt?: string;
+  frozenBy?: string;
+  status: ManagedProfileStatus;
+  deleteRequestedAt?: string;
+  deleteEffectiveAt?: string;
+  deleteRequestedBy?: string;
+  deletedAt?: string;
+  createdAt: string;
+  createdBy: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
 

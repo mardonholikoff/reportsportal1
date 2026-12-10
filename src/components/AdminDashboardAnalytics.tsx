@@ -9,7 +9,7 @@ import {
   formatWarehouseStock,
   calculateProfitMargin,
   getClientLogNetDelta,
-  ASSIGNABLE_AGENTS,
+  getAssignableAgents,
   getClientAssignedAgentAtTime,
 } from '../utils/format';
 import { parseLegacyAddress } from '../utils/location';
@@ -5089,7 +5089,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     title="Mijozga biriktirilgan agent bo'yicha filtr (tarixiy biriktirish saqlanadi)"
                   >
                     <option value="all">Biriktirilgan agent: Barchasi</option>
-                    {ASSIGNABLE_AGENTS.map((ag) => (
+                    {getAssignableAgents().map((ag) => (
                       <option key={ag.username} value={ag.username}>
                         Biriktirilgan: {ag.name}
                       </option>
@@ -6224,7 +6224,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 title="Mijozga biriktirilgan agent bo'yicha filtr (tarixiy biriktirish saqlanadi)"
               >
                 <option value="all">Biriktirilgan agent: Barchasi</option>
-                {ASSIGNABLE_AGENTS.map((ag) => (
+                {getAssignableAgents().map((ag) => (
                   <option key={ag.username} value={ag.username}>
                     Biriktirilgan: {ag.name}
                   </option>

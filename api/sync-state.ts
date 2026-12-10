@@ -1,7 +1,9 @@
 import fs from 'fs';
 import path from 'path';
+import { mergeManagedProfilesLists } from '../src/utils/authCrypto';
 
 const SNAP_META_DOC_ID = 'sync_snap_v2_meta';
+const MANAGED_PROFILES_DOC_ID = 'sync_snap_v2_managed_profiles';
 const SHARED_CLOUD_DOC_ID = 'shared_cloud_state_v1';
 const DB_WIPE_CUTOFF_TS = 1794400000000;
 
@@ -123,7 +125,15 @@ async function patchFirestoreDoc(cfg: any, docId: string, jsonStr: string): Prom
 }
 
 async function pullCloudState(cfg: any) {
-  const meta = await readFirestoreDoc(cfg, SNAP_META_DOC_ID);
+  const [meta, profDoc] = await Promise.all([
+    readFirestoreDoc(cfg, SNAP_META_DOC_ID),
+    readFirestoreDoc(cfg, MANAGED_PROFILES_DOC_ID),
+  ]);
+  const standaloneProfiles = Array.isArray(profDoc)
+    ? profDoc
+    : Array.isArray(profDoc?.profiles)
+    ? profDoc.profiles
+    : undefined;
   if (meta && typeof meta === 'object') {
     const clientChunksCount = Math.max(Number(meta.clientChunksCount) || 0, 1);
     const warehouseChunksCount = Math.max(Number(meta.warehouseChunksCount) || 0, 1);
@@ -169,7 +179,12 @@ async function pullCloudState(cfg: any) {
       clients,
       warehouseProducts,
       dailyPlans,
-      monthlyPlans: [],
+      monthlyPlans: Array.isArray(meta.monthlyPlans) ? meta.monthlyPlans : [],
+      agentMonthlyPlanPermission: meta.agentMonthlyPlanPermission || undefined,
+      managedProfiles: mergeManagedProfilesLists([
+        Array.isArray(meta.managedProfiles) ? meta.managedProfiles : undefined,
+        standaloneProfiles,
+      ]),
       systemLogs: Array.isArray(meta.systemLogs) ? meta.systemLogs : [],
       deletedClientIds: Array.isArray(meta.deletedClientIds) ? meta.deletedClientIds : [],
       deletedWarehouseIds: Array.isArray(meta.deletedWarehouseIds) ? meta.deletedWarehouseIds : [],
@@ -320,11 +335,30 @@ function mergeTwoStates(base: any, incoming: any) {
     .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime())
     .slice(0, 150);
 
+  const mergedManagedProfiles = mergeManagedProfilesLists([
+    base.managedProfiles,
+    incoming?.managedProfiles,
+  ]);
+
+  const pickNewerPerm = (a: any, b: any) => {
+    if (!a && !b) return undefined;
+    if (!a) return b;
+    if (!b) return a;
+    const aMs = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+    const bMs = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+    return bMs >= aMs ? b : a;
+  };
+
   return {
     clients: Array.from(clientsMap.values()),
     warehouseProducts: Array.from(whMap.values()),
     dailyPlans: Array.from(plansMap.values()),
-    monthlyPlans: [],
+    monthlyPlans: Array.isArray(base.monthlyPlans) ? base.monthlyPlans : [],
+    agentMonthlyPlanPermission: pickNewerPerm(
+      base.agentMonthlyPlanPermission,
+      incoming?.agentMonthlyPlanPermission
+    ),
+    managedProfiles: mergedManagedProfiles,
     systemLogs,
     deletedClientIds: Array.from(delClients),
     deletedWarehouseIds: Array.from(delWh),
@@ -356,6 +390,8 @@ export default async function handler(req: any, res: any) {
         (Array.isArray(incoming.warehouseProducts) && incoming.warehouseProducts.length > 0) ||
         (Array.isArray(incoming.dailyPlans) && incoming.dailyPlans.length > 0) ||
         (Array.isArray(incoming.systemLogs) && incoming.systemLogs.length > 0) ||
+        (Array.isArray(incoming.managedProfiles) && incoming.managedProfiles.length > 0) ||
+        Boolean(incoming.agentMonthlyPlanPermission) ||
         (Array.isArray(incoming.deletedClientIds) && incoming.deletedClientIds.length > 0) ||
         (Array.isArray(incoming.deletedWarehouseIds) && incoming.deletedWarehouseIds.length > 0) ||
         (Array.isArray(incoming.deletedPlanIds) && incoming.deletedPlanIds.length > 0) ||
@@ -408,6 +444,13 @@ export default async function handler(req: any, res: any) {
           );
         }
 
+        const nowIso = new Date().toISOString();
+        await patchFirestoreDoc(
+          cfg,
+          MANAGED_PROFILES_DOC_ID,
+          JSON.stringify({ profiles: merged.managedProfiles, updatedAt: nowIso })
+        );
+
         await patchFirestoreDoc(
           cfg,
           SNAP_META_DOC_ID,
@@ -416,10 +459,12 @@ export default async function handler(req: any, res: any) {
             warehouseChunksCount: warehouseChunks.length,
             planChunksCount: planChunks.length,
             systemLogs: merged.systemLogs.slice(0, 80),
+            agentMonthlyPlanPermission: merged.agentMonthlyPlanPermission || null,
+            managedProfiles: merged.managedProfiles,
             deletedClientIds: merged.deletedClientIds,
             deletedWarehouseIds: merged.deletedWarehouseIds,
             deletedPlanIds: merged.deletedPlanIds,
-            updatedAt: new Date().toISOString(),
+            updatedAt: nowIso,
           })
         );
       }

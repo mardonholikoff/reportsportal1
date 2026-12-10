@@ -36,7 +36,9 @@ import {
   MonthlyProductPlanClientItem,
   ClientReminder,
   AgentMonthlyPlanPermission,
+  ManagedUserProfile,
 } from './types';
+import { mergeManagedProfilesLists } from './utils/authCrypto';
 import { LoginView } from './components/LoginView';
 import { Navbar } from './components/Navbar';
 import { StatsCards } from './components/StatsCards';
@@ -52,6 +54,7 @@ import { AgentDailyPlanTable } from './components/AgentDailyPlanTable';
 import { AdminAgentPlansTable } from './components/AdminAgentPlansTable';
 import { AdminDashboardAnalytics } from './components/AdminDashboardAnalytics';
 import { AdminSystemLogsTable } from './components/AdminSystemLogsTable';
+import { AdminProfilesSection } from './components/AdminProfilesSection';
 import { WarehouseIntakeModal } from './components/WarehouseIntakeModal';
 import { WarehouseInventoryModal } from './components/WarehouseInventoryModal';
 import { WarehouseInflowsModal } from './components/WarehouseInflowsModal';
@@ -86,6 +89,7 @@ import {
   syncMonthlyPlanToFirestore,
   deleteMonthlyPlanFromFirestore,
   syncAgentMonthlyPlanPermissionToFirestore,
+  syncManagedProfilesToFirestore,
   isFirestoreQuotaLimited,
 } from './services/firebase';
 import { formatDateDMY, formatMoney, formatNumber } from './utils/format';
@@ -116,7 +120,17 @@ import {
 } from 'lucide-react';
 
 export default function App() {
-  const { user, isAuthenticated, isLoading, error, login, logout } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isLoading,
+    error,
+    authNotice,
+    clearAuthNotice,
+    enforceActiveSessionWithProfiles,
+    login,
+    logout,
+  } = useAuth();
   const isOnline = useOnlineStatus();
 
   // Agent active navigation tab
@@ -126,6 +140,9 @@ export default function App() {
 
   // System audit logs state (adminc1 va adminlar nazorati)
   const [systemLogs, setSystemLogs] = useState<SystemLog[]>(() => getLocalSystemLogs());
+  const [managedProfiles, setManagedProfiles] = useState<ManagedUserProfile[]>(() =>
+    storageService.getManagedProfiles()
+  );
 
   // Clients state
   const [clients, setClients] = useState<Client[]>(() => storageService.getClients());
@@ -147,6 +164,7 @@ export default function App() {
   const [isAdminRemindersOpen, setIsAdminRemindersOpen] = useState(false);
   const [isAdminComparisonOpen, setIsAdminComparisonOpen] = useState(false);
   const [isAdminLogsOpen, setIsAdminLogsOpen] = useState(false);
+  const [isAdminProfilesOpen, setIsAdminProfilesOpen] = useState(false);
 
   // Modals state
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -1238,6 +1256,16 @@ export default function App() {
           setAgentMonthlyPlanPermission({ ...remotePerm });
         }
       },
+      onManagedProfilesChange: (remoteProfiles: ManagedUserProfile[]) => {
+        if (!Array.isArray(remoteProfiles)) return;
+        const merged = mergeManagedProfilesLists([
+          storageService.getManagedProfiles(),
+          remoteProfiles,
+        ]);
+        storageService.saveManagedProfiles(merged);
+        setManagedProfiles([...merged]);
+        enforceActiveSessionWithProfiles(merged);
+      },
     };
 
     // 2. Realtime listener to Firestore (instant WebSocket/WebChannel push)
@@ -1320,6 +1348,18 @@ export default function App() {
         lastLogsSig = logsSig;
         setSystemLogs([...freshLogs]);
       }
+
+      const freshProfiles = storageService.getManagedProfiles();
+      setManagedProfiles((prev) => {
+        const prevSig = prev
+          .map((p) => `${p.username}:${p.isFrozen ? 1 : 0}:${p.status}:${p.updatedAt}`)
+          .join('|');
+        const nextSig = freshProfiles
+          .map((p) => `${p.username}:${p.isFrozen ? 1 : 0}:${p.status}:${p.updatedAt}`)
+          .join('|');
+        return prevSig === nextSig ? prev : [...freshProfiles];
+      });
+      enforceActiveSessionWithProfiles(freshProfiles);
     };
 
     updateFromStorage();
@@ -1351,6 +1391,26 @@ export default function App() {
     window.addEventListener('storage', handleCrossTabStorage);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
+    // Finalize expired 12-hour profile deletions & heartbeat sync
+    const profileExpiryTimer = setInterval(() => {
+      const res = storageService.finalizeExpiredManagedProfiles();
+      if (res.finalized.length > 0) {
+        setManagedProfiles([...res.profiles]);
+        res.finalized.forEach((fp) => {
+          addSystemLog({
+            userId: fp.deleteRequestedBy || 'adminc1',
+            userRole: 'admin',
+            actionType: 'profil_ochirildi',
+            actionTitle: `Profil 12 soatlik muddat tugagach o'chirildi (@${fp.username})`,
+            details: `${fp.name} (@${fp.username}, ${fp.role}) profili avtomatik o'chirildi. Barcha eski yozuvlari tizimda saqlanib qoldi.`,
+            metadata: { targetUsername: fp.username },
+          });
+        });
+        syncManagedProfilesToFirestore(res.profiles);
+        enforceActiveSessionWithProfiles(res.profiles);
+      }
+    }, 15000);
+
     // Lightweight 45-second heartbeat backup (realtime listener + 10s conditional relay already handle active updates)
     const heartbeatTimer = setInterval(() => {
       if (document.visibilityState === 'visible' && navigator.onLine) {
@@ -1359,6 +1419,7 @@ export default function App() {
     }, 45000);
 
     return () => {
+      clearInterval(profileExpiryTimer);
       clearInterval(heartbeatTimer);
       unsubscribe();
       unsubFirestore();
@@ -1368,7 +1429,12 @@ export default function App() {
       window.removeEventListener('storage', handleCrossTabStorage);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
-  }, [user]);
+  }, [user, enforceActiveSessionWithProfiles]);
+
+  // Continuously enforce active session against managedProfiles updates
+  useEffect(() => {
+    enforceActiveSessionWithProfiles(managedProfiles);
+  }, [managedProfiles, enforceActiveSessionWithProfiles]);
 
   // Compute KPI Summary Stats
   const stats: SummaryStats = useMemo(() => {
@@ -1493,10 +1559,10 @@ export default function App() {
     setIsFormModalOpen(false);
   };
 
-  // Handle Delete Client (Faqat adminc va adminc1 huquqiga ega)
+  // Handle Delete Client (Faqat admin vakolatiga ega foydalanuvchilar)
   const handleDeleteClient = async (clientId: string) => {
-    if (user?.username !== 'adminc' && user?.username !== 'adminc1') {
-      showToast("Faqat adminc yoki adminc1 mijozni o'chirish huquqiga ega!");
+    if (user?.role !== 'admin') {
+      showToast("Faqat admin vakolatiga ega foydalanuvchi mijozni o'chirish huquqiga ega!");
       return;
     }
 
@@ -1520,9 +1586,7 @@ export default function App() {
 
     // 2. Update React states immediately for instant UI feedback across all sections
     setClients(storageService.getClients());
-    setDailyPlans(
-      storageService.getActive24hPlans(user?.role === 'agent' ? user.username : undefined)
-    );
+    setDailyPlans(storageService.getActive24hPlans(undefined));
     setMonthlyPlans(storageService.getMonthlyPlans());
 
     // 3. Close any open modal if this client or its plan was selected
@@ -2180,19 +2244,65 @@ export default function App() {
     }
   };
 
+  // adminc1 Profile Management Handler
+  const handleSaveManagedProfiles = (
+    nextProfiles: ManagedUserProfile[],
+    auditEntry: {
+      actionType: string;
+      actionTitle: string;
+      details: string;
+      metadata?: Record<string, any>;
+    },
+    toastText: string
+  ) => {
+    if (user?.username !== 'adminc1') return;
+    const saved = storageService.saveManagedProfiles(nextProfiles);
+    setManagedProfiles([...saved]);
+    addSystemLog({
+      userId: user.username,
+      userRole: 'admin',
+      actionType: auditEntry.actionType,
+      actionTitle: auditEntry.actionTitle,
+      details: auditEntry.details,
+      metadata: auditEntry.metadata,
+    });
+    syncManagedProfilesToFirestore(saved);
+    enforceActiveSessionWithProfiles(saved);
+    showToast(toastText);
+  };
+
+  const handleFinalizeExpiredProfilesNow = () => {
+    const res = storageService.finalizeExpiredManagedProfiles();
+    if (res.finalized.length > 0) {
+      setManagedProfiles([...res.profiles]);
+      res.finalized.forEach((fp) => {
+        addSystemLog({
+          userId: fp.deleteRequestedBy || 'adminc1',
+          userRole: 'admin',
+          actionType: 'profil_ochirildi',
+          actionTitle: `Profil 12 soatlik muddat tugagach o'chirildi (@${fp.username})`,
+          details: `${fp.name} (@${fp.username}, ${fp.role}) profili avtomatik o'chirildi. Barcha eski yozuvlari tizimda saqlanib qoldi.`,
+          metadata: { targetUsername: fp.username },
+        });
+      });
+      syncManagedProfilesToFirestore(res.profiles);
+      enforceActiveSessionWithProfiles(res.profiles);
+    }
+  };
+
   // Login handler with audit log
   const handleLogin = async (u: string, p: string) => {
-    const ok = await login(u, p);
-    if (ok) {
+    const res = await login(u, p);
+    if (res.ok && res.user) {
       addSystemLog({
-        userId: u.trim(),
-        userRole: u.trim().startsWith('admin') ? 'admin' : 'agent',
+        userId: res.user.username,
+        userRole: res.user.role,
         actionType: 'kirish',
         actionTitle: 'Tizimga muvaffaqiyatli kirildi',
-        details: `${u.trim()} tizimga kirdi`,
+        details: `${res.user.name} (@${res.user.username}, ${res.user.role}) tizimga kirdi`,
       });
     }
-    return ok;
+    return res.ok;
   };
 
   // Logout handler with audit log
@@ -2211,7 +2321,15 @@ export default function App() {
 
   // If not logged in, render the Login screen
   if (!isAuthenticated || !user) {
-    return <LoginView onLogin={handleLogin} isLoading={isLoading} error={error} />;
+    return (
+      <LoginView
+        onLogin={handleLogin}
+        isLoading={isLoading}
+        error={error}
+        authNotice={authNotice}
+        onClearNotice={clearAuthNotice}
+      />
+    );
   }
 
   return (
@@ -3908,6 +4026,77 @@ export default function App() {
             )}
           </section>
         )}
+
+        {/* ========================================================= */}
+        {/* 5. FOYDALANUVCHILAR VA PROFILLAR BOSHQARUVI (FAQAT ADMINC1) */}
+        {/* ========================================================= */}
+        {user.username === 'adminc1' && (
+          <section className="bg-white rounded-3xl border border-rose-100 shadow-xs overflow-hidden transition-all duration-200">
+            <div
+              onClick={() => setIsAdminProfilesOpen(!isAdminProfilesOpen)}
+              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-slate-50/60 transition select-none"
+            >
+              <div className="flex items-center gap-3.5">
+                <div className="w-10 h-10 rounded-2xl bg-slate-900 text-white font-bold font-display flex items-center justify-center text-base shadow-xs shrink-0">
+                  5
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                      5. Foydalanuvchilar va profillar boshqaruvi
+                    </h2>
+                    <span className="text-xs text-neutral-500 font-medium">
+                      Faqat adminc1 · {managedProfiles.filter((p) => p.status !== 'deleted').length} ta profil
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-500 hidden sm:block mt-0.5">
+                    Yangi admin yoki agent profili yaratish, muzlatish va 12 soatlik kutish bilan o&apos;chirish
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsAdminProfilesOpen(!isAdminProfilesOpen);
+                  }}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
+                    isAdminProfilesOpen
+                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
+                      : 'bg-slate-900 text-white hover:bg-slate-800 shadow-xs'
+                  }`}
+                >
+                  {isAdminProfilesOpen ? (
+                    <>
+                      <ChevronUp className="w-4 h-4" />
+                      <span>Yopish</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-4 h-4" />
+                      <span>Ochish</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {isAdminProfilesOpen && (
+              <div className="p-5 sm:p-6 pt-0 border-t border-rose-100/70 animate-in fade-in duration-150">
+                <div className="pt-4">
+                  <AdminProfilesSection
+                    profiles={managedProfiles}
+                    currentUsername={user.username}
+                    onSaveProfiles={handleSaveManagedProfiles}
+                    onFinalizeExpiredNow={handleFinalizeExpiredProfilesNow}
+                  />
+                </div>
+              </div>
+            )}
+          </section>
+        )}
       </main>
 
       {/* Floating Offline Notification */}
@@ -3954,7 +4143,7 @@ export default function App() {
           setSelectedClient(null);
         }}
         onEdit={(client) => {
-          if (user.role === 'agent' || user.username === 'agentp1' || user.username === 'agentc1') {
+          if (user.role !== 'admin') {
             showToast("Agentlar mijoz ma'lumotlarini tahrirlash huquqiga ega emas!");
             return;
           }
