@@ -79,7 +79,7 @@ export const exportUzsConversionsToExcel = async (
     Math.round(items.reduce((s, i) => s + getConvertedUsd(i), 0) * 100) / 100;
   const nonConvertedUsd =
     Math.round(items.reduce((s, i) => s + getDirectUsd(i), 0) * 100) / 100;
-  subCell.value = `Davr: ${dateRangeLabel} | Yo'nalish: ${purposeFilterLabel} | So'm: ${new Intl.NumberFormat('uz-UZ').format(totalUzs)} so'm | Dollar: ${totalUsd.toLocaleString('uz-UZ')} USD (Konvertatsiya bilan: ${convertedUsd.toLocaleString('uz-UZ')} USD | Konvertatsiyasiz: ${nonConvertedUsd.toLocaleString('uz-UZ')} USD)`;
+  subCell.value = `Davr: ${dateRangeLabel} | Yo'nalish: ${purposeFilterLabel} | So'm: ${new Intl.NumberFormat('uz-UZ').format(totalUzs)} so'm (Konvertatsiya bilan: ${convertedUsd.toLocaleString('uz-UZ')} USD) | Dollar (konvertatsiyasiz): ${nonConvertedUsd.toLocaleString('uz-UZ')} USD | Jami: ${totalUsd.toLocaleString('uz-UZ')} USD`;
   subCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1F2937' } };
   subCell.fill = {
     type: 'pattern',

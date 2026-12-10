@@ -1134,14 +1134,24 @@ class StorageService {
             : loserBase.actionsHistory || [];
         const latestAction = authoritativeActionsHistory[0];
 
+        const mergedDeliveryPayment =
+          winnerBase.deliveryPayment ||
+          (!winnerBase.lastExecutedAt ||
+          (winnerBase.productsDelivered && winnerBase.productsDelivered.length > 0)
+            ? loserBase.deliveryPayment
+            : undefined);
+        const mergedFinancialAction =
+          winnerBase.financialAction ||
+          (!winnerBase.lastExecutedAt ? loserBase.financialAction : undefined);
+
         byClient.set(key, {
           ...winnerBase,
           plannedAction: winnerBase.plannedAction || loserBase.plannedAction,
           plannedAmount: winnerBase.plannedAmount ?? loserBase.plannedAmount,
           planNote: winnerBase.planNote || loserBase.planNote,
           productsDelivered: winnerBase.productsDelivered,
-          deliveryPayment: winnerBase.deliveryPayment,
-          financialAction: winnerBase.financialAction,
+          deliveryPayment: mergedDeliveryPayment,
+          financialAction: mergedFinancialAction,
           productsReturned: winnerBase.productsReturned || loserBase.productsReturned,
           lastExecutedBy: winnerBase.lastExecutedBy || loserBase.lastExecutedBy || latestAction?.author,
           lastExecutedAt: winnerBase.lastExecutedAt || loserBase.lastExecutedAt || latestAction?.timestamp,
@@ -1212,6 +1222,81 @@ class StorageService {
       }
       const t = l.timestamp ? new Date(l.timestamp).getTime() : 0;
       return isNaN(t) ? 0 : t;
+    };
+
+    const buildRecoveredDeliveryPayment = (
+      prodLog: ClientAuditLog | undefined,
+      prods: ProductItem[]
+    ): DeliveryPaymentInfo | undefined => {
+      if (!prodLog || prods.length === 0) return undefined;
+      const mLabel = prodLog.paymentMethodLabel || '';
+      const mLower = mLabel.toLowerCase();
+      const hasUzs = Boolean(prodLog.amountUzs && prodLog.amountUzs > 0);
+      const isPaidMethod =
+        hasUzs ||
+        (Boolean(mLabel) &&
+          !mLower.includes('qarz') &&
+          !mLower.includes('nasiya') &&
+          !mLower.includes('chegirma'));
+      if (!isPaidMethod) return undefined;
+
+      const totalVal =
+        Math.round(
+          prods.reduce(
+            (s, p) =>
+              s +
+              (p.totalPrice !== undefined
+                ? p.totalPrice
+                : (p.quantity || 0) * (p.unitPrice || 0)),
+            0
+          ) * 100
+        ) / 100;
+
+      let paidUsd = 0;
+      const labelUsdMatch = mLabel.match(/([\d\s.,]+)\s*USD/i);
+      if (labelUsdMatch && labelUsdMatch[1]) {
+        const parsed = parseFloat(labelUsdMatch[1].replace(/[\s,]/g, ''));
+        if (!isNaN(parsed) && parsed > 0) paidUsd = Math.round(parsed * 100) / 100;
+      }
+      if (paidUsd <= 0) {
+        const detUsdMatch = (prodLog.details || '').match(
+          /To'lov\s+(?:shakli|turi):[^(]*\((?:To'landi:\s*)?([\d\s.,]+)\s*USD/i
+        );
+        if (detUsdMatch && detUsdMatch[1]) {
+          const parsed = parseFloat(detUsdMatch[1].replace(/[\s,]/g, ''));
+          if (!isNaN(parsed) && parsed > 0) paidUsd = Math.round(parsed * 100) / 100;
+        }
+      }
+      if (paidUsd <= 0 && hasUzs && prodLog.exchangeRate && prodLog.exchangeRate > 0) {
+        paidUsd = Math.round(((prodLog.amountUzs || 0) / prodLog.exchangeRate) * 100) / 100;
+      }
+      if (paidUsd <= 0) {
+        const debtVal = Math.max(0, prodLog.amountChanged || 0);
+        if (totalVal > debtVal) {
+          paidUsd = Math.round((totalVal - debtVal) * 100) / 100;
+        }
+      }
+      if (paidUsd <= 0) return undefined;
+
+      const pType: DeliveryPaymentInfo['paymentType'] = mLower.includes('karta')
+        ? 'karta'
+        : mLower.includes('bank')
+        ? 'bank'
+        : mLower.includes('qr')
+        ? 'qr'
+        : 'naqd';
+      const debtAmt = Math.max(0, Math.round((totalVal - paidUsd) * 100) / 100);
+      return {
+        paymentType: pType,
+        paymentLabel: mLabel || 'Naqd pul',
+        currency: hasUzs ? 'UZS' : 'USD',
+        paidAmount: paidUsd,
+        totalAmount: totalVal,
+        debtAmount: debtAmt,
+        paidAmountUzs: hasUzs ? Math.round(prodLog.amountUzs || 0) : undefined,
+        exchangeRate: hasUzs ? prodLog.exchangeRate : undefined,
+        isPartialCredit: debtAmt > 0,
+      };
     };
 
     for (const client of clients) {
@@ -1349,10 +1434,21 @@ class StorageService {
               ...sp,
               date: (sp as any).date || closeLog.timestamp,
             }));
+            const recDelivPay =
+              targetP.deliveryPayment ||
+              buildRecoveredDeliveryPayment(explicitProdLog, stampedProds);
             const updatedHist =
               targetP.actionsHistory && targetP.actionsHistory.length > 0
                 ? targetP.actionsHistory.map((ah, idx) =>
-                    idx === 0 ? { ...ah, productsDelivered: stampedProds } : ah
+                    idx === 0
+                      ? {
+                          ...ah,
+                          productsDelivered: stampedProds,
+                          ...(recDelivPay && !ah.deliveryPayment
+                            ? { deliveryPayment: recDelivPay }
+                            : {}),
+                        }
+                      : ah
                   )
                 : [
                     {
@@ -1364,6 +1460,7 @@ class StorageService {
                         targetP.agentUsername,
                       actionDone: targetP.actionDone || targetP.plannedAction || 'joyiga borildi',
                       productsDelivered: stampedProds,
+                      ...(recDelivPay ? { deliveryPayment: recDelivPay } : {}),
                       reportNote: targetP.reportNote || extractedReason,
                     },
                   ];
@@ -1371,10 +1468,40 @@ class StorageService {
               ...targetP,
               closedWithoutAction: false,
               productsDelivered: stampedProds,
+              ...(recDelivPay ? { deliveryPayment: recDelivPay } : {}),
               actionsHistory: updatedHist,
               actionsCount: Math.max(targetP.actionsCount || 0, 1),
             };
             recoveredAny = true;
+          } else if (
+            !hasProdEditLog &&
+            explicitProdLog &&
+            !resultPlans[existingIdx].deliveryPayment &&
+            !(resultPlans[existingIdx].actionsHistory || []).some(
+              (a) => a.deliveryPayment && a.deliveryPayment.paidAmount > 0
+            )
+          ) {
+            const targetP = resultPlans[existingIdx];
+            const planProds =
+              (targetP.productsDelivered && targetP.productsDelivered.length > 0
+                ? targetP.productsDelivered
+                : sameDateProducts) || [];
+            const recDelivPay = buildRecoveredDeliveryPayment(explicitProdLog, planProds);
+            if (recDelivPay) {
+              const updatedHist =
+                targetP.actionsHistory && targetP.actionsHistory.length > 0
+                  ? targetP.actionsHistory.map((ah, idx) =>
+                      idx === 0 ? { ...ah, deliveryPayment: recDelivPay } : ah
+                    )
+                  : targetP.actionsHistory;
+              resultPlans[existingIdx] = {
+                ...targetP,
+                closedWithoutAction: false,
+                deliveryPayment: recDelivPay,
+                actionsHistory: updatedHist,
+              };
+              recoveredAny = true;
+            }
           }
           if (
             !hasFinEditLog &&
@@ -1463,6 +1590,11 @@ class StorageService {
             }
           : undefined;
 
+        const recoveredDeliveryPayment = buildRecoveredDeliveryPayment(
+          explicitProdLog,
+          sameDateProducts
+        );
+
         const recoveredPlan: DailyPlanItem = {
           id: recId,
           agentUsername: closeLog.author || client.lastPlanClosedBy || 'agentp1',
@@ -1488,6 +1620,7 @@ class StorageService {
           lastExecutedAt: closeLog.timestamp,
           financialAction,
           productsDelivered: sameDateProducts.length > 0 ? sameDateProducts : undefined,
+          deliveryPayment: recoveredDeliveryPayment,
           actionsCount: isUnperformed ? 0 : 1,
           actionsHistory: isUnperformed
             ? []
@@ -1498,6 +1631,7 @@ class StorageService {
                   actionDone: actionDone || 'joyiga borildi',
                   financialAction,
                   productsDelivered: sameDateProducts.length > 0 ? sameDateProducts : undefined,
+                  deliveryPayment: recoveredDeliveryPayment,
                   reportNote: extractedReason,
                 },
               ],

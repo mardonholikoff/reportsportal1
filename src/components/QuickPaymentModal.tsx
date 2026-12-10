@@ -131,6 +131,12 @@ export const QuickPaymentModal: React.FC<Props> = ({
             paymentMethodLabel: mode === 'add_debt' ? "Qarz qo'shish" : selectedMethodLabel,
             usdAmount: numAmount,
           }
+        : mode !== 'add_debt'
+        ? {
+            purpose: 'payment',
+            paymentMethodLabel: selectedMethodLabel,
+            usdAmount: numAmount,
+          }
         : undefined;
 
     onSavePayment(client.id, calculatedNewDebt, calculatedNewAdvance, fullNote, conversionMeta);

@@ -1986,12 +1986,28 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const [b5ExpandedMonths, setB5ExpandedMonths] = useState<Record<string, boolean>>({});
   const [b5ExpandedDays, setB5ExpandedDays] = useState<Record<string, boolean>>({});
 
+  const toB5LocalYMD = (raw?: string | null, fallback = ''): string => {
+    if (!raw) return fallback;
+    const trimmed = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const d = new Date(trimmed);
+    if (!isNaN(d.getTime())) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+    return trimmed.length >= 10 ? trimmed.slice(0, 10) : fallback;
+  };
+
   const handleB5DatePresetChange = (preset: 'all' | 'today' | 'yesterday' | 'last7' | 'thisMonth' | 'custom') => {
     setB5DatePreset(preset);
     setB5ExpandedMonths({});
     setB5ExpandedDays({});
     const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
+    const fmtYmd = (dt: Date) =>
+      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const todayStr = fmtYmd(now);
     if (preset === 'all') {
       setB5StartDate('');
       setB5EndDate('');
@@ -2001,13 +2017,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     } else if (preset === 'yesterday') {
       const y = new Date(now);
       y.setDate(now.getDate() - 1);
-      const yStr = y.toISOString().slice(0, 10);
+      const yStr = fmtYmd(y);
       setB5StartDate(yStr);
       setB5EndDate(yStr);
     } else if (preset === 'last7') {
       const p7 = new Date(now);
       p7.setDate(now.getDate() - 7);
-      setB5StartDate(p7.toISOString().slice(0, 10));
+      setB5StartDate(fmtYmd(p7));
       setB5EndDate(todayStr);
     } else if (preset === 'thisMonth') {
       const firstDay = `${todayStr.slice(0, 7)}-01`;
@@ -2138,11 +2154,134 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       });
     };
 
-    // 1. From DailyPlans (actionsHistory & top-level fields)
+    const pushFinancialActionItem = (
+      fin: Omit<NonNullable<DailyPlanItem['financialAction']>, 'method'> & {
+        method?: NonNullable<DailyPlanItem['financialAction']>['method'];
+      },
+      meta: {
+        idPrefix: string;
+        timestamp: string;
+        dateStr: string;
+        clientId: string;
+        clientName: string;
+        clientPhone: string;
+        author: string;
+        note: string;
+      }
+    ) => {
+      const splits = fin.splits;
+      if (splits && splits.length > 0) {
+        pushSplitItems(splits, {
+          idPrefix: meta.idPrefix,
+          timestamp: meta.timestamp,
+          dateStr: meta.dateStr,
+          clientId: meta.clientId,
+          clientName: meta.clientName,
+          clientPhone: meta.clientPhone,
+          purpose: 'payment',
+          purposeLabel: "Shunchaki to'lov",
+          fallbackMethodLabel: fin.methodLabel || "To'lov",
+          author: meta.author,
+          note: meta.note,
+        });
+      } else {
+        const isConverted = Boolean(fin.amountUzs && fin.amountUzs > 0);
+        const usd = round2(fin.amount);
+        const rate = isConverted
+          ? fin.exchangeRate && fin.exchangeRate > 0
+            ? fin.exchangeRate
+            : Math.round((fin.amountUzs || 0) / fin.amount)
+          : 0;
+        items.push({
+          id: meta.idPrefix,
+          timestamp: meta.timestamp,
+          dateStr: meta.dateStr,
+          clientId: meta.clientId,
+          clientName: meta.clientName,
+          clientPhone: meta.clientPhone,
+          purpose: 'payment',
+          purposeLabel: "Shunchaki to'lov",
+          paymentMethod: fin.method || 'naqd',
+          paymentMethodLabel: fin.methodLabel || "To'lov",
+          isConverted,
+          amountUzs: isConverted ? Math.round(fin.amountUzs || 0) : 0,
+          exchangeRate: rate,
+          convertedUsd: isConverted ? usd : 0,
+          directUsd: isConverted ? 0 : usd,
+          amountUsd: usd,
+          author: meta.author,
+          note: meta.note,
+        });
+      }
+    };
+
+    const pushDeliveryPaymentItem = (
+      dp: NonNullable<DailyPlanItem['deliveryPayment']>,
+      meta: {
+        idPrefix: string;
+        timestamp: string;
+        dateStr: string;
+        clientId: string;
+        clientName: string;
+        clientPhone: string;
+        author: string;
+        note: string;
+        productsSummary?: string;
+      }
+    ) => {
+      if (dp.splits && dp.splits.length > 0) {
+        pushSplitItems(dp.splits, {
+          idPrefix: meta.idPrefix,
+          timestamp: meta.timestamp,
+          dateStr: meta.dateStr,
+          clientId: meta.clientId,
+          clientName: meta.clientName,
+          clientPhone: meta.clientPhone,
+          purpose: 'product',
+          purposeLabel: 'Mahsulot uchun',
+          fallbackMethodLabel: dp.paymentLabel || "Mahsulot to'lovi",
+          author: meta.author,
+          note: meta.note,
+          productsSummary: meta.productsSummary,
+        });
+      } else {
+        const isConverted = Boolean(dp.paidAmountUzs && dp.paidAmountUzs > 0);
+        const usd = round2(dp.paidAmount);
+        const rate = isConverted
+          ? dp.exchangeRate && dp.exchangeRate > 0
+            ? dp.exchangeRate
+            : Math.round((dp.paidAmountUzs || 0) / dp.paidAmount)
+          : 0;
+        items.push({
+          id: meta.idPrefix,
+          timestamp: meta.timestamp,
+          dateStr: meta.dateStr,
+          clientId: meta.clientId,
+          clientName: meta.clientName,
+          clientPhone: meta.clientPhone,
+          purpose: 'product',
+          purposeLabel: 'Mahsulot uchun',
+          paymentMethod: dp.paymentType || 'naqd',
+          paymentMethodLabel: dp.paymentLabel || "Mahsulot to'lovi",
+          isConverted,
+          amountUzs: isConverted ? Math.round(dp.paidAmountUzs || 0) : 0,
+          exchangeRate: rate,
+          convertedUsd: isConverted ? usd : 0,
+          directUsd: isConverted ? 0 : usd,
+          amountUsd: usd,
+          author: meta.author,
+          note: meta.note,
+          productsSummary: meta.productsSummary,
+        });
+      }
+    };
+
+    // 1. From DailyPlans (actionsHistory & top-level fields with complete fallback parity)
     internalPlans.forEach((plan) => {
       const client = internalClientsMap.get(plan.clientId);
       const clientName = plan.clientName || client?.name || "Noma'lum mijoz";
       const clientPhone = plan.clientPhone || client?.phone || '';
+      const planDateFallback = getPlanDateKey(plan);
 
       const rawActions =
         plan.actionsHistory && plan.actionsHistory.length > 0
@@ -2150,8 +2289,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           : plan.actionDone || plan.financialAction || plan.productsDelivered || plan.deliveryPayment
           ? [
               {
-                timestamp: plan.completedAt || plan.createdAt,
-                author: plan.closedBy || plan.agentUsername,
+                timestamp: plan.lastExecutedAt || plan.completedAt || plan.closedAt || plan.createdAt,
+                author: plan.lastExecutedBy || plan.closedBy || plan.agentUsername,
                 actionDone: plan.actionDone || ('joyiga borildi' as const),
                 financialAction: plan.financialAction,
                 deliveryPayment: plan.deliveryPayment,
@@ -2162,135 +2301,221 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             ]
           : [];
 
+      let anyActionHadFin = false;
+      let anyActionHadDeliveryPay = false;
+
       rawActions.forEach((act, actIdx) => {
-        const ts = act.timestamp || plan.completedAt || plan.createdAt;
-        const dateStr = (ts || '').slice(0, 10);
-        const author = act.author || plan.closedBy || plan.agentUsername || 'agentp1';
+        const ts = act.timestamp || plan.lastExecutedAt || plan.completedAt || plan.closedAt || plan.createdAt;
+        const dateStr =
+          rawActions.length === 1 && planDateFallback
+            ? planDateFallback
+            : toB5LocalYMD(ts, planDateFallback);
+        const author = act.author || plan.lastExecutedBy || plan.closedBy || plan.agentUsername || 'agentp1';
 
         // A. Shunchaki to'lov (Section 2: financialAction)
-        if (act.financialAction && act.financialAction.amount > 0) {
-          const fin = act.financialAction;
-          const splits = fin.splits;
-
-          if (splits && splits.length > 0) {
-            pushSplitItems(splits, {
-              idPrefix: `plan_fin_sp_${plan.id}_${actIdx}`,
-              timestamp: ts,
-              dateStr,
-              clientId: plan.clientId,
-              clientName,
-              clientPhone,
-              purpose: 'payment',
-              purposeLabel: "Shunchaki to'lov",
-              fallbackMethodLabel: "To'lov",
-              author,
-              note: fin.note || act.reportNote || '',
-            });
-          } else {
-            const isConverted = Boolean(fin.amountUzs && fin.amountUzs > 0);
-            const usd = round2(fin.amount);
-            const rate = isConverted
-              ? fin.exchangeRate && fin.exchangeRate > 0
-                ? fin.exchangeRate
-                : Math.round((fin.amountUzs || 0) / fin.amount)
-              : 0;
-            items.push({
-              id: `plan_fin_${plan.id}_${actIdx}`,
-              timestamp: ts,
-              dateStr,
-              clientId: plan.clientId,
-              clientName,
-              clientPhone,
-              purpose: 'payment',
-              purposeLabel: "Shunchaki to'lov",
-              paymentMethod: fin.method || 'naqd',
-              paymentMethodLabel: fin.methodLabel || "To'lov",
-              isConverted,
-              amountUzs: isConverted ? Math.round(fin.amountUzs || 0) : 0,
-              exchangeRate: rate,
-              convertedUsd: isConverted ? usd : 0,
-              directUsd: isConverted ? 0 : usd,
-              amountUsd: usd,
-              author,
-              note: fin.note || act.reportNote || '',
-            });
-          }
+        const fin = act.financialAction;
+        if (fin && fin.amount > 0) {
+          anyActionHadFin = true;
+          pushFinancialActionItem(fin, {
+            idPrefix: fin.splits && fin.splits.length > 0 ? `plan_fin_sp_${plan.id}_${actIdx}` : `plan_fin_${plan.id}_${actIdx}`,
+            timestamp: ts,
+            dateStr,
+            clientId: plan.clientId,
+            clientName,
+            clientPhone,
+            author,
+            note: fin.note || act.reportNote || '',
+          });
         }
 
         // B. Mahsulot uchun to'lov (Section 3: deliveryPayment)
-        if (act.deliveryPayment && act.deliveryPayment.paidAmount > 0) {
-          const dp = act.deliveryPayment;
-          const prodSummary = (act.productsDelivered || [])
+        const dp =
+          act.deliveryPayment || (rawActions.length === 1 ? plan.deliveryPayment : undefined);
+        if (dp && dp.paidAmount > 0) {
+          anyActionHadDeliveryPay = true;
+          const prods = act.productsDelivered || plan.productsDelivered || [];
+          const prodSummary = prods
             .map((p) => `${p.name} (${p.quantity} ${p.unit})`)
             .join(', ');
-
-          if (dp.splits && dp.splits.length > 0) {
-            pushSplitItems(dp.splits, {
-              idPrefix: `plan_deliv_${plan.id}_${actIdx}`,
-              timestamp: ts,
-              dateStr,
-              clientId: plan.clientId,
-              clientName,
-              clientPhone,
-              purpose: 'product',
-              purposeLabel: 'Mahsulot uchun',
-              fallbackMethodLabel: dp.paymentLabel || "Mahsulot to'lovi",
-              author,
-              note: act.reportNote || plan.reportNote || '',
-              productsSummary: prodSummary,
-            });
-          } else {
-            const isConverted = Boolean(dp.paidAmountUzs && dp.paidAmountUzs > 0);
-            const usd = round2(dp.paidAmount);
-            const rate = isConverted
-              ? dp.exchangeRate && dp.exchangeRate > 0
-                ? dp.exchangeRate
-                : Math.round((dp.paidAmountUzs || 0) / dp.paidAmount)
-              : 0;
-            items.push({
-              id: `plan_deliv_${plan.id}_${actIdx}`,
-              timestamp: ts,
-              dateStr,
-              clientId: plan.clientId,
-              clientName,
-              clientPhone,
-              purpose: 'product',
-              purposeLabel: 'Mahsulot uchun',
-              paymentMethod: dp.paymentType || 'naqd',
-              paymentMethodLabel: dp.paymentLabel || "Mahsulot to'lovi",
-              isConverted,
-              amountUzs: isConverted ? Math.round(dp.paidAmountUzs || 0) : 0,
-              exchangeRate: rate,
-              convertedUsd: isConverted ? usd : 0,
-              directUsd: isConverted ? 0 : usd,
-              amountUsd: usd,
-              author,
-              note: act.reportNote || plan.reportNote || '',
-              productsSummary: prodSummary,
-            });
-          }
+          pushDeliveryPaymentItem(dp, {
+            idPrefix: `plan_deliv_${plan.id}_${actIdx}`,
+            timestamp: ts,
+            dateStr,
+            clientId: plan.clientId,
+            clientName,
+            clientPhone,
+            author,
+            note: act.reportNote || plan.reportNote || '',
+            productsSummary: prodSummary,
+          });
         }
       });
+
+      // Fallback if actionsHistory existed without top-level financialAction / deliveryPayment
+      if (!anyActionHadFin && plan.financialAction && plan.financialAction.amount > 0) {
+        const ts = plan.lastExecutedAt || plan.completedAt || plan.closedAt || plan.createdAt;
+        const dateStr = toB5LocalYMD(ts, planDateFallback);
+        const author = plan.lastExecutedBy || plan.closedBy || plan.agentUsername || 'agentp1';
+        pushFinancialActionItem(plan.financialAction, {
+          idPrefix: `plan_fin_top_${plan.id}`,
+          timestamp: ts,
+          dateStr,
+          clientId: plan.clientId,
+          clientName,
+          clientPhone,
+          author,
+          note: plan.financialAction.note || plan.reportNote || '',
+        });
+      }
+
+      if (!anyActionHadDeliveryPay && plan.deliveryPayment && plan.deliveryPayment.paidAmount > 0) {
+        const ts = plan.lastExecutedAt || plan.completedAt || plan.closedAt || plan.createdAt;
+        const dateStr = toB5LocalYMD(ts, planDateFallback);
+        const author = plan.lastExecutedBy || plan.closedBy || plan.agentUsername || 'agentp1';
+        const prodSummary = (plan.productsDelivered || [])
+          .map((p) => `${p.name} (${p.quantity} ${p.unit})`)
+          .join(', ');
+        pushDeliveryPaymentItem(plan.deliveryPayment, {
+          idPrefix: `plan_deliv_top_${plan.id}`,
+          timestamp: ts,
+          dateStr,
+          clientId: plan.clientId,
+          clientName,
+          clientPhone,
+          author,
+          note: plan.reportNote || '',
+          productsSummary: prodSummary,
+        });
+      }
     });
 
-    // 2. From Client Audit Logs (standalone QuickPaymentModal or direct debt/advance updates)
+    // Build index of plan-derived payments per clientId+date+purpose to safely recover any orphaned _fin / paid product_added logs without double-counting
+    const planTotalsByClientDatePurpose = new Map<string, { usd: number; uzs: number }>();
+    items.forEach((it) => {
+      const key = `${it.clientId}_${it.dateStr}_${it.purpose}`;
+      const cur = planTotalsByClientDatePurpose.get(key) || { usd: 0, uzs: 0 };
+      cur.usd = round2(cur.usd + it.amountUsd);
+      cur.uzs += it.amountUzs;
+      planTotalsByClientDatePurpose.set(key, cur);
+    });
+
+    // 2. From Client Audit Logs (standalone QuickPaymentModal + orphaned plan-linked payment/product logs)
     internalClients.forEach((client) => {
       if (!client.logs || client.logs.length === 0) return;
       client.logs.forEach((log) => {
+        const logId = String(log.id || '');
         if (
           log.type === 'visit_action' ||
-          log.type === 'product_added' ||
-          String(log.id || '').endsWith('_fin')
+          log.type === 'created' ||
+          logId.endsWith('_fin_edit') ||
+          logId.endsWith('_prod_edit') ||
+          logId.endsWith('_whdebt') ||
+          logId.endsWith('_ret')
         ) {
           return;
         }
+        const text = `${log.title || ''} ${log.details || ''}`.toLowerCase();
+        if (
+          text.includes("qarz qo'shildi") ||
+          text.includes("qarzdorlik qo'shildi") ||
+          (log.paymentMethodLabel || '').toLowerCase().includes("qarz qo'shish")
+        ) {
+          return;
+        }
+
         const isConverted = Boolean(log.amountUzs && log.amountUzs > 0);
+        const logDateStr = toB5LocalYMD(log.timestamp);
+
+        if (log.type === 'product_added') {
+          const mLabelLower = (log.paymentMethodLabel || '').toLowerCase();
+          const hasPaidLabel =
+            isConverted ||
+            (Boolean(log.paymentMethodLabel) &&
+              !mLabelLower.includes('qarz') &&
+              !mLabelLower.includes('nasiya') &&
+              !mLabelLower.includes('chegirma'));
+          if (!hasPaidLabel) return;
+
+          // Skip if already represented by a plan deliveryPayment item on the same client+date
+          const existingProdPay = planTotalsByClientDatePurpose.get(
+            `${client.id}_${logDateStr}_product`
+          );
+          if (existingProdPay && (existingProdPay.usd > 0 || existingProdPay.uzs > 0)) {
+            return;
+          }
+
+          const rate = isConverted
+            ? log.exchangeRate && log.exchangeRate > 0
+              ? log.exchangeRate
+              : 12800
+            : 0;
+          let paidUsd = 0;
+          const labelUsdMatch = (log.paymentMethodLabel || '').match(/([\d\s.,]+)\s*USD/i);
+          if (labelUsdMatch && labelUsdMatch[1]) {
+            const parsed = parseFloat(labelUsdMatch[1].replace(/[\s,]/g, ''));
+            if (!isNaN(parsed) && parsed > 0) paidUsd = round2(parsed);
+          }
+          if (paidUsd <= 0) {
+            const detUsdMatch = (log.details || '').match(/To'lov shakli:[^(]*\(([\d\s.,]+)\s*USD\)/i);
+            if (detUsdMatch && detUsdMatch[1]) {
+              const parsed = parseFloat(detUsdMatch[1].replace(/[\s,]/g, ''));
+              if (!isNaN(parsed) && parsed > 0) paidUsd = round2(parsed);
+            }
+          }
+          if (paidUsd <= 0 && isConverted && rate > 0) {
+            paidUsd = round2((log.amountUzs || 0) / rate);
+          }
+          if (paidUsd <= 0) return;
+
+          const mLabel = log.paymentMethodLabel || "Mahsulot to'lovi";
+          const mLower = mLabel.toLowerCase();
+          const mKey = mLower.includes('karta')
+            ? 'karta'
+            : mLower.includes('bank')
+            ? 'bank'
+            : mLower.includes('qr')
+            ? 'qr'
+            : 'naqd';
+
+          items.push({
+            id: `client_prod_log_${client.id}_${log.id}`,
+            timestamp: log.timestamp,
+            dateStr: logDateStr,
+            clientId: client.id,
+            clientName: client.name,
+            clientPhone: client.phone,
+            purpose: 'product',
+            purposeLabel: 'Mahsulot uchun',
+            paymentMethod: mKey,
+            paymentMethodLabel: mLabel,
+            isConverted,
+            amountUzs: isConverted ? Math.round(log.amountUzs || 0) : 0,
+            exchangeRate: rate,
+            convertedUsd: isConverted ? paidUsd : 0,
+            directUsd: isConverted ? 0 : paidUsd,
+            amountUsd: paidUsd,
+            author: log.author || 'adminc',
+            note: log.details || log.title || '',
+          });
+          return;
+        }
+
         const isPaymentLog =
           isConverted ||
           Boolean(log.paymentMethodLabel) ||
           log.type === 'payment';
 
         if (!isPaymentLog) return;
+
+        // If this is a plan-linked _fin log, skip ONLY if plan-derived items already represent it on client+date
+        if (logId.endsWith('_fin')) {
+          const existingFinPay = planTotalsByClientDatePurpose.get(
+            `${client.id}_${logDateStr}_payment`
+          );
+          if (existingFinPay && (existingFinPay.usd > 0 || existingFinPay.uzs > 0)) {
+            return;
+          }
+        }
 
         const rate = isConverted
           ? log.exchangeRate && log.exchangeRate > 0
@@ -2320,7 +2545,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         items.push({
           id: `client_log_${client.id}_${log.id}`,
           timestamp: log.timestamp,
-          dateStr: (log.timestamp || '').slice(0, 10),
+          dateStr: logDateStr,
           clientId: client.id,
           clientName: client.name,
           clientPhone: client.phone,
@@ -2351,7 +2576,31 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     return Array.from(set).sort();
   }, [allUzsConversionItems]);
 
+  const normalizeUzB5Search = (raw: string): string => {
+    const cyrMap: Record<string, string> = {
+      а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'j', з: 'z',
+      и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r',
+      с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 's', ч: 'ch', ш: 'sh',
+      ъ: '', ь: '', э: 'e', ю: 'yu', я: 'ya', ў: 'o', қ: 'q', ғ: 'g', ҳ: 'h',
+    };
+    return raw
+      .toLowerCase()
+      .split('')
+      .map((ch) => cyrMap[ch] ?? ch)
+      .join('')
+      .replace(/['‘’ʻʼ`]/g, '')
+      .replace(/x/g, 'h')
+      .replace(/\s+/g, ' ')
+      .trim();
+  };
+
+  const isB5SearchActive = deferredB5Search.trim().length > 0;
+
   const filteredB5Items = useMemo(() => {
+    const qRaw = deferredB5Search.toLowerCase().trim();
+    const qNorm = normalizeUzB5Search(deferredB5Search);
+    const qDigits = qRaw.replace(/[\s,_]/g, '');
+
     const list = allUzsConversionItems.filter((item) => {
       if (b5StartDate && item.dateStr < b5StartDate) return false;
       if (b5EndDate && item.dateStr > b5EndDate) return false;
@@ -2378,14 +2627,27 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           if (!mStr.includes(target)) return false;
         }
       }
-      if (deferredB5Search.trim()) {
-        const q = deferredB5Search.toLowerCase().trim();
-        const mName = item.clientName.toLowerCase().includes(q);
-        const mPhone = (item.clientPhone || '').toLowerCase().includes(q);
-        const mAuthor = item.author.toLowerCase().includes(q);
-        const mNote = (item.note || '').toLowerCase().includes(q);
-        const mProd = (item.productsSummary || '').toLowerCase().includes(q);
-        if (!mName && !mPhone && !mAuthor && !mNote && !mProd) return false;
+      if (qRaw) {
+        const mName =
+          item.clientName.toLowerCase().includes(qRaw) ||
+          (qNorm.length > 0 && normalizeUzB5Search(item.clientName).includes(qNorm));
+        const mPhone = (item.clientPhone || '').toLowerCase().includes(qRaw);
+        const mAuthor =
+          item.author.toLowerCase().includes(qRaw) ||
+          getAgentDisplayName(item.author).toLowerCase().includes(qRaw);
+        const mNote =
+          (item.note || '').toLowerCase().includes(qRaw) ||
+          (qNorm.length > 0 && normalizeUzB5Search(item.note || '').includes(qNorm));
+        const mProd =
+          (item.productsSummary || '').toLowerCase().includes(qRaw) ||
+          (qNorm.length > 0 && normalizeUzB5Search(item.productsSummary || '').includes(qNorm));
+        const mAmount =
+          qDigits.length >= 2 &&
+          /^\d+(\.\d+)?$/.test(qDigits) &&
+          (String(item.amountUzs).includes(qDigits) ||
+            String(item.amountUsd).includes(qDigits) ||
+            String(item.directUsd).includes(qDigits));
+        if (!mName && !mPhone && !mAuthor && !mNote && !mProd && !mAmount) return false;
       }
       return true;
     });
@@ -5679,92 +5941,93 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* KPI Summary Cards: 1. So'm | 2. Dollar (Konvertatsiya bilan va Konvertatsiyasiz) */}
-          <div className="p-4 bg-amber-50/40 border-b border-amber-100 grid grid-cols-1 lg:grid-cols-[1fr_1.45fr] gap-3">
-            <div className="p-3.5 rounded-2xl bg-white border border-amber-200/80 shadow-2xs flex flex-col justify-between">
+          {/* KPI Summary Cards: 1. So'm (Konvertatsiya bilan) | 2. Dollar (Faqat konvertatsiyasiz) */}
+          <div className="p-4 bg-amber-50/40 border-b border-amber-100 grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-3">
+            <div className="p-3.5 rounded-2xl bg-white border border-amber-200/80 shadow-2xs space-y-2.5">
               <div>
-                <div className="text-xs font-extrabold text-amber-900 uppercase">So'm</div>
-                <div className="text-lg sm:text-xl font-extrabold font-mono text-amber-800 mt-1 tabular-nums">
-                  {new Intl.NumberFormat('uz-UZ').format(b5Stats.totalUzs)} so'm
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-xs font-extrabold text-amber-900 uppercase">So'm</div>
+                  <div className="text-lg sm:text-xl font-extrabold font-mono text-amber-800 tabular-nums">
+                    {new Intl.NumberFormat('uz-UZ').format(b5Stats.totalUzs)} so'm
+                  </div>
+                </div>
+                <div className="text-[11px] text-neutral-500 mt-0.5">
+                  Tanlangan vaqt / jadval bo'yicha qabul qilingan so'm ustuni jami summasi
                 </div>
               </div>
-              <div className="text-[11px] text-neutral-500 mt-1">
-                Tanlangan vaqt / jadval bo'yicha qabul qilingan so'm ustuni jami summasi
+
+              <div className="px-3 py-2.5 rounded-xl bg-amber-50/80 border border-amber-200/80 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-bold text-amber-900">
+                    Konvertatsiya bilan (+):
+                  </span>
+                  <span className="font-mono font-extrabold text-amber-950 text-xs sm:text-sm tabular-nums">
+                    {formatMoney(b5Stats.convertedUsd)}{' '}
+                    <span className="text-[10px] font-semibold text-amber-700">
+                      ({new Intl.NumberFormat('uz-UZ').format(b5Stats.totalUzs)} so'm)
+                    </span>
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-1.5 border-t border-amber-200/70 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-neutral-600 font-semibold">Naqd:</span>
+                    <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
+                      {formatMoney(b5Stats.convertedByMethod.naqd.usd)}{' '}
+                      <span className="text-amber-700 font-semibold text-[10px]">
+                        ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.naqd.uzs)} so'm)
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-neutral-600 font-semibold">Bank:</span>
+                    <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
+                      {formatMoney(b5Stats.convertedByMethod.bank.usd)}{' '}
+                      <span className="text-amber-700 font-semibold text-[10px]">
+                        ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.bank.uzs)} so'm)
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-neutral-600 font-semibold">QR:</span>
+                    <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
+                      {formatMoney(b5Stats.convertedByMethod.qr.usd)}{' '}
+                      <span className="text-amber-700 font-semibold text-[10px]">
+                        ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.qr.uzs)} so'm)
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-neutral-600 font-semibold">Karta:</span>
+                    <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
+                      {formatMoney(b5Stats.convertedByMethod.karta.usd)}{' '}
+                      <span className="text-amber-700 font-semibold text-[10px]">
+                        ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.karta.uzs)} so'm)
+                      </span>
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-white border border-emerald-200/80 shadow-2xs space-y-2">
+            <div className="p-3.5 rounded-2xl bg-white border border-teal-200/80 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-extrabold text-emerald-900 uppercase">Dollar</div>
-                <div className="text-lg sm:text-xl font-extrabold font-mono text-emerald-800 tabular-nums">
-                  {formatMoney(b5Stats.totalUsd)}
+                <div className="text-xs font-extrabold text-teal-900 uppercase">Dollar</div>
+                <div className="text-lg sm:text-xl font-extrabold font-mono text-teal-800 tabular-nums">
+                  {formatMoney(b5Stats.nonConvertedUsd)}
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-[1.75fr_1fr] gap-2 pt-1.5 border-t border-emerald-100 text-xs">
-                <div className="px-3 py-2 rounded-xl bg-amber-50/80 border border-amber-200/80 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[10px] font-bold text-amber-900">
-                      Konvertatsiya bilan (+):
-                    </span>
-                    <span className="font-mono font-extrabold text-amber-950 text-xs sm:text-sm tabular-nums">
-                      {formatMoney(b5Stats.convertedUsd)}{' '}
-                      <span className="text-[10px] font-semibold text-amber-700">
-                        ({new Intl.NumberFormat('uz-UZ').format(b5Stats.totalUzs)} so'm)
-                      </span>
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-y-1 pt-1.5 border-t border-amber-200/70 text-[11px]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-neutral-600 font-semibold">Naqd:</span>
-                      <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
-                        {formatMoney(b5Stats.convertedByMethod.naqd.usd)}{' '}
-                        <span className="text-amber-700 font-semibold text-[10px]">
-                          ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.naqd.uzs)} so'm)
-                        </span>
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-neutral-600 font-semibold">Bank:</span>
-                      <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
-                        {formatMoney(b5Stats.convertedByMethod.bank.usd)}{' '}
-                        <span className="text-amber-700 font-semibold text-[10px]">
-                          ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.bank.uzs)} so'm)
-                        </span>
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-neutral-600 font-semibold">QR:</span>
-                      <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
-                        {formatMoney(b5Stats.convertedByMethod.qr.usd)}{' '}
-                        <span className="text-amber-700 font-semibold text-[10px]">
-                          ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.qr.uzs)} so'm)
-                        </span>
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-neutral-600 font-semibold">Karta:</span>
-                      <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
-                        {formatMoney(b5Stats.convertedByMethod.karta.usd)}{' '}
-                        <span className="text-amber-700 font-semibold text-[10px]">
-                          ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.karta.uzs)} so'm)
-                        </span>
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <div className="px-3 py-2 rounded-xl bg-teal-50/70 border border-teal-200/80 flex flex-col justify-between">
-                  <div>
-                    <span className="text-[10px] font-bold text-teal-900 block">
-                      Konvertatsiyasiz (-):
-                    </span>
-                    <span className="text-[10px] text-teal-700 block mt-0.5">
-                      Sof qabul qilingan dollar
-                    </span>
-                  </div>
-                  <span className="font-mono font-extrabold text-teal-950 text-sm sm:text-base mt-2 tabular-nums">
-                    {formatMoney(b5Stats.nonConvertedUsd)}
+              <div className="mt-2 px-3 py-2.5 rounded-xl bg-teal-50/70 border border-teal-200/80 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-bold text-teal-900 block">
+                    Konvertatsiyasiz (-):
+                  </span>
+                  <span className="text-[11px] text-teal-700 block mt-0.5">
+                    Faqat sof qabul qilingan dollar tushumi
                   </span>
                 </div>
+                <span className="font-mono font-extrabold text-teal-950 text-sm sm:text-base tabular-nums">
+                  {formatMoney(b5Stats.nonConvertedUsd)}
+                </span>
               </div>
             </div>
           </div>
@@ -6031,7 +6294,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 <tbody className="divide-y divide-neutral-150">
                   {b5ViewMode === 'grouped'
                     ? b5GroupedByMonth.map((month) => {
-                        const isMonthOpen = Boolean(b5ExpandedMonths[month.monthKey]);
+                        const isMonthOpen = isB5SearchActive
+                          ? b5ExpandedMonths[month.monthKey] !== false
+                          : Boolean(b5ExpandedMonths[month.monthKey]);
                         return (
                           <React.Fragment key={month.monthKey}>
                             {/* Level 1: Month Summary Row */}
@@ -6103,7 +6368,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                             {/* Level 2: Day Summary Rows */}
                             {isMonthOpen &&
                               month.days.map((day) => {
-                                const isDayOpen = Boolean(b5ExpandedDays[day.dateStr]);
+                                const isDayOpen = isB5SearchActive
+                                  ? b5ExpandedDays[day.dateStr] !== false
+                                  : Boolean(b5ExpandedDays[day.dateStr]);
                                 return (
                                   <React.Fragment key={day.dateStr}>
                                     <tr

@@ -227,7 +227,16 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
       }
       const compactClients = (snapshot.clients || []).map((c: any) => ({
         ...c,
-        logs: Array.isArray(c.logs) && c.logs.length > 30 ? c.logs.slice(0, 30) : c.logs || [],
+        logs:
+          Array.isArray(c.logs) && c.logs.length > 60
+            ? c.logs.filter(
+                (l: any, idx: number) =>
+                  idx < 60 ||
+                  l?.type === 'created' ||
+                  l?.type === 'payment' ||
+                  l?.type === 'product_added'
+              )
+            : c.logs || [],
       }));
       const compactWh = (snapshot.warehouseProducts || []).map((w: any) => ({
         ...w,
