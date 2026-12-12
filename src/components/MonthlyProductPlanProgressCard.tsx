@@ -21,6 +21,8 @@ import {
   Search,
   RotateCcw,
   ShoppingBag,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { Client, DailyPlanItem, MonthlyPlan } from '../types';
 import { storageService } from '../services/storage';
@@ -333,20 +335,24 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                   Agent: {getAgentDisplayName(agentLabel || plan.agentUsername)}
                 </span>
               )}
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold ${
-                  progress.overallPercentage >= 100
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : progress.overallPercentage >= 50
-                      ? 'bg-indigo-100 text-indigo-800'
-                      : 'bg-amber-100 text-amber-800'
-                }`}
-              >
-                Reja bajarilishi: {progress.overallPercentage}%
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-slate-100 text-slate-700 border border-slate-200 font-mono">
-                {formatNum(mainStat.deliveredQuantity ?? 0)} / {formatNum(mainStat.targetQuantity ?? 0)} dona
-              </span>
+              {isCardExpanded && (
+                <>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold ${
+                      progress.overallPercentage >= 100
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : progress.overallPercentage >= 50
+                          ? 'bg-indigo-100 text-indigo-800'
+                          : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    Reja bajarilishi: {progress.overallPercentage}%
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-slate-100 text-slate-700 border border-slate-200 font-mono">
+                    {formatNum(mainStat.deliveredQuantity ?? 0)} / {formatNum(mainStat.targetQuantity ?? 0)} dona
+                  </span>
+                </>
+              )}
               {!progress.isExpired && canEdit && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-violet-50 text-violet-800 border border-violet-200">
                   <Lock className="w-3 h-3" />
@@ -381,16 +387,27 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
           <button
             type="button"
             onClick={() => setIsCardExpanded((prev) => !prev)}
-            className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-800 text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer"
+            className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer ${
+              isCardExpanded
+                ? 'border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-800'
+                : 'border-indigo-600 bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs'
+            }`}
+            title={
+              isCardExpanded
+                ? "Mahsulot berish indikatorini yashirish"
+                : "Mahsulot berish indikatorini ochib ko'rish"
+            }
           >
             {isCardExpanded ? (
               <>
-                Yopish
+                <EyeOff className="w-4 h-4" />
+                <span>Yopish</span>
                 <ChevronUp className="w-4 h-4" />
               </>
             ) : (
               <>
-                Ochish
+                <Eye className="w-4 h-4" />
+                <span>Ochish</span>
                 <ChevronDown className="w-4 h-4" />
               </>
             )}

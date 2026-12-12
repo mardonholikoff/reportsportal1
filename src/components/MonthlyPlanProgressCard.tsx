@@ -45,9 +45,8 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
   clients,
   dailyPlans,
 }) => {
-  const isAgent = userRole === 'agent';
-  // Agentlar kirganda 1 oylik rejani necha foizi bo'lgani va qancha pul tushgani faqat "Ochish"ni bossa ko'rinadi
-  const [isDetailsOpen, setIsDetailsOpen] = useState<boolean>(() => !isAgent);
+  // 1 oylik qarz undirish rejasining foizi va tafsilotlari faqat ko'z ("Ochish") bosilsa ko'rinadi
+  const [isDetailsOpen, setIsDetailsOpen] = useState<boolean>(false);
   const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
   const [paidDecadeFilter, setPaidDecadeFilter] = useState<'all' | 1 | 2 | 3>('all');
   const [paidSearch, setPaidSearch] = useState<string>('');

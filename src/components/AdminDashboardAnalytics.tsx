@@ -81,6 +81,7 @@ interface Props {
   warehouseProducts?: WarehouseProduct[];
   onDeleteWarehouseProduct?: (id: string) => void;
   forcedBlockView?: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6';
+  userRole?: 'admin' | 'agent';
 }
 
 type StockSortMode = 'none' | 'desc' | 'asc';
@@ -122,7 +123,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   warehouseProducts: propProducts,
   onDeleteWarehouseProduct,
   forcedBlockView,
+  userRole = 'admin',
 }) => {
+  const isAgent = userRole === 'agent';
   // Navigation between blocks: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6'
   const [activeBlockView, setActiveBlockView] = useState<
     'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6'
@@ -4797,19 +4800,23 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
-                <div className="text-[10px] text-emerald-300 uppercase font-semibold">Jami tushum</div>
-                <div className="text-sm sm:text-base font-bold font-mono text-emerald-300">
-                  {formatMoney(actionStats.totalReceipts)}
-                </div>
-              </div>
+              {!isAgent && (
+                <>
+                  <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
+                    <div className="text-[10px] text-emerald-300 uppercase font-semibold">Jami tushum</div>
+                    <div className="text-sm sm:text-base font-bold font-mono text-emerald-300">
+                      {formatMoney(actionStats.totalReceipts)}
+                    </div>
+                  </div>
 
-              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
-                <div className="text-[10px] text-rose-300 uppercase font-semibold">Qarzga berildi</div>
-                <div className="text-sm sm:text-base font-bold font-mono text-rose-300">
-                  {formatMoney(actionStats.creditDelivSum)}
-                </div>
-              </div>
+                  <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
+                    <div className="text-[10px] text-rose-300 uppercase font-semibold">Qarzga berildi</div>
+                    <div className="text-sm sm:text-base font-bold font-mono text-rose-300">
+                      {formatMoney(actionStats.creditDelivSum)}
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* 4-Blok Excel Export with Black Borders */}
               <button
@@ -5187,78 +5194,80 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* 4-Blok Summary Metric Cards: Tushumlar to'lov turiga qarab, Berilgan mahsulotlar qarz va to'lovga qarab, Qaytgan mahsulotlar */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-              {/* Card 1: Tushumlar to'lov turlariga qarab */}
-              <div className="p-3.5 rounded-2xl bg-white border border-neutral-200 shadow-2xs space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-neutral-800 flex items-center gap-1.5">
-                    <Receipt className="w-4 h-4 text-emerald-600" />
-                    <span>Tushumlar (to'lov turlari bo'yicha)</span>
-                  </span>
-                  <span className="font-mono font-bold text-emerald-800 text-sm">
-                    {formatMoney(actionStats.totalReceipts)}
-                  </span>
+            {/* 4-Blok Summary Metric Cards: Faqat admin uchun (agentlarda yashirin) */}
+            {!isAgent && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                {/* Card 1: Tushumlar to'lov turlariga qarab */}
+                <div className="p-3.5 rounded-2xl bg-white border border-neutral-200 shadow-2xs space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-neutral-800 flex items-center gap-1.5">
+                      <Receipt className="w-4 h-4 text-emerald-600" />
+                      <span>Tushumlar (to'lov turlari bo'yicha)</span>
+                    </span>
+                    <span className="font-mono font-bold text-emerald-800 text-sm">
+                      {formatMoney(actionStats.totalReceipts)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1 border-t border-neutral-100 font-mono">
+                    <div className="flex justify-between bg-emerald-50/60 p-1.5 rounded-lg">
+                      <span className="text-neutral-600">Naqd pul:</span>
+                      <span className="font-bold text-emerald-900">{formatMoney(actionStats.naqdSum)}</span>
+                    </div>
+                    <div className="flex justify-between bg-purple-50/60 p-1.5 rounded-lg">
+                      <span className="text-neutral-600">Karta:</span>
+                      <span className="font-bold text-purple-900">{formatMoney(actionStats.kartaSum)}</span>
+                    </div>
+                    <div className="flex justify-between bg-blue-50/60 p-1.5 rounded-lg">
+                      <span className="text-neutral-600">Bank o'tkazma:</span>
+                      <span className="font-bold text-blue-900">{formatMoney(actionStats.bankSum)}</span>
+                    </div>
+                    <div className="flex justify-between bg-amber-50/60 p-1.5 rounded-lg">
+                      <span className="text-neutral-600">QR to'lov:</span>
+                      <span className="font-bold text-amber-900">{formatMoney(actionStats.qrSum)}</span>
+                    </div>
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1 border-t border-neutral-100 font-mono">
-                  <div className="flex justify-between bg-emerald-50/60 p-1.5 rounded-lg">
-                    <span className="text-neutral-600">Naqd pul:</span>
-                    <span className="font-bold text-emerald-900">{formatMoney(actionStats.naqdSum)}</span>
-                  </div>
-                  <div className="flex justify-between bg-purple-50/60 p-1.5 rounded-lg">
-                    <span className="text-neutral-600">Karta:</span>
-                    <span className="font-bold text-purple-900">{formatMoney(actionStats.kartaSum)}</span>
-                  </div>
-                  <div className="flex justify-between bg-blue-50/60 p-1.5 rounded-lg">
-                    <span className="text-neutral-600">Bank o'tkazma:</span>
-                    <span className="font-bold text-blue-900">{formatMoney(actionStats.bankSum)}</span>
-                  </div>
-                  <div className="flex justify-between bg-amber-50/60 p-1.5 rounded-lg">
-                    <span className="text-neutral-600">QR to'lov:</span>
-                    <span className="font-bold text-amber-900">{formatMoney(actionStats.qrSum)}</span>
-                  </div>
-                </div>
-              </div>
 
-              {/* Card 2: Berilgan mahsulotlar (Qarzga va Qarzsiz) */}
-              <div className="p-3.5 rounded-2xl bg-white border border-neutral-200 shadow-2xs space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-neutral-800 flex items-center gap-1.5">
-                    <ShoppingBag className="w-4 h-4 text-rose-600" />
-                    <span>Berilgan mahsulotlar summasi</span>
-                  </span>
-                  <span className="font-mono font-bold text-neutral-900 text-sm">
-                    {formatMoney(actionStats.totalDeliveredSum)}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1 border-t border-neutral-100 font-mono">
-                  <div className="flex justify-between bg-rose-50/70 p-1.5 rounded-lg">
-                    <span className="text-rose-900">Qarzga berildi:</span>
-                    <span className="font-bold text-rose-900">{formatMoney(actionStats.creditDelivSum)}</span>
+                {/* Card 2: Berilgan mahsulotlar (Qarzga va Qarzsiz) */}
+                <div className="p-3.5 rounded-2xl bg-white border border-neutral-200 shadow-2xs space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-neutral-800 flex items-center gap-1.5">
+                      <ShoppingBag className="w-4 h-4 text-rose-600" />
+                      <span>Berilgan mahsulotlar summasi</span>
+                    </span>
+                    <span className="font-mono font-bold text-neutral-900 text-sm">
+                      {formatMoney(actionStats.totalDeliveredSum)}
+                    </span>
                   </div>
-                  <div className="flex justify-between bg-emerald-50/70 p-1.5 rounded-lg">
-                    <span className="text-emerald-900">To'langan:</span>
-                    <span className="font-bold text-emerald-900">{formatMoney(actionStats.paidDelivSum)}</span>
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1 border-t border-neutral-100 font-mono">
+                    <div className="flex justify-between bg-rose-50/70 p-1.5 rounded-lg">
+                      <span className="text-rose-900">Qarzga berildi:</span>
+                      <span className="font-bold text-rose-900">{formatMoney(actionStats.creditDelivSum)}</span>
+                    </div>
+                    <div className="flex justify-between bg-emerald-50/70 p-1.5 rounded-lg">
+                      <span className="text-emerald-900">To'langan:</span>
+                      <span className="font-bold text-emerald-900">{formatMoney(actionStats.paidDelivSum)}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Card 3: Qaytgan mahsulotlar */}
-              <div className="p-3.5 rounded-2xl bg-white border border-neutral-200 shadow-2xs flex flex-col justify-between">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-neutral-800 flex items-center gap-1.5">
-                    <RotateCcw className="w-4 h-4 text-amber-600" />
-                    <span>Qaytarilgan mahsulotlar</span>
-                  </span>
-                  <span className="font-mono font-bold text-amber-900 text-sm">
-                    {actionStats.returnedProductsCount} dona / birlik
-                  </span>
-                </div>
-                <div className="text-[11px] text-neutral-500 pt-1 border-t border-neutral-100">
-                  Mijozlar tomonidan omborga qaytarilgan va qabul qilingan mahsulotlar hisoboti
+                {/* Card 3: Qaytgan mahsulotlar */}
+                <div className="p-3.5 rounded-2xl bg-white border border-neutral-200 shadow-2xs flex flex-col justify-between">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-neutral-800 flex items-center gap-1.5">
+                      <RotateCcw className="w-4 h-4 text-amber-600" />
+                      <span>Qaytarilgan mahsulotlar</span>
+                    </span>
+                    <span className="font-mono font-bold text-amber-900 text-sm">
+                      {actionStats.returnedProductsCount} dona / birlik
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-neutral-500 pt-1 border-t border-neutral-100">
+                    Mijozlar tomonidan omborga qaytarilgan va qabul qilingan mahsulotlar hisoboti
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* 4-Blok Table Mode Switcher & Counter */}

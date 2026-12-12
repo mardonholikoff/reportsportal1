@@ -155,13 +155,6 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
     return filteredProducts.reduce((sum, p) => sum + getEffectivePieces(p), 0);
   }, [filteredProducts, snapshotDate, chronologyMap]);
 
-  const totalInitialPiecesCount = useMemo(() => {
-    return filteredProducts.reduce((sum, p) => {
-      const chron = chronologyMap.get(p.id);
-      return sum + (chron ? chron.initialPieces : p.initialTotalPieces || p.totalPieces || 0);
-    }, 0);
-  }, [filteredProducts, chronologyMap]);
-
   const isFilterActive =
     search.trim() !== '' ||
     selectedBrand !== 'all' ||
@@ -246,13 +239,9 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
               <span className="text-neutral-500 mr-1.5">Turlar:</span>
               <span className="font-bold">{filteredProducts.length} xil</span>
             </div>
-            <div className="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 shadow-2xs">
-              <span className="text-indigo-700 mr-1.5">Dastlabki:</span>
-              <span className="font-bold font-mono">{totalInitialPiecesCount.toLocaleString()} dona</span>
-            </div>
             <div className="px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 shadow-2xs">
               <span className="text-rose-700 mr-1.5">
-                {snapshotDate ? `${snapshotDate} dagi qoldiq:` : 'Joriy qoldiq:'}
+                {snapshotDate ? `${snapshotDate} dagi qoldiq:` : 'Hozirgi qoldiq:'}
               </span>
               <span className="font-bold font-mono">{totalPiecesCount.toLocaleString()} dona</span>
             </div>
@@ -427,14 +416,11 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                       <th className="py-3 px-3.5 w-12 text-center">#</th>
                       <th className="py-3 px-3.5">Brend va Nomi</th>
                       <th className="py-3 px-3.5">Markasi</th>
-                      <th className="py-3 px-3.5 text-center text-indigo-900">
-                        Dastlabki qoldiq (Baza yaratilganda)
-                      </th>
                       <th className="py-3 px-3.5 text-center">
                         {snapshotDate ? `${snapshotDate} dagi Qadoq` : "Katta o'lcham (Qadoq)"}
                       </th>
                       <th className="py-3 px-3.5 text-center">
-                        {snapshotDate ? `${snapshotDate} dagi Dona` : 'Dona soni'}
+                        {snapshotDate ? `${snapshotDate} dagi Qoldiq (Dona)` : 'Hozirgi qoldiq (Dona)'}
                       </th>
                       <th className="py-3 px-3.5 text-center">Umumiy hajm</th>
                       <th className="py-3 px-3.5 text-center">
@@ -470,7 +456,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                           key={p.id}
                           onClick={() => setSelectedProductForHistory(p)}
                           className="hover:bg-rose-50/20 transition-colors cursor-pointer"
-                          title="Mahsulotning bazaga kiritilgandagi sonini (Bosh qoldiqni) o'zgartirish va xronologiyasini ko'rish uchun bosing"
+                          title="Mahsulotning topshirilish tarixini ko'rish uchun bosing"
                         >
                           <td className="py-3 px-3.5 text-center text-neutral-400 font-mono text-[11px]">
                             {idx + 1}
@@ -484,7 +470,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                                 e.stopPropagation();
                                 setSelectedProductForHistory(p);
                               }}
-                              title="Topshirilish va dastlabki qoldiq xronologiyasini ko'rish / o'zgartirish uchun bosing"
+                              title="Topshirilish tarixini ko'rish uchun bosing"
                             >
                               <span className="font-semibold text-rose-800 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 text-[10px] uppercase">
                                 {p.brand}
@@ -492,67 +478,32 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                               <span className="group-hover:text-rose-700 transition">{p.name}</span>
                               <History className="w-3.5 h-3.5 text-rose-600 opacity-60 group-hover:opacity-100 transition shrink-0" />
                             </div>
-                            {p.notes && (
-                              <div className="text-[10px] text-neutral-400 truncate max-w-xs mt-0.5">
-                                {p.notes}
-                              </div>
-                            )}
                           </td>
 
                           {/* Markasi */}
                           <td className="py-3 px-3.5">
                             <div className="flex flex-wrap gap-1">
-                              {p.mark1 && (
+                              {p.mark1 && !p.mark1.toLowerCase().includes('qaytar') && (
                                 <span className="px-1.5 py-0.5 bg-neutral-100 text-neutral-800 rounded text-[10px] font-medium">
                                   {p.mark1}
                                 </span>
                               )}
-                              {p.mark2 && (
+                              {p.mark2 && !p.mark2.toLowerCase().includes('qaytar') && (
                                 <span className="px-1.5 py-0.5 bg-neutral-100 text-neutral-800 rounded text-[10px] font-medium">
                                   {p.mark2}
                                 </span>
                               )}
                               {p.extraMarks &&
-                                p.extraMarks.map((em, i) => (
-                                  <span
-                                    key={i}
-                                    className="px-1.5 py-0.5 bg-neutral-100 text-neutral-700 rounded text-[10px]"
-                                  >
-                                    {em}
-                                  </span>
-                                ))}
-                            </div>
-                          </td>
-
-                          {/* Dastlabki qoldiq (Baza yaratilganda) */}
-                          <td
-                            className="py-3 px-3.5 text-center cursor-pointer"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedProductForHistory(p);
-                            }}
-                            title="Dastlabki qoldiqni o'zgartirish va o'zgarishlar xronologiyasini ko'rish"
-                          >
-                            <div className="font-bold font-mono text-indigo-950 text-xs">
-                              {chron ? chron.initialFormatted.primary : `${p.initialTotalPieces || p.totalPieces} dona`}
-                            </div>
-                            <div className="text-[10px] text-neutral-500 font-mono">
-                              {chron ? `${chron.initialPieces.toLocaleString()} ${p.pieceUnitName || 'dona'}` : ''}
-                            </div>
-                            <div className="flex items-center justify-center gap-1 flex-wrap mt-0.5">
-                              {chron && chron.initialEditCount > 0 ? (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[9.5px] font-bold">
-                                  <History className="w-2.5 h-2.5" />
-                                  <span>{chron.initialEditCount} marta o'zgargan</span>
-                                </span>
-                              ) : (
-                                <span className="text-[9.5px] text-emerald-700 font-medium">
-                                  O'zgartirilmagan
-                                </span>
-                              )}
-                              <span className="inline-flex items-center px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[9.5px] font-bold hover:bg-indigo-100">
-                                O'zgartirish
-                              </span>
+                                p.extraMarks
+                                  .filter((em) => !em.toLowerCase().includes('qaytar'))
+                                  .map((em, i) => (
+                                    <span
+                                      key={i}
+                                      className="px-1.5 py-0.5 bg-neutral-100 text-neutral-700 rounded text-[10px]"
+                                    >
+                                      {em}
+                                    </span>
+                                  ))}
                             </div>
                           </td>
 
@@ -711,11 +662,6 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                           </span>
                           <History className="w-3.5 h-3.5 text-rose-600" />
                         </div>
-                        {p.notes && (
-                          <div className="text-[10px] text-neutral-400 mt-0.5">
-                            {p.notes}
-                          </div>
-                        )}
                       </div>
 
                       {/* Status badge */}
@@ -739,21 +685,27 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                     </div>
 
                     {/* Marks pills */}
-                    {(p.mark1 || p.mark2 || (p.extraMarks && p.extraMarks.length > 0)) && (
-                      <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                        <span className="text-neutral-400 font-medium">Marka:</span>
-                        {p.mark1 && (
-                          <span className="px-1.5 py-0.2 bg-neutral-100 text-neutral-800 rounded font-medium">
-                            {p.mark1}
-                          </span>
-                        )}
-                        {p.mark2 && (
-                          <span className="px-1.5 py-0.2 bg-neutral-100 text-neutral-800 rounded font-medium">
-                            {p.mark2}
-                          </span>
-                        )}
-                        {p.extraMarks &&
-                          p.extraMarks.map((em, i) => (
+                    {(() => {
+                      const visibleMark1 = p.mark1 && !p.mark1.toLowerCase().includes('qaytar') ? p.mark1 : '';
+                      const visibleMark2 = p.mark2 && !p.mark2.toLowerCase().includes('qaytar') ? p.mark2 : '';
+                      const visibleExtras = (p.extraMarks || []).filter(
+                        (em) => !em.toLowerCase().includes('qaytar')
+                      );
+                      if (!visibleMark1 && !visibleMark2 && visibleExtras.length === 0) return null;
+                      return (
+                        <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                          <span className="text-neutral-400 font-medium">Marka:</span>
+                          {visibleMark1 && (
+                            <span className="px-1.5 py-0.2 bg-neutral-100 text-neutral-800 rounded font-medium">
+                              {visibleMark1}
+                            </span>
+                          )}
+                          {visibleMark2 && (
+                            <span className="px-1.5 py-0.2 bg-neutral-100 text-neutral-800 rounded font-medium">
+                              {visibleMark2}
+                            </span>
+                          )}
+                          {visibleExtras.map((em, i) => (
                             <span
                               key={i}
                               className="px-1.5 py-0.2 bg-neutral-100 text-neutral-700 rounded"
@@ -761,37 +713,15 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                               {em}
                             </span>
                           ))}
-                      </div>
-                    )}
+                        </div>
+                      );
+                    })()}
 
-                    {/* Compact stats grid: Dastlabki, Dona, Qadoq, Eng kam sotilish narxi */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2 rounded-xl bg-neutral-50 border border-neutral-200/80 text-center">
-                      <div
-                        className="cursor-pointer"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedProductForHistory(p);
-                        }}
-                      >
-                        <span className="text-[10px] text-indigo-700 font-bold block">
-                          Bazaga kiritilgan
-                        </span>
-                        <span className="font-mono font-bold text-indigo-950 text-xs">
-                          {chron ? chron.initialFormatted.primary : `${p.initialTotalPieces || p.totalPieces} dona`}
-                        </span>
-                        {chron && chron.initialEditCount > 0 && (
-                          <span className="text-[9px] text-amber-800 font-bold block">
-                            ({chron.initialEditCount} marta o'zgargan)
-                          </span>
-                        )}
-                        <span className="text-[9px] text-indigo-700 font-bold underline block">
-                          O'zgartirish
-                        </span>
-                      </div>
-
+                    {/* Compact stats grid: Hozirgi qoldiq, Qadoq, Eng kam sotilish narxi */}
+                    <div className="grid grid-cols-3 gap-2 p-2 rounded-xl bg-neutral-50 border border-neutral-200/80 text-center">
                       <div>
                         <span className="text-[10px] text-neutral-500 block">
-                          {snapshotDate ? `${snapshotDate} dagi` : 'Dona soni'}
+                          {snapshotDate ? `${snapshotDate} dagi` : 'Hozirgi qoldiq'}
                         </span>
                         <span className="font-mono font-bold text-neutral-900 text-xs sm:text-sm tabular-nums">
                           {effPieces.toLocaleString()}

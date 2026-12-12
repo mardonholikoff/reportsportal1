@@ -117,6 +117,8 @@ import {
   Unlock,
   Trash2,
   AlertTriangle,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 
 export default function App() {
@@ -157,6 +159,8 @@ export default function App() {
   // Expandable sections state
   const [isAdminMonthlyPlansOpen, setIsAdminMonthlyPlansOpen] = useState(false);
   const [isAdminMonthlyIndicatorOpen, setIsAdminMonthlyIndicatorOpen] = useState(true);
+  const [isDebtIndicatorOpen, setIsDebtIndicatorOpen] = useState(false);
+  const [isProductIndicatorOpen, setIsProductIndicatorOpen] = useState(false);
   const [isTableOpen, setIsTableOpen] = useState(false);
   const [isAgentWarehouseOpen, setIsAgentWarehouseOpen] = useState(false);
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
@@ -2625,6 +2629,7 @@ export default function App() {
                   dailyPlans={dailyPlans}
                   warehouseProducts={warehouseProducts}
                   forcedBlockView="block4"
+                  userRole={user.role}
                 />
               </div>
             )}
@@ -2660,14 +2665,52 @@ export default function App() {
                     {(adminMonthlyIndicator.debt || adminMonthlyIndicator.product) && (
                       <div className="flex items-center gap-2 flex-wrap">
                         {adminMonthlyIndicator.debt && (
-                          <span className="text-xs font-bold font-mono text-rose-900 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200">
-                            Qarz: {adminMonthlyIndicator.debt.overallPercentage}%
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setIsDebtIndicatorOpen((prev) => !prev)}
+                            className="inline-flex items-center gap-1.5 text-xs font-bold font-mono text-rose-900 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 rounded-lg border border-rose-200 transition cursor-pointer"
+                            title={
+                              isDebtIndicatorOpen
+                                ? "Qarz undirish indikatorini yashirish"
+                                : "Qarz undirish indikatorini ko'rish"
+                            }
+                          >
+                            {isDebtIndicatorOpen ? (
+                              <EyeOff className="w-3.5 h-3.5 text-rose-700" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5 text-rose-700" />
+                            )}
+                            <span>
+                              Qarz:{' '}
+                              {isDebtIndicatorOpen
+                                ? `${adminMonthlyIndicator.debt.overallPercentage}%`
+                                : "Ko'rish"}
+                            </span>
+                          </button>
                         )}
                         {adminMonthlyIndicator.product && (
-                          <span className="text-xs font-bold font-mono text-indigo-900 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200">
-                            Mahsulot: {adminMonthlyIndicator.product.overallPercentage}%
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setIsProductIndicatorOpen((prev) => !prev)}
+                            className="inline-flex items-center gap-1.5 text-xs font-bold font-mono text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg border border-indigo-200 transition cursor-pointer"
+                            title={
+                              isProductIndicatorOpen
+                                ? "Mahsulot berish indikatorini yashirish"
+                                : "Mahsulot berish indikatorini ko'rish"
+                            }
+                          >
+                            {isProductIndicatorOpen ? (
+                              <EyeOff className="w-3.5 h-3.5 text-indigo-700" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5 text-indigo-700" />
+                            )}
+                            <span>
+                              Mahsulot:{' '}
+                              {isProductIndicatorOpen
+                                ? `${adminMonthlyIndicator.product.overallPercentage}%`
+                                : "Ko'rish"}
+                            </span>
+                          </button>
                         )}
                       </div>
                     )}
@@ -2757,7 +2800,10 @@ export default function App() {
                         const pct = Math.min(100, Math.max(0, adminMonthlyIndicator.debt.overallPercentage));
                         return (
                           <div className="p-4 rounded-2xl bg-gradient-to-br from-rose-50/80 via-white to-amber-50/50 border border-rose-200/90 shadow-xs space-y-2.5">
-                            <div className="flex items-center justify-between gap-2">
+                            <div
+                              onClick={() => setIsDebtIndicatorOpen((prev) => !prev)}
+                              className="flex items-center justify-between gap-2 cursor-pointer select-none"
+                            >
                               <div className="flex items-center gap-2 min-w-0">
                                 <span className="w-8 h-8 rounded-xl bg-rose-700 text-white flex items-center justify-center shrink-0">
                                   <Target className="w-4 h-4" />
@@ -2775,56 +2821,93 @@ export default function App() {
                                   </div>
                                 </div>
                               </div>
-                              <span className="text-xl sm:text-2xl font-black font-mono text-rose-800 shrink-0">
-                                {adminMonthlyIndicator.debt.overallPercentage}%
-                              </span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {isDebtIndicatorOpen && (
+                                  <span className="text-xl sm:text-2xl font-black font-mono text-rose-800">
+                                    {adminMonthlyIndicator.debt.overallPercentage}%
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setIsDebtIndicatorOpen((prev) => !prev);
+                                  }}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                    isDebtIndicatorOpen
+                                      ? 'bg-white hover:bg-rose-50 text-rose-800 border-rose-200'
+                                      : 'bg-rose-700 hover:bg-rose-800 text-white border-rose-700 shadow-2xs'
+                                  }`}
+                                  title={
+                                    isDebtIndicatorOpen
+                                      ? "Qarz undirish indikatorini yashirish"
+                                      : "Qarz undirish indikatorini ochib ko'rish"
+                                  }
+                                >
+                                  {isDebtIndicatorOpen ? (
+                                    <>
+                                      <EyeOff className="w-3.5 h-3.5" />
+                                      <span>Yopish</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Eye className="w-3.5 h-3.5" />
+                                      <span>Ochish</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
                             </div>
 
-                            <div className="w-full h-3 rounded-full bg-rose-100 overflow-hidden border border-rose-200/70">
-                              <div
-                                className={`h-full rounded-full transition-all duration-500 ${
-                                  pct >= 100
-                                    ? 'bg-emerald-600'
-                                    : pct >= 60
-                                      ? 'bg-amber-500'
-                                      : 'bg-rose-600'
-                                }`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-
-                            <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Undirildi</span>
-                                <strong className="text-emerald-700 font-extrabold">
-                                  {formatMoney(stat.collectedAmount)}
-                                </strong>
-                              </div>
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
-                                <strong className="text-neutral-900 font-extrabold">
-                                  {formatMoney(stat.targetAmount)}
-                                </strong>
-                              </div>
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
-                                <strong className="text-rose-700 font-extrabold">
-                                  {formatMoney(stat.remainingAmount)}
-                                </strong>
-                              </div>
-                            </div>
-
-                            {adminMonthlyIndicator.debt.decadeResults && (
-                              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
-                                {adminMonthlyIndicator.debt.decadeResults.map((dec) => (
+                            {isDebtIndicatorOpen && (
+                              <div className="space-y-2.5 pt-1 animate-in fade-in duration-150">
+                                <div className="w-full h-3 rounded-full bg-rose-100 overflow-hidden border border-rose-200/70">
                                   <div
-                                    key={dec.decadeNumber}
-                                    className="px-2 py-1 rounded-lg bg-white/80 border border-neutral-200/80 text-[10px] flex items-center justify-between gap-1"
-                                  >
-                                    <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
-                                    <span className="font-mono font-extrabold text-rose-800">{dec.percentage}%</span>
+                                    className={`h-full rounded-full transition-all duration-500 ${
+                                      pct >= 100
+                                        ? 'bg-emerald-600'
+                                        : pct >= 60
+                                          ? 'bg-amber-500'
+                                          : 'bg-rose-600'
+                                    }`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                                  <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                    <span className="text-[10px] font-sans text-neutral-500 block">Undirildi</span>
+                                    <strong className="text-emerald-700 font-extrabold">
+                                      {formatMoney(stat.collectedAmount)}
+                                    </strong>
                                   </div>
-                                ))}
+                                  <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                    <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
+                                    <strong className="text-neutral-900 font-extrabold">
+                                      {formatMoney(stat.targetAmount)}
+                                    </strong>
+                                  </div>
+                                  <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                    <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
+                                    <strong className="text-rose-700 font-extrabold">
+                                      {formatMoney(stat.remainingAmount)}
+                                    </strong>
+                                  </div>
+                                </div>
+
+                                {adminMonthlyIndicator.debt.decadeResults && (
+                                  <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                                    {adminMonthlyIndicator.debt.decadeResults.map((dec) => (
+                                      <div
+                                        key={dec.decadeNumber}
+                                        className="px-2 py-1 rounded-lg bg-white/80 border border-neutral-200/80 text-[10px] flex items-center justify-between gap-1"
+                                      >
+                                        <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
+                                        <span className="font-mono font-extrabold text-rose-800">{dec.percentage}%</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
@@ -2848,7 +2931,10 @@ export default function App() {
                         const unplannedList = prodProgress.unplannedDeliveredProducts || [];
                         return (
                           <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/80 via-white to-violet-50/50 border border-indigo-200/90 shadow-xs space-y-2.5">
-                            <div className="flex items-center justify-between gap-2">
+                            <div
+                              onClick={() => setIsProductIndicatorOpen((prev) => !prev)}
+                              className="flex items-center justify-between gap-2 cursor-pointer select-none"
+                            >
                               <div className="flex items-center gap-2 min-w-0">
                                 <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
                                   <Package className="w-4 h-4" />
@@ -2862,119 +2948,156 @@ export default function App() {
                                   </div>
                                 </div>
                               </div>
-                              <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800 shrink-0">
-                                {prodProgress.overallPercentage}%
-                              </span>
-                            </div>
-
-                            <div className="w-full h-3 rounded-full bg-indigo-100 overflow-hidden border border-indigo-200/70">
-                              <div
-                                className={`h-full rounded-full transition-all duration-500 ${
-                                  pct >= 100
-                                    ? 'bg-emerald-600'
-                                    : pct >= 60
-                                      ? 'bg-indigo-600'
-                                      : 'bg-violet-600'
-                                }`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-
-                            <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Berildi</span>
-                                <strong className="text-emerald-700 font-extrabold block">
-                                  {formatNumber(stat.deliveredQuantity ?? 0)} dona
-                                </strong>
-                                <span className="text-[10px] text-neutral-500">
-                                  {formatMoney(stat.deliveredAmount)}
-                                </span>
-                              </div>
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
-                                <strong className="text-neutral-900 font-extrabold block">
-                                  {formatNumber(stat.targetQuantity ?? 0)} dona
-                                </strong>
-                                <span className="text-[10px] text-neutral-500">
-                                  {formatMoney(stat.targetAmount)}
-                                </span>
-                              </div>
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
-                                <strong className="text-indigo-700 font-extrabold block">
-                                  {formatNumber(stat.remainingQuantity ?? 0)} dona
-                                </strong>
-                                <span className="text-[10px] text-neutral-500">
-                                  {formatMoney(stat.remainingAmount)}
-                                </span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {isProductIndicatorOpen && (
+                                  <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800">
+                                    {prodProgress.overallPercentage}%
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setIsProductIndicatorOpen((prev) => !prev);
+                                  }}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                    isProductIndicatorOpen
+                                      ? 'bg-white hover:bg-indigo-50 text-indigo-800 border-indigo-200'
+                                      : 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-600 shadow-2xs'
+                                  }`}
+                                  title={
+                                    isProductIndicatorOpen
+                                      ? "Mahsulot berish indikatorini yashirish"
+                                      : "Mahsulot berish indikatorini ochib ko'rish"
+                                  }
+                                >
+                                  {isProductIndicatorOpen ? (
+                                    <>
+                                      <EyeOff className="w-3.5 h-3.5" />
+                                      <span>Yopish</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Eye className="w-3.5 h-3.5" />
+                                      <span>Ochish</span>
+                                    </>
+                                  )}
+                                </button>
                               </div>
                             </div>
 
-                            {/* Rejadagi mahsulotlarga moslik */}
-                            <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5">
-                              <div className="flex items-center justify-between gap-2 text-[11px]">
-                                <span className="font-extrabold text-emerald-950">
-                                  Rejadagi mahsulotlarga moslik:
-                                </span>
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-[10px]">
-                                  {matchStats?.matchPercentage ?? 0}% ({formatNumber(matchStats?.totalMatchedQty ?? 0)} / {formatNumber(matchStats?.totalPlannedQty ?? 0)} dona)
-                                </span>
-                              </div>
-                              {plannedList.length > 0 ? (
-                                <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
-                                  {plannedList.map((pm) => (
-                                    <div
-                                      key={pm.key}
-                                      className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-emerald-100"
-                                    >
-                                      <span className="font-semibold text-neutral-800 truncate" title={pm.productName}>
-                                        {pm.productName}
-                                      </span>
-                                      <span className="font-mono font-bold text-emerald-800 shrink-0">
-                                        {formatNumber(pm.deliveredQty)}/{formatNumber(pm.plannedQty)} {pm.unit} ({pm.matchPercentage}%)
-                                      </span>
+                            {isProductIndicatorOpen && (
+                              <div className="space-y-2.5 pt-1 animate-in fade-in duration-150">
+                                <div className="w-full h-3 rounded-full bg-indigo-100 overflow-hidden border border-indigo-200/70">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-500 ${
+                                      pct >= 100
+                                        ? 'bg-emerald-600'
+                                        : pct >= 60
+                                          ? 'bg-indigo-600'
+                                          : 'bg-violet-600'
+                                    }`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                                  <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                    <span className="text-[10px] font-sans text-neutral-500 block">Berildi</span>
+                                    <strong className="text-emerald-700 font-extrabold block">
+                                      {formatNumber(stat.deliveredQuantity ?? 0)} dona
+                                    </strong>
+                                    <span className="text-[10px] text-neutral-500">
+                                      {formatMoney(stat.deliveredAmount)}
+                                    </span>
+                                  </div>
+                                  <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                    <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
+                                    <strong className="text-neutral-900 font-extrabold block">
+                                      {formatNumber(stat.targetQuantity ?? 0)} dona
+                                    </strong>
+                                    <span className="text-[10px] text-neutral-500">
+                                      {formatMoney(stat.targetAmount)}
+                                    </span>
+                                  </div>
+                                  <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                    <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
+                                    <strong className="text-indigo-700 font-extrabold block">
+                                      {formatNumber(stat.remainingQuantity ?? 0)} dona
+                                    </strong>
+                                    <span className="text-[10px] text-neutral-500">
+                                      {formatMoney(stat.remainingAmount)}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {/* Rejadagi mahsulotlarga moslik */}
+                                <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                                    <span className="font-extrabold text-emerald-950">
+                                      Rejadagi mahsulotlarga moslik:
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-[10px]">
+                                      {matchStats?.matchPercentage ?? 0}% ({formatNumber(matchStats?.totalMatchedQty ?? 0)} / {formatNumber(matchStats?.totalPlannedQty ?? 0)} dona)
+                                    </span>
+                                  </div>
+                                  {plannedList.length > 0 ? (
+                                    <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                                      {plannedList.map((pm) => (
+                                        <div
+                                          key={pm.key}
+                                          className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-emerald-100"
+                                        >
+                                          <span className="font-semibold text-neutral-800 truncate" title={pm.productName}>
+                                            {pm.productName}
+                                          </span>
+                                          <span className="font-mono font-bold text-emerald-800 shrink-0">
+                                            {formatNumber(pm.deliveredQty)}/{formatNumber(pm.plannedQty)} {pm.unit} ({pm.matchPercentage}%)
+                                          </span>
+                                        </div>
+                                      ))}
                                     </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                <div className="text-[10.5px] text-neutral-500 italic">
-                                  Rejada aniq mahsulot belgilanmagan
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Rejadan tashqari yana nimalar berilgani */}
-                            <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1.5">
-                              <div className="flex items-center justify-between gap-2 text-[11px]">
-                                <span className="font-extrabold text-amber-950">
-                                  Yana berilgan (rejadan tashqari):
-                                </span>
-                                <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white font-mono font-extrabold text-[10px]">
-                                  {unplannedList.length} tur • {formatNumber(prodProgress.totalUnplannedQty ?? 0)} dona
-                                </span>
-                              </div>
-                              {unplannedList.length > 0 ? (
-                                <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
-                                  {unplannedList.map((u) => (
-                                    <div
-                                      key={u.key}
-                                      className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-amber-100"
-                                    >
-                                      <span className="font-semibold text-neutral-800 truncate" title={u.productName}>
-                                        {u.productName}
-                                      </span>
-                                      <span className="font-mono font-bold text-amber-900 shrink-0">
-                                        {formatNumber(u.quantity)} {u.unit} ({formatMoney(u.totalPrice)})
-                                      </span>
+                                  ) : (
+                                    <div className="text-[10.5px] text-neutral-500 italic">
+                                      Rejada aniq mahsulot belgilanmagan
                                     </div>
-                                  ))}
+                                  )}
                                 </div>
-                              ) : (
-                                <div className="text-[10.5px] text-neutral-500 italic">
-                                  Rejadan tashqari boshqa mahsulot berilmagan
+
+                                {/* Rejadan tashqari yana nimalar berilgani */}
+                                <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                                    <span className="font-extrabold text-amber-950">
+                                      Yana berilgan (rejadan tashqari):
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white font-mono font-extrabold text-[10px]">
+                                      {unplannedList.length} tur • {formatNumber(prodProgress.totalUnplannedQty ?? 0)} dona
+                                    </span>
+                                  </div>
+                                  {unplannedList.length > 0 ? (
+                                    <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                                      {unplannedList.map((u) => (
+                                        <div
+                                          key={u.key}
+                                          className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-amber-100"
+                                        >
+                                          <span className="font-semibold text-neutral-800 truncate" title={u.productName}>
+                                            {u.productName}
+                                          </span>
+                                          <span className="font-mono font-bold text-amber-900 shrink-0">
+                                            {formatNumber(u.quantity)} {u.unit} ({formatMoney(u.totalPrice)})
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <div className="text-[10.5px] text-neutral-500 italic">
+                                      Rejadan tashqari boshqa mahsulot berilmagan
+                                    </div>
+                                  )}
                                 </div>
-                              )}
-                            </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })()}
@@ -3363,6 +3486,7 @@ export default function App() {
                     clients={clients}
                     dailyPlans={dailyPlans}
                     onDeleteWarehouseProduct={handleDeleteWarehouseProduct}
+                    userRole={user.role}
                   />
                 </div>
               </div>
@@ -3551,14 +3675,60 @@ export default function App() {
                       1 oylik rejalar bajarilish indikatori
                     </h2>
                     {adminMonthlyIndicator.debt && (
-                      <span className="text-[11px] font-bold font-mono text-rose-900 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
-                        Qarz: {adminMonthlyIndicator.debt.overallPercentage}%
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsAdminMonthlyIndicatorOpen(true);
+                          setIsDebtIndicatorOpen((prev) => !prev);
+                        }}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-bold font-mono text-rose-900 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded-md border border-rose-200 transition cursor-pointer"
+                        title={
+                          isDebtIndicatorOpen
+                            ? "Qarz undirish indikatorini yashirish"
+                            : "Qarz undirish indikatorini ko'rish"
+                        }
+                      >
+                        {isDebtIndicatorOpen ? (
+                          <EyeOff className="w-3 h-3 text-rose-700" />
+                        ) : (
+                          <Eye className="w-3 h-3 text-rose-700" />
+                        )}
+                        <span>
+                          Qarz:{' '}
+                          {isDebtIndicatorOpen
+                            ? `${adminMonthlyIndicator.debt.overallPercentage}%`
+                            : "Ko'rish"}
+                        </span>
+                      </button>
                     )}
                     {adminMonthlyIndicator.product && (
-                      <span className="text-[11px] font-bold font-mono text-indigo-900 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
-                        Mahsulot: {adminMonthlyIndicator.product.overallPercentage}%
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsAdminMonthlyIndicatorOpen(true);
+                          setIsProductIndicatorOpen((prev) => !prev);
+                        }}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-bold font-mono text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-md border border-indigo-200 transition cursor-pointer"
+                        title={
+                          isProductIndicatorOpen
+                            ? "Mahsulot berish indikatorini yashirish"
+                            : "Mahsulot berish indikatorini ko'rish"
+                        }
+                      >
+                        {isProductIndicatorOpen ? (
+                          <EyeOff className="w-3 h-3 text-indigo-700" />
+                        ) : (
+                          <Eye className="w-3 h-3 text-indigo-700" />
+                        )}
+                        <span>
+                          Mahsulot:{' '}
+                          {isProductIndicatorOpen
+                            ? `${adminMonthlyIndicator.product.overallPercentage}%`
+                            : "Ko'rish"}
+                        </span>
+                      </button>
                     )}
                   </div>
                   <p className="text-xs text-neutral-500 mt-0.5">
@@ -3615,7 +3785,10 @@ export default function App() {
                     const pct = Math.min(100, Math.max(0, adminMonthlyIndicator.debt.overallPercentage));
                     return (
                       <div className="p-4 rounded-2xl bg-gradient-to-br from-rose-50/80 via-white to-amber-50/50 border border-rose-200/90 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
+                        <div
+                          onClick={() => setIsDebtIndicatorOpen((prev) => !prev)}
+                          className="flex items-center justify-between gap-2 cursor-pointer select-none"
+                        >
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="w-8 h-8 rounded-xl bg-rose-700 text-white flex items-center justify-center shrink-0">
                               <Target className="w-4 h-4" />
@@ -3634,12 +3807,46 @@ export default function App() {
                             </div>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-xl sm:text-2xl font-black font-mono text-rose-800">
-                              {adminMonthlyIndicator.debt.overallPercentage}%
-                            </span>
+                            {isDebtIndicatorOpen && (
+                              <span className="text-xl sm:text-2xl font-black font-mono text-rose-800">
+                                {adminMonthlyIndicator.debt.overallPercentage}%
+                              </span>
+                            )}
                             <button
                               type="button"
-                              onClick={() => setMonthlyPlanToDelete(activeMonthlyPlan)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setIsDebtIndicatorOpen((prev) => !prev);
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                isDebtIndicatorOpen
+                                  ? 'bg-white hover:bg-rose-50 text-rose-800 border-rose-200'
+                                  : 'bg-rose-700 hover:bg-rose-800 text-white border-rose-700 shadow-2xs'
+                              }`}
+                              title={
+                                isDebtIndicatorOpen
+                                  ? "Qarz undirish indikatorini yashirish"
+                                  : "Qarz undirish indikatorini ochib ko'rish"
+                              }
+                            >
+                              {isDebtIndicatorOpen ? (
+                                <>
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                  <span>Yopish</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Ochish</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setMonthlyPlanToDelete(activeMonthlyPlan);
+                              }}
                               className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white transition cursor-pointer"
                               title="1 oylik qarz undirish rejasini bazadan butunlay o'chirish"
                             >
@@ -3648,51 +3855,55 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="w-full h-3 rounded-full bg-rose-100 overflow-hidden border border-rose-200/70">
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${
-                              pct >= 100
-                                ? 'bg-emerald-600'
-                                : pct >= 60
-                                  ? 'bg-amber-500'
-                                  : 'bg-rose-600'
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
-                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
-                            <span className="text-[10px] font-sans text-neutral-500 block">Undirildi</span>
-                            <strong className="text-emerald-700 font-extrabold">
-                              {formatMoney(stat.collectedAmount)}
-                            </strong>
-                          </div>
-                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
-                            <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
-                            <strong className="text-neutral-900 font-extrabold">
-                              {formatMoney(stat.targetAmount)}
-                            </strong>
-                          </div>
-                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
-                            <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
-                            <strong className="text-rose-700 font-extrabold">
-                              {formatMoney(stat.remainingAmount)}
-                            </strong>
-                          </div>
-                        </div>
-
-                        {adminMonthlyIndicator.debt.decadeResults && (
-                          <div className="grid grid-cols-3 gap-1.5 pt-0.5">
-                            {adminMonthlyIndicator.debt.decadeResults.map((dec) => (
+                        {isDebtIndicatorOpen && (
+                          <div className="space-y-2.5 pt-1 animate-in fade-in duration-150">
+                            <div className="w-full h-3 rounded-full bg-rose-100 overflow-hidden border border-rose-200/70">
                               <div
-                                key={dec.decadeNumber}
-                                className="px-2 py-1 rounded-lg bg-white/80 border border-neutral-200/80 text-[10px] flex items-center justify-between gap-1"
-                              >
-                                <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
-                                <span className="font-mono font-extrabold text-rose-800">{dec.percentage}%</span>
+                                className={`h-full rounded-full transition-all duration-500 ${
+                                  pct >= 100
+                                    ? 'bg-emerald-600'
+                                    : pct >= 60
+                                      ? 'bg-amber-500'
+                                      : 'bg-rose-600'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Undirildi</span>
+                                <strong className="text-emerald-700 font-extrabold">
+                                  {formatMoney(stat.collectedAmount)}
+                                </strong>
                               </div>
-                            ))}
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
+                                <strong className="text-neutral-900 font-extrabold">
+                                  {formatMoney(stat.targetAmount)}
+                                </strong>
+                              </div>
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
+                                <strong className="text-rose-700 font-extrabold">
+                                  {formatMoney(stat.remainingAmount)}
+                                </strong>
+                              </div>
+                            </div>
+
+                            {adminMonthlyIndicator.debt.decadeResults && (
+                              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                                {adminMonthlyIndicator.debt.decadeResults.map((dec) => (
+                                  <div
+                                    key={dec.decadeNumber}
+                                    className="px-2 py-1 rounded-lg bg-white/80 border border-neutral-200/80 text-[10px] flex items-center justify-between gap-1"
+                                  >
+                                    <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
+                                    <span className="font-mono font-extrabold text-rose-800">{dec.percentage}%</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -3716,7 +3927,10 @@ export default function App() {
                     const unplannedList = prodProgress.unplannedDeliveredProducts || [];
                     return (
                       <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/80 via-white to-violet-50/50 border border-indigo-200/90 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
+                        <div
+                          onClick={() => setIsProductIndicatorOpen((prev) => !prev)}
+                          className="flex items-center justify-between gap-2 cursor-pointer select-none"
+                        >
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
                               <Package className="w-4 h-4" />
@@ -3731,12 +3945,46 @@ export default function App() {
                             </div>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800">
-                              {prodProgress.overallPercentage}%
-                            </span>
+                            {isProductIndicatorOpen && (
+                              <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800">
+                                {prodProgress.overallPercentage}%
+                              </span>
+                            )}
                             <button
                               type="button"
-                              onClick={() => setMonthlyPlanToDelete(activeMonthlyProductPlan)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setIsProductIndicatorOpen((prev) => !prev);
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                isProductIndicatorOpen
+                                  ? 'bg-white hover:bg-indigo-50 text-indigo-800 border-indigo-200'
+                                  : 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-600 shadow-2xs'
+                              }`}
+                              title={
+                                isProductIndicatorOpen
+                                  ? "Mahsulot berish indikatorini yashirish"
+                                  : "Mahsulot berish indikatorini ochib ko'rish"
+                              }
+                            >
+                              {isProductIndicatorOpen ? (
+                                <>
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                  <span>Yopish</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Ochish</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setMonthlyPlanToDelete(activeMonthlyProductPlan);
+                              }}
                               className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white transition cursor-pointer"
                               title="1 oylik mahsulot berish rejasini bazadan butunlay o'chirish"
                             >
@@ -3745,114 +3993,118 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="w-full h-3 rounded-full bg-indigo-100 overflow-hidden border border-indigo-200/70">
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${
-                              pct >= 100
-                                ? 'bg-emerald-600'
-                                : pct >= 60
-                                  ? 'bg-indigo-600'
-                                  : 'bg-violet-600'
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
+                        {isProductIndicatorOpen && (
+                          <div className="space-y-2.5 pt-1 animate-in fade-in duration-150">
+                            <div className="w-full h-3 rounded-full bg-indigo-100 overflow-hidden border border-indigo-200/70">
+                              <div
+                                className={`h-full rounded-full transition-all duration-500 ${
+                                  pct >= 100
+                                    ? 'bg-emerald-600'
+                                    : pct >= 60
+                                      ? 'bg-indigo-600'
+                                      : 'bg-violet-600'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
 
-                        <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
-                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
-                            <span className="text-[10px] font-sans text-neutral-500 block">Berildi</span>
-                            <strong className="text-emerald-700 font-extrabold block">
-                              {formatNumber(stat.deliveredQuantity ?? 0)} dona
-                            </strong>
-                            <span className="text-[10px] text-neutral-500">
-                              {formatMoney(stat.deliveredAmount)}
-                            </span>
-                          </div>
-                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
-                            <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
-                            <strong className="text-neutral-900 font-extrabold block">
-                              {formatNumber(stat.targetQuantity ?? 0)} dona
-                            </strong>
-                            <span className="text-[10px] text-neutral-500">
-                              {formatMoney(stat.targetAmount)}
-                            </span>
-                          </div>
-                          <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
-                            <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
-                            <strong className="text-indigo-700 font-extrabold block">
-                              {formatNumber(stat.remainingQuantity ?? 0)} dona
-                            </strong>
-                            <span className="text-[10px] text-neutral-500">
-                              {formatMoney(stat.remainingAmount)}
-                            </span>
-                          </div>
-                        </div>
+                            <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Berildi</span>
+                                <strong className="text-emerald-700 font-extrabold block">
+                                  {formatNumber(stat.deliveredQuantity ?? 0)} dona
+                                </strong>
+                                <span className="text-[10px] text-neutral-500">
+                                  {formatMoney(stat.deliveredAmount)}
+                                </span>
+                              </div>
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
+                                <strong className="text-neutral-900 font-extrabold block">
+                                  {formatNumber(stat.targetQuantity ?? 0)} dona
+                                </strong>
+                                <span className="text-[10px] text-neutral-500">
+                                  {formatMoney(stat.targetAmount)}
+                                </span>
+                              </div>
+                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
+                                <strong className="text-indigo-700 font-extrabold block">
+                                  {formatNumber(stat.remainingQuantity ?? 0)} dona
+                                </strong>
+                                <span className="text-[10px] text-neutral-500">
+                                  {formatMoney(stat.remainingAmount)}
+                                </span>
+                              </div>
+                            </div>
 
-                        {/* Rejadagi mahsulotlarga moslik */}
-                        <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="font-extrabold text-emerald-950">
-                              Rejadagi mahsulotlarga moslik:
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-[10px]">
-                              {matchStats?.matchPercentage ?? 0}% ({formatNumber(matchStats?.totalMatchedQty ?? 0)} / {formatNumber(matchStats?.totalPlannedQty ?? 0)} dona)
-                            </span>
-                          </div>
-                          {plannedList.length > 0 ? (
-                            <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
-                              {plannedList.map((pm) => (
-                                <div
-                                  key={pm.key}
-                                  className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-emerald-100"
-                                >
-                                  <span className="font-semibold text-neutral-800 truncate" title={pm.productName}>
-                                    {pm.productName}
-                                  </span>
-                                  <span className="font-mono font-bold text-emerald-800 shrink-0">
-                                    {formatNumber(pm.deliveredQty)}/{formatNumber(pm.plannedQty)} {pm.unit} ({pm.matchPercentage}%)
-                                  </span>
+                            {/* Rejadagi mahsulotlarga moslik */}
+                            <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-extrabold text-emerald-950">
+                                  Rejadagi mahsulotlarga moslik:
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-[10px]">
+                                  {matchStats?.matchPercentage ?? 0}% ({formatNumber(matchStats?.totalMatchedQty ?? 0)} / {formatNumber(matchStats?.totalPlannedQty ?? 0)} dona)
+                                </span>
+                              </div>
+                              {plannedList.length > 0 ? (
+                                <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                                  {plannedList.map((pm) => (
+                                    <div
+                                      key={pm.key}
+                                      className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-emerald-100"
+                                    >
+                                      <span className="font-semibold text-neutral-800 truncate" title={pm.productName}>
+                                        {pm.productName}
+                                      </span>
+                                      <span className="font-mono font-bold text-emerald-800 shrink-0">
+                                        {formatNumber(pm.deliveredQty)}/{formatNumber(pm.plannedQty)} {pm.unit} ({pm.matchPercentage}%)
+                                      </span>
+                                    </div>
+                                  ))}
                                 </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="text-[10.5px] text-neutral-500 italic">
-                              Rejada aniq mahsulot belgilanmagan
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Rejadan tashqari yana nimalar berilgani */}
-                        <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="font-extrabold text-amber-950">
-                              Yana berilgan (rejadan tashqari):
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white font-mono font-extrabold text-[10px]">
-                              {unplannedList.length} tur • {formatNumber(prodProgress.totalUnplannedQty ?? 0)} dona
-                            </span>
-                          </div>
-                          {unplannedList.length > 0 ? (
-                            <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
-                              {unplannedList.map((u) => (
-                                <div
-                                  key={u.key}
-                                  className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-amber-100"
-                                >
-                                  <span className="font-semibold text-neutral-800 truncate" title={u.productName}>
-                                    {u.productName}
-                                  </span>
-                                  <span className="font-mono font-bold text-amber-900 shrink-0">
-                                    {formatNumber(u.quantity)} {u.unit} ({formatMoney(u.totalPrice)})
-                                  </span>
+                              ) : (
+                                <div className="text-[10.5px] text-neutral-500 italic">
+                                  Rejada aniq mahsulot belgilanmagan
                                 </div>
-                              ))}
+                              )}
                             </div>
-                          ) : (
-                            <div className="text-[10.5px] text-neutral-500 italic">
-                              Rejadan tashqari boshqa mahsulot berilmagan
+
+                            {/* Rejadan tashqari yana nimalar berilgani */}
+                            <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-extrabold text-amber-950">
+                                  Yana berilgan (rejadan tashqari):
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white font-mono font-extrabold text-[10px]">
+                                  {unplannedList.length} tur • {formatNumber(prodProgress.totalUnplannedQty ?? 0)} dona
+                                </span>
+                              </div>
+                              {unplannedList.length > 0 ? (
+                                <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                                  {unplannedList.map((u) => (
+                                    <div
+                                      key={u.key}
+                                      className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-amber-100"
+                                    >
+                                      <span className="font-semibold text-neutral-800 truncate" title={u.productName}>
+                                        {u.productName}
+                                      </span>
+                                      <span className="font-mono font-bold text-amber-900 shrink-0">
+                                        {formatNumber(u.quantity)} {u.unit} ({formatMoney(u.totalPrice)})
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="text-[10.5px] text-neutral-500 italic">
+                                  Rejadan tashqari boshqa mahsulot berilmagan
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })()}

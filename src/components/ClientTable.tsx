@@ -31,6 +31,7 @@ import {
   Phone,
   MapPin,
   Eye,
+  EyeOff,
   Edit,
   Trash2,
   FileSpreadsheet,
@@ -188,6 +189,19 @@ export const ClientTable: React.FC<Props> = ({
   const [clientToDelete, setClientToDelete] = useState<Client | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number | 'all'>(50);
+  const [revealedSummary, setRevealedSummary] = useState<{
+    debt: boolean;
+    advance: boolean;
+    netBalance: boolean;
+  }>({ debt: false, advance: false, netBalance: false });
+
+  const allSummaryRevealed =
+    revealedSummary.debt && revealedSummary.advance && revealedSummary.netBalance;
+
+  const toggleAllSummaryVisibility = () => {
+    const next = !allSummaryRevealed;
+    setRevealedSummary({ debt: next, advance: next, netBalance: next });
+  };
 
   // =========================================================================
   // 2-BLOK STATES (Mahsulotlar asosida filtr, maxsus vaqt oralig'i, ko'p/kam olganlar)
@@ -2240,16 +2254,39 @@ export const ClientTable: React.FC<Props> = ({
                 </span>
               </div>
 
-              {filteredSummary.maxDebtor && (
-                <div className="text-[11px] text-rose-900 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 font-medium">
-                  Eng katta qarzdor:{' '}
-                  <strong className="font-bold">{filteredSummary.maxDebtor.name}</strong> (
-                  <span className="font-mono font-bold text-rose-700">
-                    {formatMoney(filteredSummary.maxDebtor.currentDebt)}
-                  </span>
-                  )
-                </div>
-              )}
+              <div className="flex items-center gap-2 flex-wrap">
+                {filteredSummary.maxDebtor && (
+                  <div className="text-[11px] text-rose-900 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 font-medium">
+                    Eng katta qarzdor:{' '}
+                    <strong className="font-bold">{filteredSummary.maxDebtor.name}</strong> (
+                    <span className="font-mono font-bold text-rose-700">
+                      {formatMoney(filteredSummary.maxDebtor.currentDebt)}
+                    </span>
+                    )
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={toggleAllSummaryVisibility}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+                    allSummaryRevealed
+                      ? 'bg-neutral-900 text-white border-neutral-900'
+                      : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border-neutral-300'
+                  }`}
+                  title={
+                    allSummaryRevealed
+                      ? "Jami qarzdorlik, haqdorlik va sof balansni yashirish"
+                      : "Jami qarzdorlik, haqdorlik va sof balansni ko'rish"
+                  }
+                >
+                  {allSummaryRevealed ? (
+                    <EyeOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5" />
+                  )}
+                  <span>{allSummaryRevealed ? 'Yashirish' : "Xulosani ko'rish"}</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -2266,50 +2303,143 @@ export const ClientTable: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* 2. Jami qarzdorlik */}
+              {/* 2. Jami qarzdorlik (Ko'z bosilsa ko'rinadi) */}
               <div className="p-3 rounded-xl bg-rose-50/90 border border-rose-200">
-                <div className="text-[10px] font-bold uppercase text-rose-800">
-                  Jami qarzdorlik (Jadval)
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="text-[10px] font-bold uppercase text-rose-800">
+                    Jami qarzdorlik (Jadval)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRevealedSummary((prev) => ({ ...prev, debt: !prev.debt }))
+                    }
+                    className="p-1 rounded-lg bg-white/80 hover:bg-rose-100 text-rose-800 border border-rose-200 transition cursor-pointer shrink-0"
+                    title={revealedSummary.debt ? "Yashirish" : "Jami qarzdorlikni ko'rish"}
+                  >
+                    {revealedSummary.debt ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                 </div>
-                <div className="text-base sm:text-lg font-extrabold font-mono text-rose-700 mt-0.5">
-                  {formatMoney(filteredSummary.totalDebt)}
-                </div>
-                <div className="text-[10px] text-rose-900/70 mt-0.5">
-                  {filteredSummary.debtorsCount} ta qarzdor (o'rtacha{' '}
-                  {formatMoney(Math.round(filteredSummary.avgDebtPerDebtor))})
-                </div>
+                {revealedSummary.debt ? (
+                  <>
+                    <div className="text-base sm:text-lg font-extrabold font-mono text-rose-700 mt-0.5">
+                      {formatMoney(filteredSummary.totalDebt)}
+                    </div>
+                    <div className="text-[10px] text-rose-900/70 mt-0.5">
+                      {filteredSummary.debtorsCount} ta qarzdor (o'rtacha{' '}
+                      {formatMoney(Math.round(filteredSummary.avgDebtPerDebtor))})
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRevealedSummary((prev) => ({ ...prev, debt: true }))
+                    }
+                    className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-rose-800 hover:text-rose-950 cursor-pointer"
+                  >
+                    <span className="font-mono tracking-widest">••••••</span>
+                    <span className="underline">Ko&apos;rish</span>
+                  </button>
+                )}
               </div>
 
-              {/* 3. Jami haqdorlik */}
+              {/* 3. Jami haqdorlik (Ko'z bosilsa ko'rinadi) */}
               <div className="p-3 rounded-xl bg-emerald-50/90 border border-emerald-200">
-                <div className="text-[10px] font-bold uppercase text-emerald-800">
-                  Jami haqdorlik / avans
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="text-[10px] font-bold uppercase text-emerald-800">
+                    Jami haqdorlik / avans
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRevealedSummary((prev) => ({ ...prev, advance: !prev.advance }))
+                    }
+                    className="p-1 rounded-lg bg-white/80 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition cursor-pointer shrink-0"
+                    title={revealedSummary.advance ? "Yashirish" : "Jami haqdorlikni ko'rish"}
+                  >
+                    {revealedSummary.advance ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                 </div>
-                <div className="text-base sm:text-lg font-extrabold font-mono text-emerald-700 mt-0.5">
-                  {formatMoney(filteredSummary.totalAdvance)}
-                </div>
-                <div className="text-[10px] text-emerald-900/70 mt-0.5">
-                  {filteredSummary.creditorsCount} ta haqdor mijozda
-                </div>
+                {revealedSummary.advance ? (
+                  <>
+                    <div className="text-base sm:text-lg font-extrabold font-mono text-emerald-700 mt-0.5">
+                      {formatMoney(filteredSummary.totalAdvance)}
+                    </div>
+                    <div className="text-[10px] text-emerald-900/70 mt-0.5">
+                      {filteredSummary.creditorsCount} ta haqdor mijozda
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRevealedSummary((prev) => ({ ...prev, advance: true }))
+                    }
+                    className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 hover:text-emerald-950 cursor-pointer"
+                  >
+                    <span className="font-mono tracking-widest">••••••</span>
+                    <span className="underline">Ko&apos;rish</span>
+                  </button>
+                )}
               </div>
 
-              {/* 4. Sof balans farqi */}
+              {/* 4. Sof balans farqi (Ko'z bosilsa ko'rinadi) */}
               <div className="p-3 rounded-xl bg-neutral-900 text-white border border-neutral-800">
-                <div className="text-[10px] font-bold uppercase text-neutral-400">
-                  Sof balans (Qarz − Haq)
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="text-[10px] font-bold uppercase text-neutral-400">
+                    Sof balans (Qarz − Haq)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRevealedSummary((prev) => ({ ...prev, netBalance: !prev.netBalance }))
+                    }
+                    className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-neutral-200 border border-white/15 transition cursor-pointer shrink-0"
+                    title={revealedSummary.netBalance ? "Yashirish" : "Sof balansni ko'rish"}
+                  >
+                    {revealedSummary.netBalance ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                 </div>
-                <div
-                  className={`text-base sm:text-lg font-extrabold font-mono mt-0.5 ${
-                    filteredSummary.netBalance >= 0 ? 'text-rose-300' : 'text-emerald-300'
-                  }`}
-                >
-                  {formatMoney(Math.abs(filteredSummary.netBalance))}
-                </div>
-                <div className="text-[10px] text-neutral-300 mt-0.5">
-                  {filteredSummary.netBalance >= 0
-                    ? 'Sof undiriladigan qarz'
-                    : 'Sof mijoz haqdorligi'}
-                </div>
+                {revealedSummary.netBalance ? (
+                  <>
+                    <div
+                      className={`text-base sm:text-lg font-extrabold font-mono mt-0.5 ${
+                        filteredSummary.netBalance >= 0 ? 'text-rose-300' : 'text-emerald-300'
+                      }`}
+                    >
+                      {formatMoney(Math.abs(filteredSummary.netBalance))}
+                    </div>
+                    <div className="text-[10px] text-neutral-300 mt-0.5">
+                      {filteredSummary.netBalance >= 0
+                        ? 'Sof undiriladigan qarz'
+                        : 'Sof mijoz haqdorligi'}
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRevealedSummary((prev) => ({ ...prev, netBalance: true }))
+                    }
+                    className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-neutral-200 hover:text-white cursor-pointer"
+                  >
+                    <span className="font-mono tracking-widest">••••••</span>
+                    <span className="underline">Ko&apos;rish</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -2495,20 +2625,70 @@ export const ClientTable: React.FC<Props> = ({
                         </div>
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono font-extrabold text-rose-800 bg-rose-100/80 tabular-nums">
-                        {formatMoney(filteredSummary.totalDebt)}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedSummary((prev) => ({ ...prev, debt: !prev.debt }))
+                          }
+                          className="inline-flex items-center gap-1.5 hover:opacity-80 cursor-pointer"
+                          title={revealedSummary.debt ? "Yashirish" : "Jami qarzdorlikni ko'rish"}
+                        >
+                          <span>
+                            {revealedSummary.debt ? formatMoney(filteredSummary.totalDebt) : '••••••'}
+                          </span>
+                          {revealedSummary.debt ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono font-extrabold text-emerald-800 bg-emerald-100/80 tabular-nums">
-                        {formatMoney(filteredSummary.totalAdvance)}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedSummary((prev) => ({ ...prev, advance: !prev.advance }))
+                          }
+                          className="inline-flex items-center gap-1.5 hover:opacity-80 cursor-pointer"
+                          title={revealedSummary.advance ? "Yashirish" : "Jami haqdorlikni ko'rish"}
+                        >
+                          <span>
+                            {revealedSummary.advance
+                              ? formatMoney(filteredSummary.totalAdvance)
+                              : '••••••'}
+                          </span>
+                          {revealedSummary.advance ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
                       </td>
                       <td colSpan={1} className="py-3.5 px-4 text-right text-[11px] font-mono">
-                        <span className="text-neutral-500 mr-1">Sof balans:</span>
-                        <span
-                          className={`font-extrabold ${
-                            filteredSummary.netBalance >= 0 ? 'text-rose-700' : 'text-emerald-700'
-                          }`}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedSummary((prev) => ({ ...prev, netBalance: !prev.netBalance }))
+                          }
+                          className="inline-flex items-center gap-1.5 hover:opacity-80 cursor-pointer"
+                          title={revealedSummary.netBalance ? "Yashirish" : "Sof balansni ko'rish"}
                         >
-                          {formatMoney(Math.abs(filteredSummary.netBalance))}
-                        </span>
+                          <span className="text-neutral-500">Sof balans:</span>
+                          <span
+                            className={`font-extrabold ${
+                              filteredSummary.netBalance >= 0 ? 'text-rose-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {revealedSummary.netBalance
+                              ? formatMoney(Math.abs(filteredSummary.netBalance))
+                              : '••••••'}
+                          </span>
+                          {revealedSummary.netBalance ? (
+                            <EyeOff className="w-3.5 h-3.5 text-neutral-600" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5 text-neutral-600" />
+                          )}
+                        </button>
                       </td>
                     </tr>
                   </tfoot>

@@ -84,7 +84,9 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [storageTick, setStorageTick] = useState(0);
-  const [activeTab, setActiveTab] = useState<'all_chronology' | 'initial_changes' | 'sales_only'>('all_chronology');
+  const [activeTab, setActiveTab] = useState<'all_chronology' | 'initial_changes' | 'sales_only'>(() =>
+    isAdmin ? 'all_chronology' : 'sales_only'
+  );
 
   // Today & Yesterday YYYY-MM-DD
   const formatYMD = (d: Date): string => {
@@ -1129,25 +1131,27 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                 </span>
                 <h2 className="text-base sm:text-lg font-bold font-display tracking-tight text-white flex items-center gap-2 flex-wrap">
                   <span>{product.name}</span>
-                  {product.mark1 && (
+                  {product.mark1 && (isAdmin || !product.mark1.toLowerCase().includes('qaytar')) && (
                     <span className="text-xs bg-rose-500/30 text-rose-100 px-2.5 py-0.5 rounded-md border border-rose-400/40 font-bold font-mono">
                       {product.mark1}
                     </span>
                   )}
-                  {product.mark2 && (
+                  {product.mark2 && (isAdmin || !product.mark2.toLowerCase().includes('qaytar')) && (
                     <span className="text-xs bg-rose-500/30 text-rose-100 px-2.5 py-0.5 rounded-md border border-rose-400/40 font-bold font-mono">
                       {product.mark2}
                     </span>
                   )}
                   {product.extraMarks &&
-                    product.extraMarks.map((em, idx) => (
-                      <span
-                        key={idx}
-                        className="text-xs bg-rose-500/30 text-rose-100 px-2.5 py-0.5 rounded-md border border-rose-400/40 font-bold font-mono"
-                      >
-                        {em}
-                      </span>
-                    ))}
+                    product.extraMarks
+                      .filter((em) => isAdmin || !em.toLowerCase().includes('qaytar'))
+                      .map((em, idx) => (
+                        <span
+                          key={idx}
+                          className="text-xs bg-rose-500/30 text-rose-100 px-2.5 py-0.5 rounded-md border border-rose-400/40 font-bold font-mono"
+                        >
+                          {em}
+                        </span>
+                      ))}
                 </h2>
               </div>
               <p className="text-xs text-neutral-300 mt-0.5">
@@ -1570,47 +1574,51 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {/* 1. Baza yaratilganda kiritilgan dastlabki qoldiq */}
-                <div className="p-2.5 sm:p-3 rounded-2xl bg-white border border-indigo-200/80 shadow-2xs">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[10.5px] font-bold text-indigo-800 uppercase tracking-wide">
-                      1. Baza yaratilganda:
-                    </span>
-                    <span className="text-[10px] font-mono font-bold bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded-md border border-indigo-200">
-                      {formatDateDMY(chronology.initialDate)}
-                    </span>
+              <div className={`grid grid-cols-1 sm:grid-cols-2 ${isAdmin ? 'lg:grid-cols-4' : 'lg:grid-cols-2'} gap-2.5`}>
+                {/* 1. Baza yaratilganda kiritilgan dastlabki qoldiq (Faqat admin uchun) */}
+                {isAdmin && (
+                  <div className="p-2.5 sm:p-3 rounded-2xl bg-white border border-indigo-200/80 shadow-2xs">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10.5px] font-bold text-indigo-800 uppercase tracking-wide">
+                        1. Baza yaratilganda:
+                      </span>
+                      <span className="text-[10px] font-mono font-bold bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded-md border border-indigo-200">
+                        {formatDateDMY(chronology.initialDate)}
+                      </span>
+                    </div>
+                    <div className="text-sm sm:text-base font-extrabold font-mono text-indigo-950 mt-0.5 tabular-nums">
+                      {chronology.initialFormatted.primary}
+                    </div>
+                    <div className="text-[10px] text-neutral-600 font-mono">
+                      {chronology.initialFormatted.secondary}
+                    </div>
                   </div>
-                  <div className="text-sm sm:text-base font-extrabold font-mono text-indigo-950 mt-0.5 tabular-nums">
-                    {chronology.initialFormatted.primary}
-                  </div>
-                  <div className="text-[10px] text-neutral-600 font-mono">
-                    {chronology.initialFormatted.secondary}
-                  </div>
-                </div>
+                )}
 
-                {/* 2. Dastlabki qoldiq necha marta va qanday o'zgargani */}
-                <div
-                  onClick={() => setActiveTab('initial_changes')}
-                  className="p-2.5 sm:p-3 rounded-2xl bg-amber-50/70 hover:bg-amber-50 border border-amber-200 shadow-2xs cursor-pointer transition"
-                  title="Dastlabki qoldiq o'zgarishlari xronologiyasini ko'rish uchun bosing"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[10.5px] font-bold text-amber-900 uppercase tracking-wide">
-                      2. Bosh qoldiq tahriri:
-                    </span>
-                    <History className="w-3.5 h-3.5 text-amber-700" />
+                {/* 2. Dastlabki qoldiq necha marta va qanday o'zgargani (Faqat admin uchun) */}
+                {isAdmin && (
+                  <div
+                    onClick={() => setActiveTab('initial_changes')}
+                    className="p-2.5 sm:p-3 rounded-2xl bg-amber-50/70 hover:bg-amber-50 border border-amber-200 shadow-2xs cursor-pointer transition"
+                    title="Dastlabki qoldiq o'zgarishlari xronologiyasini ko'rish uchun bosing"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10.5px] font-bold text-amber-900 uppercase tracking-wide">
+                        2. Bosh qoldiq tahriri:
+                      </span>
+                      <History className="w-3.5 h-3.5 text-amber-700" />
+                    </div>
+                    <div className="text-sm sm:text-base font-extrabold font-mono text-amber-950 mt-0.5 tabular-nums">
+                      {chronology.initialEditCount > 0
+                        ? `${chronology.initialEditCount} marta o'zgartirilgan`
+                        : "O'zgartirilmagan (Asl)"}
+                    </div>
+                    <div className="text-[10px] text-amber-800 font-semibold flex items-center gap-1">
+                      <span>Jami yozuvlar: {chronology.initialAndEditLogs.length} ta</span>
+                      <span className="underline ml-auto">Ko'rish &rarr;</span>
+                    </div>
                   </div>
-                  <div className="text-sm sm:text-base font-extrabold font-mono text-amber-950 mt-0.5 tabular-nums">
-                    {chronology.initialEditCount > 0
-                      ? `${chronology.initialEditCount} marta o'zgartirilgan`
-                      : "O'zgartirilmagan (Asl)"}
-                  </div>
-                  <div className="text-[10px] text-amber-800 font-semibold flex items-center gap-1">
-                    <span>Jami yozuvlar: {chronology.initialAndEditLogs.length} ta</span>
-                    <span className="underline ml-auto">Ko'rish &rarr;</span>
-                  </div>
-                </div>
+                )}
 
                 {/* 3. Tanlangan sanadagi ombor qoldig'i */}
                 <div className="p-2.5 sm:p-3 rounded-2xl bg-teal-50/80 border border-teal-300 shadow-2xs">
@@ -1666,32 +1674,36 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
               {/* Bo'limlar tab tugmalari */}
               <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
                 <div className="flex items-center gap-1.5 flex-wrap text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('all_chronology')}
-                    className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                      activeTab === 'all_chronology'
-                        ? 'bg-neutral-900 text-white shadow-2xs'
-                        : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
-                    }`}
-                  >
-                    <Layers className="w-3.5 h-3.5 text-rose-400" />
-                    <span>To'liq xronologiya va sotuvlar ({chronology.timelineEvents.length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('initial_changes')}
-                    className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                      activeTab === 'initial_changes'
-                        ? 'bg-amber-700 text-white shadow-2xs'
-                        : 'bg-white text-amber-900 border border-amber-200 hover:bg-amber-50'
-                    }`}
-                  >
-                    <History className="w-3.5 h-3.5" />
-                    <span>
-                      Dastlabki qoldiq va o'zgarishlar xronologiyasi ({chronology.initialAndEditLogs.length})
-                    </span>
-                  </button>
+                  {isAdmin && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('all_chronology')}
+                        className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                          activeTab === 'all_chronology'
+                            ? 'bg-neutral-900 text-white shadow-2xs'
+                            : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
+                        }`}
+                      >
+                        <Layers className="w-3.5 h-3.5 text-rose-400" />
+                        <span>To'liq xronologiya va sotuvlar ({chronology.timelineEvents.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('initial_changes')}
+                        className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                          activeTab === 'initial_changes'
+                            ? 'bg-amber-700 text-white shadow-2xs'
+                            : 'bg-white text-amber-900 border border-amber-200 hover:bg-amber-50'
+                        }`}
+                      >
+                        <History className="w-3.5 h-3.5" />
+                        <span>
+                          Dastlabki qoldiq va o'zgarishlar xronologiyasi ({chronology.initialAndEditLogs.length})
+                        </span>
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => setActiveTab('sales_only')}
@@ -1871,8 +1883,8 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
 
           {/* Content Table / Mobile Cards */}
           <div className="p-4 sm:p-6 space-y-6">
-          {/* 1-BO'LIM: BAZA YARATILGANDA KIRITILGAN DASTLABKI QOLDIQ VA UNING O'ZGARISHLARI XRONOLOGIYASI */}
-          {chronology && (activeTab === 'all_chronology' || activeTab === 'initial_changes') && (
+          {/* 1-BO'LIM: BAZA YARATILGANDA KIRITILGAN DASTLABKI QOLDIQ VA UNING O'ZGARISHLARI XRONOLOGIYASI (FAQAT ADMIN) */}
+          {chronology && isAdmin && (activeTab === 'all_chronology' || activeTab === 'initial_changes') && (
             <div className="space-y-4">
               {/* Dastlabki qoldiq va tahrirlar tarixi */}
               <div className="rounded-2xl border border-amber-200 bg-amber-50/30 overflow-hidden shadow-2xs">
