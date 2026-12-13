@@ -105,6 +105,23 @@ export async function getClientIpAddress(): Promise<string> {
   return cachedIpAddress;
 }
 
+export function getCachedClientIpAddress(): string {
+  return cachedIpAddress || '192.168.1.104 (mahalliy)';
+}
+
+export function getClientDeviceMetaSync(): {
+  ipAddress: string;
+  macAddress: string;
+  deviceInfo: string;
+} {
+  const { macAddress, deviceInfo } = getClientDeviceMacAndInfo();
+  return {
+    ipAddress: getCachedClientIpAddress(),
+    macAddress,
+    deviceInfo,
+  };
+}
+
 // -------------------------------------------------------------
 // Device Persistent Hardware-Anchored MAC Address & Device Info
 // -------------------------------------------------------------

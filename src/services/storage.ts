@@ -19,6 +19,8 @@ import {
   WarehouseStockChangeLog,
   AgentMonthlyPlanPermission,
   ManagedUserProfile,
+  DailyPlanChangeRecord,
+  DailyPlanChangeDetail,
 } from '../types';
 import {
   buildDefaultBuiltInProfiles,
@@ -106,6 +108,35 @@ function buildDateSyncedIso(ymd: string, refNow: Date = new Date()): string {
   const [y, m, d] = ymd.split('-').map(Number);
   if (isNaN(y) || isNaN(m) || isNaN(d)) return refNow.toISOString();
   return new Date(y, m - 1, d, 12, refNow.getMinutes(), refNow.getSeconds()).toISOString();
+}
+
+export function resolvePlanEditContext(
+  plan: DailyPlanItem | null | undefined,
+  isReopenAction = false
+): {
+  wasClosed: boolean;
+  editContext: 'reopened_after_close' | 'edited_while_closed' | 'open_plan';
+} {
+  if (!plan) {
+    return {
+      wasClosed: false,
+      editContext: isReopenAction ? 'reopened_after_close' : 'open_plan',
+    };
+  }
+  const isClosedNow = Boolean(plan.isClosed || plan.status === 'yopildi');
+  if (isReopenAction) {
+    return { wasClosed: isClosedNow, editContext: 'reopened_after_close' };
+  }
+  if (isClosedNow && !(plan.reopenedAt && !plan.closedAt)) {
+    return { wasClosed: true, editContext: 'edited_while_closed' };
+  }
+  const hasReopenHistory = Boolean(
+    plan.reopenedAt || (Array.isArray(plan.reopenHistory) && plan.reopenHistory.length > 0)
+  );
+  if (hasReopenHistory) {
+    return { wasClosed: false, editContext: 'reopened_after_close' };
+  }
+  return { wasClosed: false, editContext: 'open_plan' };
 }
 
 export function getPlanDateKey(p: DailyPlanItem | null | undefined): string {
@@ -1178,8 +1209,32 @@ class StorageService {
           winnerBase.financialAction ||
           (!winnerBase.lastExecutedAt ? loserBase.financialAction : undefined);
 
+        const mergedChangeMap = new Map<string, DailyPlanChangeRecord>();
+        [...(winnerBase.changeHistory || []), ...(loserBase.changeHistory || [])].forEach((ch) => {
+          if (ch && ch.id && !mergedChangeMap.has(ch.id)) {
+            mergedChangeMap.set(ch.id, ch);
+          }
+        });
+        const mergedChangeHistory = Array.from(mergedChangeMap.values()).sort(
+          (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+        );
+
+        const mergedReopenMap = new Map<string, { reopenedAt: string; reopenedBy: string; reopenReason: string }>();
+        [...(winnerBase.reopenHistory || []), ...(loserBase.reopenHistory || [])].forEach((rh) => {
+          if (rh && rh.reopenedAt) {
+            mergedReopenMap.set(`${rh.reopenedAt}_${rh.reopenedBy}`, rh);
+          }
+        });
+        const mergedReopenHistory = Array.from(mergedReopenMap.values()).sort(
+          (a, b) => new Date(b.reopenedAt).getTime() - new Date(a.reopenedAt).getTime()
+        );
+
         byClient.set(key, {
           ...winnerBase,
+          createdBy: winnerBase.createdBy || loserBase.createdBy || winnerBase.agentUsername || loserBase.agentUsername,
+          createdIp: winnerBase.createdIp || loserBase.createdIp,
+          createdMac: winnerBase.createdMac || loserBase.createdMac,
+          createdDeviceInfo: winnerBase.createdDeviceInfo || loserBase.createdDeviceInfo,
           plannedAction: winnerBase.plannedAction || loserBase.plannedAction,
           plannedAmount: winnerBase.plannedAmount ?? loserBase.plannedAmount,
           planNote: winnerBase.planNote || loserBase.planNote,
@@ -1191,6 +1246,8 @@ class StorageService {
           lastExecutedAt: winnerBase.lastExecutedAt || loserBase.lastExecutedAt || latestAction?.timestamp,
           actionsHistory: authoritativeActionsHistory,
           actionsCount: authoritativeActionsHistory.length,
+          changeHistory: mergedChangeHistory.length > 0 ? mergedChangeHistory : undefined,
+          reopenHistory: mergedReopenHistory.length > 0 ? mergedReopenHistory : undefined,
         });
       }
     }
@@ -1753,7 +1810,8 @@ class StorageService {
         }
       | string
     >,
-    customDate?: string // YYYY-MM-DD yoki ISO string
+    customDate?: string, // YYYY-MM-DD yoki ISO string
+    deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): DailyPlanItem[] {
     const allClients = this.getClients();
     const existingPlans = this.getDailyPlans();
@@ -1808,13 +1866,64 @@ class StorageService {
       if (existingIdx !== -1) {
         const current = existingPlans[existingIdx];
         if (!current.isClosed && current.status !== 'yopildi') {
+          const nextNote = note?.trim() || current.planNote || undefined;
+          const changes: DailyPlanChangeDetail[] = [];
+          if ((current.plannedAction || '') !== (plannedAction || '')) {
+            changes.push({
+              field: 'Rejalashtirilgan amal',
+              before: current.plannedAction || '-',
+              after: plannedAction || '-',
+            });
+          }
+          if ((current.plannedAmount || 0) !== (plannedAmount || 0)) {
+            changes.push({
+              field: 'Rejalashtirilgan summa',
+              before: current.plannedAmount ? `${current.plannedAmount} USD` : '-',
+              after: plannedAmount ? `${plannedAmount} USD` : '-',
+            });
+          }
+          if ((current.planNote || '') !== (nextNote || '')) {
+            changes.push({
+              field: 'Reja izohi',
+              before: current.planNote || '-',
+              after: nextNote || '-',
+            });
+          }
+          const originalAuthor = current.createdBy || current.agentUsername;
+          const { wasClosed: curWasClosed, editContext: curEditContext } = resolvePlanEditContext(current);
+          const nextChangeHistory = [...(current.changeHistory || [])];
+          if (changes.length > 0 || originalAuthor !== agentUsername) {
+            nextChangeHistory.unshift({
+              id: 'chg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+              timestamp: nowStr,
+              planDate: targetPlanDate || getPlanDateKey(current),
+              actionKind: 'plan_reupdated',
+              changedBy: agentUsername,
+              originalAuthor,
+              summary:
+                changes.length > 0
+                  ? `Mavjud kunlik reja qayta yangilandi (${changes.map((c) => c.field).join(', ')})`
+                  : `Mavjud kunlik rejaga qayta murojaat qilindi`,
+              changes:
+                changes.length > 0
+                  ? changes
+                  : [{ field: 'Reja', before: originalAuthor, after: `Yangilagan: ${agentUsername}` }],
+              ipAddress: deviceMeta?.ipAddress,
+              macAddress: deviceMeta?.macAddress,
+              deviceInfo: deviceMeta?.deviceInfo,
+              wasClosed: curWasClosed,
+              editContext: curEditContext,
+            });
+          }
           const updatedItem: DailyPlanItem = {
             ...current,
+            createdBy: originalAuthor,
             plannedAction,
             plannedAmount,
-            planNote: note?.trim() || current.planNote || undefined,
+            planNote: nextNote,
             createdAt: customDate ? targetCreatedAt : current.createdAt,
             planDate: targetPlanDate || current.planDate,
+            changeHistory: nextChangeHistory.length > 0 ? nextChangeHistory : current.changeHistory,
           };
           existingPlans[existingIdx] = updatedItem;
           touchedItems.push(updatedItem);
@@ -1825,6 +1934,10 @@ class StorageService {
       const planItem: DailyPlanItem = {
         id: 'plan_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
         agentUsername,
+        createdBy: agentUsername,
+        createdIp: deviceMeta?.ipAddress,
+        createdMac: deviceMeta?.macAddress,
+        createdDeviceInfo: deviceMeta?.deviceInfo,
         clientId: client.id,
         clientName: client.name,
         clientPhone: client.phone,
@@ -1848,11 +1961,46 @@ class StorageService {
   }
 
   // Rejadagi mijozga izoh qo'shish yoki o'zgartirish
-  public updateDailyPlanNote(planItemId: string, note: string): boolean {
+  public updateDailyPlanNote(
+    planItemId: string,
+    note: string,
+    author = 'adminc',
+    deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
+  ): boolean {
     const plans = this.getDailyPlans();
     const index = plans.findIndex((p) => p.id === planItemId);
     if (index === -1) return false;
-    plans[index].planNote = note.trim();
+    const plan = plans[index];
+    const oldNote = (plan.planNote || '').trim();
+    const nextNote = note.trim();
+    if (oldNote !== nextNote) {
+      const originalAuthor = plan.createdBy || plan.agentUsername;
+      const { wasClosed: noteWasClosed, editContext: noteEditContext } = resolvePlanEditContext(plan);
+      const history = [...(plan.changeHistory || [])];
+      history.unshift({
+        id: 'chg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        timestamp: new Date().toISOString(),
+        planDate: getPlanDateKey(plan),
+        actionKind: 'note_updated',
+        changedBy: author,
+        originalAuthor,
+        summary: `Reja izohi o'zgartirildi`,
+        changes: [
+          {
+            field: 'Reja izohi',
+            before: oldNote || "Izoh yo'q",
+            after: nextNote || "Izoh olib tashlandi",
+          },
+        ],
+        ipAddress: deviceMeta?.ipAddress,
+        macAddress: deviceMeta?.macAddress,
+        deviceInfo: deviceMeta?.deviceInfo,
+        wasClosed: noteWasClosed,
+        editContext: noteEditContext,
+      });
+      plan.changeHistory = history;
+    }
+    plan.planNote = nextNote;
     this.saveDailyPlans(plans);
     return true;
   }
@@ -1885,13 +2033,25 @@ class StorageService {
       }>;
       reportNote?: string;
     },
-    targetDate?: string
+    targetDate?: string,
+    deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): { success: boolean; client?: Client } {
     const plans = this.getDailyPlans();
     const planIndex = plans.findIndex((p) => p.id === planItemId);
     if (planIndex === -1) return { success: false };
 
     const plan = plans[planIndex];
+    const prevActionDone = plan.actionDone;
+    const prevReportNote = plan.reportNote || '';
+    const prevPlanDateKey = getPlanDateKey(plan);
+    const prevStatus = plan.status;
+    const wasExecutedPreviously = Boolean(
+      plan.lastExecutedAt ||
+        (plan.actionsHistory && plan.actionsHistory.length > 0) ||
+        (plan.reopenHistory && plan.reopenHistory.length > 0) ||
+        plan.actionDone
+    );
+    const { editContext: execEditContext } = resolvePlanEditContext(plan);
     if (plan.reopenedAt && !plan.closedAt) {
       plan.isClosed = false;
       if (plan.status === 'yopildi') {
@@ -2085,6 +2245,169 @@ class StorageService {
         ]
       : [];
     plan.actionsCount = plan.actionsHistory.length;
+
+    // Record structured change history for Admin Plan Changes audit block
+    const execChanges: DailyPlanChangeDetail[] = [];
+    const oldFinStr =
+      oldFinAmount > 0
+        ? `${oldFinAmount} USD (${existingFin.financialAction?.methodLabel || "To'lov"})`
+        : "Yo'q";
+    const newFinStr =
+      effectiveFinancialAction && effectiveFinancialAction.amount > 0
+        ? `${effectiveFinancialAction.amount} USD (${effectiveFinancialAction.methodLabel})`
+        : "Yo'q";
+    const oldProdStr =
+      oldProducts.length > 0
+        ? oldProducts.map((p) => `${p.name} (${p.quantity} ${p.unit})`).join(', ')
+        : "Yo'q";
+    const newProdStr =
+      effectiveDeliveredProducts && effectiveDeliveredProducts.length > 0
+        ? effectiveDeliveredProducts.map((p) => `${p.name} (${p.quantity} ${p.unit})`).join(', ')
+        : "Yo'q";
+    const oldPayLabel = oldProducts.length > 0 ? oldDeliveryPayment?.paymentLabel || oldDeliveryPayment?.paymentType || 'Qarzga' : "Yo'q";
+    const newPayLabel =
+      effectiveDeliveredProducts && effectiveDeliveredProducts.length > 0
+        ? effectiveDeliveryPayment?.paymentLabel || effectiveDeliveryPayment?.paymentType || 'Qarzga'
+        : "Yo'q";
+
+    if (wasExecutedPreviously) {
+      if ((prevActionDone || '') !== (report.actionDone || '')) {
+        execChanges.push({
+          field: 'Bajarilgan amal',
+          before: prevActionDone || '-',
+          after: report.actionDone || '-',
+        });
+      }
+      if (oldFinStr !== newFinStr) {
+        execChanges.push({
+          field: "Moliyaviy to'lov",
+          before: oldFinStr,
+          after: newFinStr,
+        });
+      }
+      if (oldProdStr !== newProdStr || oldPayLabel !== newPayLabel) {
+        execChanges.push({
+          field: 'Sotilgan mahsulotlar',
+          before: `${oldProdStr}${oldProducts.length > 0 ? ` [${oldPayLabel}]` : ''}`,
+          after: `${newProdStr}${effectiveDeliveredProducts && effectiveDeliveredProducts.length > 0 ? ` [${newPayLabel}]` : ''}`,
+        });
+      }
+      if (stampedReturnedProducts && stampedReturnedProducts.length > 0) {
+        execChanges.push({
+          field: 'Qaytarilgan mahsulot',
+          before: '-',
+          after: stampedReturnedProducts.map((r) => `${r.name} (${r.quantity} ${r.unit})`).join(', '),
+        });
+      }
+      if (prevReportNote.trim() !== (report.reportNote || '').trim()) {
+        execChanges.push({
+          field: 'Hisobot izohi',
+          before: prevReportNote || '-',
+          after: report.reportNote?.trim() || '-',
+        });
+      }
+      if (hasDateShift && prevPlanDateKey !== effectiveDateKey) {
+        execChanges.push({
+          field: 'Reja sanasi',
+          before: prevPlanDateKey,
+          after: effectiveDateKey,
+        });
+      }
+    } else {
+      if (plan.plannedAction && plan.plannedAction !== report.actionDone) {
+        execChanges.push({
+          field: 'Rejalashtirilgan amal',
+          before: plan.plannedAction,
+          after: report.actionDone,
+        });
+      }
+      if (newFinStr !== "Yo'q") {
+        execChanges.push({ field: "Moliyaviy to'lov", before: "Yo'q", after: newFinStr });
+      }
+      if (newProdStr !== "Yo'q") {
+        execChanges.push({
+          field: 'Sotilgan mahsulotlar',
+          before: "Yo'q",
+          after: `${newProdStr} [${newPayLabel}]`,
+        });
+      }
+      if (stampedReturnedProducts && stampedReturnedProducts.length > 0) {
+        execChanges.push({
+          field: 'Qaytarilgan mahsulot',
+          before: "Yo'q",
+          after: stampedReturnedProducts.map((r) => `${r.name} (${r.quantity} ${r.unit})`).join(', '),
+        });
+      }
+      if (hasDateShift && prevPlanDateKey !== effectiveDateKey) {
+        execChanges.push({
+          field: 'Reja sanasi',
+          before: prevPlanDateKey,
+          after: effectiveDateKey,
+        });
+      }
+    }
+
+    const originalAuthor = plan.createdBy || plan.agentUsername;
+    const isReopenedPlan = execEditContext === 'reopened_after_close';
+    if (
+      (wasExecutedPreviously || wasClosed || isReopenedPlan) &&
+      (execChanges.length > 0 || originalAuthor !== author || prevStatus !== plan.status || wasClosed || isReopenedPlan)
+    ) {
+      const chgHistory = [...(plan.changeHistory || [])];
+      chgHistory.unshift({
+        id: 'chg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        timestamp: nowStr,
+        planDate: effectiveDateKey || prevPlanDateKey,
+        actionKind: wasExecutedPreviously ? 'report_updated' : 'report_executed',
+        changedBy: author,
+        originalAuthor,
+        summary:
+          execChanges.length > 0
+            ? wasClosed
+              ? `Yopilgan reja tahrirlandi (${execChanges.map((c) => c.field).join(', ')})`
+              : `Hisobot ma'lumotlari qayta tahrirlandi (${execChanges.map((c) => c.field).join(', ')})`
+            : wasClosed
+            ? `Yopilgan reja qayta saqlandi`
+            : `Hisobot qayta saqlandi`,
+        changes:
+          execChanges.length > 0
+            ? execChanges
+            : [{ field: 'Hisobot holati', before: prevStatus, after: plan.status }],
+        reason: report.reportNote?.trim() || undefined,
+        ipAddress: deviceMeta?.ipAddress,
+        macAddress: deviceMeta?.macAddress,
+        deviceInfo: deviceMeta?.deviceInfo,
+        wasClosed,
+        editContext: execEditContext,
+      });
+      plan.changeHistory = chgHistory;
+    } else if (!wasExecutedPreviously && !wasClosed && !isReopenedPlan && (originalAuthor !== author || (plan.plannedAction && plan.plannedAction !== report.actionDone) || hasDateShift)) {
+      const chgHistory = [...(plan.changeHistory || [])];
+      chgHistory.unshift({
+        id: 'chg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        timestamp: nowStr,
+        planDate: effectiveDateKey || prevPlanDateKey,
+        actionKind: 'report_executed',
+        changedBy: author,
+        originalAuthor,
+        summary:
+          originalAuthor !== author
+            ? `Boshqa agent (@${originalAuthor}) tuzgan rejani @${author} bajardi`
+            : `Rejalashtirilgan amal/sana o'zgartirilib bajarildi`,
+        changes:
+          execChanges.length > 0
+            ? execChanges
+            : [{ field: 'Bajaruvchi', before: originalAuthor, after: author }],
+        reason: report.reportNote?.trim() || undefined,
+        ipAddress: deviceMeta?.ipAddress,
+        macAddress: deviceMeta?.macAddress,
+        deviceInfo: deviceMeta?.deviceInfo,
+        wasClosed: false,
+        editContext: execEditContext,
+      });
+      plan.changeHistory = chgHistory;
+    }
+
     plans[planIndex] = plan;
 
     // Sync any duplicate plan entries for this client on the same dateKey so deduplication never reverts the edit
@@ -2114,6 +2437,7 @@ class StorageService {
           productsReturned: plan.productsReturned,
           actionsHistory: plan.actionsHistory,
           actionsCount: plan.actionsCount,
+          changeHistory: plan.changeHistory,
         };
         (updatedOther as any).cancelledProducts = (plan as any).cancelledProducts;
         if (!plan.financialAction) delete updatedOther.financialAction;
@@ -2484,13 +2808,16 @@ class StorageService {
       deliveryPayment: DeliveryPaymentInfo;
       reportNote?: string;
     },
-    targetDate?: string
+    targetDate?: string,
+    deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): { success: boolean; plan?: DailyPlanItem; client?: Client } {
     const plans = this.getDailyPlans();
     const planIndex = plans.findIndex((p) => p.id === planItemId);
     if (planIndex === -1) return { success: false };
 
     const plan = plans[planIndex];
+    const { wasClosed: prodWasClosed, editContext: prodEditContext } = resolvePlanEditContext(plan);
+    const prevPlanDateKey = getPlanDateKey(plan);
     const now = new Date();
     const nowStr = now.toISOString();
     const todayLocalKey = toLocalDateKey(now);
@@ -2700,6 +3027,51 @@ class StorageService {
     }
     plan.closedWithoutAction = false;
 
+    const oldProdDesc =
+      oldProducts.length > 0
+        ? oldProducts.map((p) => `${p.name} (${p.quantity} ${p.unit})`).join(', ')
+        : "Yo'q";
+    const newProdDesc =
+      newProducts.length > 0
+        ? newProducts.map((p) => `${p.name} (${p.quantity} ${p.unit})`).join(', ')
+        : 'Bekor qilindi (omborga qaytarildi)';
+    const oldPayDesc =
+      oldProducts.length > 0
+        ? `${oldDeliveryPayment?.paymentLabel || oldDeliveryPayment?.paymentType || 'Qarzga'} (${oldTotalValue} USD)`
+        : "Yo'q";
+    const newPayDesc =
+      newProducts.length > 0
+        ? `${newDeliveryPayment?.paymentLabel || newDeliveryPayment?.paymentType || 'Qarzga'} (${newTotalValue} USD)`
+        : '0 USD';
+    const prodChanges: DailyPlanChangeDetail[] = [
+      { field: 'Sotilgan mahsulotlar', before: oldProdDesc, after: newProdDesc },
+      { field: "Mahsulot to'lovi va summa", before: oldPayDesc, after: newPayDesc },
+    ];
+    if (hasDateShift && prevPlanDateKey !== effectiveDateKey) {
+      prodChanges.push({ field: 'Sana', before: prevPlanDateKey, after: effectiveDateKey });
+    }
+    const chgList = [...(plan.changeHistory || [])];
+    chgList.unshift({
+      id: 'chg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      timestamp: nowStr,
+      planDate: effectiveDateKey || prevPlanDateKey,
+      actionKind: 'products_updated',
+      changedBy: author,
+      originalAuthor: plan.createdBy || plan.agentUsername,
+      summary:
+        newProducts.length > 0
+          ? `Sotilgan mahsulotlar va to'lov turi tahrirlandi`
+          : `Sotilgan mahsulotlar bekor qilinib omborga qaytarildi`,
+      changes: prodChanges,
+      reason: updateData.reportNote?.trim() || undefined,
+      ipAddress: deviceMeta?.ipAddress,
+      macAddress: deviceMeta?.macAddress,
+      deviceInfo: deviceMeta?.deviceInfo,
+      wasClosed: prodWasClosed,
+      editContext: prodEditContext,
+    });
+    plan.changeHistory = chgList;
+
     plans[planIndex] = plan;
     this.saveDailyPlans(plans);
 
@@ -2844,13 +3216,16 @@ class StorageService {
       financialAction: NonNullable<DailyPlanItem['financialAction']>;
       reportNote?: string;
     },
-    targetDate?: string
+    targetDate?: string,
+    deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): { success: boolean; plan?: DailyPlanItem; client?: Client } {
     const plans = this.getDailyPlans();
     const planIndex = plans.findIndex((p) => p.id === planItemId);
     if (planIndex === -1) return { success: false };
 
     const plan = { ...plans[planIndex] };
+    const { wasClosed: finWasClosed, editContext: finEditContext } = resolvePlanEditContext(plan);
+    const prevPlanDateKey = getPlanDateKey(plan);
     const now = new Date();
     const nowStr = now.toISOString();
     const todayLocalKey = toLocalDateKey(now);
@@ -2979,6 +3354,42 @@ class StorageService {
       plan.planDate = effectiveDateKey;
     }
 
+    const oldFinDesc =
+      existingFin.totalFinancialAmount > 0
+        ? `${existingFin.totalFinancialAmount} USD (${existingFin.financialAction?.methodLabel || "To'lov"})`
+        : "Yo'q";
+    const newFinDesc =
+      newAmount > 0 && updatedFinAction
+        ? `${newAmount} USD (${updatedFinAction.methodLabel})`
+        : "Bekor qilindi (0 USD)";
+    const finChanges: DailyPlanChangeDetail[] = [
+      { field: "Moliyaviy amaliyot (to'lov)", before: oldFinDesc, after: newFinDesc },
+    ];
+    if (hasDateShift && prevPlanDateKey !== effectiveDateKey) {
+      finChanges.push({ field: 'Sana', before: prevPlanDateKey, after: effectiveDateKey });
+    }
+    const finHistory = [...(plan.changeHistory || [])];
+    finHistory.unshift({
+      id: 'chg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      timestamp: nowStr,
+      planDate: effectiveDateKey || prevPlanDateKey,
+      actionKind: 'financial_updated',
+      changedBy: author,
+      originalAuthor: plan.createdBy || plan.agentUsername,
+      summary:
+        newAmount > 0
+          ? `Moliyaviy to'lov tahrirlandi (${oldFinDesc} → ${newFinDesc})`
+          : `Moliyaviy to'lov olib tashlandi`,
+      changes: finChanges,
+      reason: updateData.reportNote?.trim() || undefined,
+      ipAddress: deviceMeta?.ipAddress,
+      macAddress: deviceMeta?.macAddress,
+      deviceInfo: deviceMeta?.deviceInfo,
+      wasClosed: finWasClosed,
+      editContext: finEditContext,
+    });
+    plan.changeHistory = finHistory;
+
     plans[planIndex] = plan;
     this.saveDailyPlans(plans);
 
@@ -3082,7 +3493,8 @@ class StorageService {
     author: string,
     closeReason?: string,
     closedWithoutActionOverride?: boolean,
-    customCloseDate?: string
+    customCloseDate?: string,
+    deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): boolean {
     const plans = this.getDailyPlans();
     const planIndex = plans.findIndex((p) => p.id === planItemId);
@@ -3161,6 +3573,8 @@ class StorageService {
           (pDateKey === targetPlanDateKey ||
             (targetRawDateSlice && pRawDateSlice === targetRawDateSlice)))
       ) {
+        const { wasClosed: closeWasClosedBefore, editContext: closeEditContext } =
+          resolvePlanEditContext(p);
         p.isClosed = true;
         p.closedWithoutAction = isUnperformedClose;
         p.status = 'yopildi';
@@ -3213,6 +3627,53 @@ class StorageService {
         }
         p.closedBy = author;
         p.closeReason = finalReason;
+        const origAuthor = p.createdBy || p.agentUsername;
+        if (
+          closeWasClosedBefore ||
+          closeEditContext === 'reopened_after_close' ||
+          isDateChanged ||
+          origAuthor !== author ||
+          (p.reopenHistory && p.reopenHistory.length > 0)
+        ) {
+          const closeChanges: DailyPlanChangeDetail[] = [
+            {
+              field: 'Reja yopildi',
+              before: closeWasClosedBefore
+                ? 'Yopilgan'
+                : closeEditContext === 'reopened_after_close'
+                ? 'Qayta ochilgan'
+                : 'Ochiq reja',
+              after: isUnperformedClose ? 'Bajarilmasdan yopildi' : 'Bajarib yopildi',
+            },
+          ];
+          if (isDateChanged) {
+            closeChanges.push({
+              field: 'Reja sanasi',
+              before: targetPlanDateKey,
+              after: closedDateKey,
+            });
+          }
+          const chgArr = [...(p.changeHistory || [])];
+          chgArr.unshift({
+            id: 'chg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+            timestamp: realWallNowStr,
+            planDate: closedDateKey || targetPlanDateKey,
+            actionKind: 'closed',
+            changedBy: author,
+            originalAuthor: origAuthor,
+            summary: isDateChanged
+              ? `Reja yopildi va sana o'zgartirildi (${targetPlanDateKey} → ${closedDateKey})`
+              : `Reja yopildi (${isUnperformedClose ? 'bajarilmasdan' : 'bajarib'})`,
+            changes: closeChanges,
+            reason: finalReason,
+            ipAddress: deviceMeta?.ipAddress,
+            macAddress: deviceMeta?.macAddress,
+            deviceInfo: deviceMeta?.deviceInfo,
+            wasClosed: closeWasClosedBefore,
+            editContext: closeEditContext,
+          });
+          p.changeHistory = chgArr;
+        }
         delete p.reopenedAt;
         delete p.reopenedBy;
         delete p.reopenReason;
@@ -3274,7 +3735,8 @@ class StorageService {
   public reopenDailyPlanItems(
     planItemIds: string[],
     author: string,
-    reopenReason: string
+    reopenReason: string,
+    deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): DailyPlanItem[] {
     if (!Array.isArray(planItemIds) || planItemIds.length === 0) return [];
     const finalReason = reopenReason.trim();
@@ -3330,6 +3792,9 @@ class StorageService {
         continue;
       }
 
+      const prevClosedBy = plan.closedBy;
+      const prevCloseReason = plan.closeReason;
+
       // Yopilgan sanani saqlab qolib, aynan shu yopilgan sanaga qayta ochamiz!
       const closedDateYmd = planClosedKey || planDateKey;
       if (closedDateYmd && /^\d{4}-\d{2}-\d{2}$/.test(closedDateYmd)) {
@@ -3365,6 +3830,31 @@ class StorageService {
         reopenedBy: author,
         reopenReason: finalReason,
       });
+
+      const chgArr = [...(plan.changeHistory || [])];
+      chgArr.unshift({
+        id: 'chg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        timestamp: nowStr,
+        planDate: closedDateYmd || planDateKey,
+        actionKind: 'reopened',
+        changedBy: author,
+        originalAuthor: plan.createdBy || plan.agentUsername,
+        summary: `Yopilgan reja qayta ochildi`,
+        changes: [
+          {
+            field: 'Reja holati',
+            before: `Yopilgan${prevClosedBy ? ` (@${prevClosedBy})` : ''}${prevCloseReason ? `: ${prevCloseReason}` : ''}`,
+            after: `Qayta ochildi (${closedDateYmd || planDateKey})`,
+          },
+        ],
+        reason: finalReason,
+        ipAddress: deviceMeta?.ipAddress,
+        macAddress: deviceMeta?.macAddress,
+        deviceInfo: deviceMeta?.deviceInfo,
+        wasClosed: true,
+        editContext: 'reopened_after_close',
+      });
+      plan.changeHistory = chgArr;
 
       plans[i] = plan;
       reopenedItems.push(plan);

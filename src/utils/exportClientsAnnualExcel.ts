@@ -1,11 +1,32 @@
 import ExcelJS from 'exceljs';
-import { Client } from '../types';
+import { Client, FinancialPaymentSplit } from '../types';
+
+export interface ClientMonthlyPaymentDetail {
+  id: string;
+  timestamp: string;
+  kind: 'mahsulot' | 'shunchaki';
+  usdAmount: number;
+  uzsAmount?: number;
+  exchangeRate?: number;
+  paymentMethod?: string;
+  paymentSplits?: FinancialPaymentSplit[];
+  author?: string;
+  note?: string;
+  productsSummary?: string;
+}
 
 export interface ClientMonthlyBalance {
   month: number; // 1 - 12
   monthName: string;
   debt: number;
   advance: number;
+  creditProductQty: number;
+  creditProductSum: number;
+  paidProductQty: number;
+  paidProductSum: number;
+  plainPaymentSum: number;
+  totalPaymentCombined: number;
+  paymentDetails?: ClientMonthlyPaymentDetail[];
 }
 
 export interface ClientAnnualData {
@@ -25,10 +46,9 @@ export async function exportClientsAnnualToExcel(
   workbook.created = new Date();
 
   const sheet = workbook.addWorksheet(`Mijozlar Yillik ${year}`, {
-    views: [{ showGridLines: true }],
+    views: [{ showGridLines: true, state: 'frozen', xSplit: 3, ySplit: 4 }],
   });
 
-  // Solid black border definition for clean, crisp borders around all cells
   const blackBorder: Partial<ExcelJS.Borders> = {
     top: { style: 'thin', color: { argb: 'FF000000' } },
     left: { style: 'thin', color: { argb: 'FF000000' } },
@@ -51,18 +71,18 @@ export async function exportClientsAnnualToExcel(
     'Dekabr',
   ];
 
-  // 6 base columns + 12 months * 2 sub-columns (Qarz, Haq) = 30 total columns (A through AD)
+  // 6 base columns + 12 months * 2 sub-columns (Qarzga mahsulot, Mahsulot + To'lov) = 30 columns
   const totalCols = 6 + 12 * 2;
 
   // 1. Header Title Row (Row 1)
   sheet.mergeCells(1, 1, 1, totalCols);
   const titleCell = sheet.getCell(1, 1);
-  titleCell.value = `MIJOZLARNING ${year}-YIL HAR BIR OY UCHUN QARZDORLIK VA HAQDORLIK TAHLILI HISOBOTI`;
+  titleCell.value = `MIJOZLARNING ${year}-YIL OYLIK QARZGA MAHSULOT VA UMUMIY TO'LOVLAR TAHLILI HISOBOTI`;
   titleCell.font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
   titleCell.fill = {
     type: 'pattern',
     pattern: 'solid',
-    fgColor: { argb: 'FF1E293B' }, // Dark slate
+    fgColor: { argb: 'FF1E293B' },
   };
   titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
   titleCell.border = blackBorder;
@@ -82,29 +102,28 @@ export async function exportClientsAnnualToExcel(
   subCell.border = blackBorder;
   sheet.getRow(2).height = 20;
 
-  // 3. Set Column Widths
+  // 3. Set Column Widths (Col 1-3 frozen: №, Mijoz nomi, Hozirgi qarzdorlik)
   sheet.getColumn(1).width = 6; // №
   sheet.getColumn(2).width = 28; // Mijoz nomi
-  sheet.getColumn(3).width = 16; // Telefon
-  sheet.getColumn(4).width = 22; // Viloyat / Tuman
-  sheet.getColumn(5).width = 18; // Hozirgi qarz
+  sheet.getColumn(3).width = 18; // Hozirgi qarzdorlik
+  sheet.getColumn(4).width = 16; // Telefon
+  sheet.getColumn(5).width = 22; // Viloyat / Tuman
   sheet.getColumn(6).width = 18; // Hozirgi haqdorlik
 
   for (let m = 0; m < 12; m++) {
-    const debtCol = 7 + m * 2;
-    const advCol = 8 + m * 2;
-    sheet.getColumn(debtCol).width = 15;
-    sheet.getColumn(advCol).width = 15;
+    const creditCol = 7 + m * 2;
+    const payCol = 8 + m * 2;
+    sheet.getColumn(creditCol).width = 17;
+    sheet.getColumn(payCol).width = 19;
   }
 
   // 4. Two-Level Grouped Table Headers (Rows 3 & 4)
-  // Base headers merged vertically (Row 3 to Row 4)
   const baseHeaders = [
     { title: '№', col: 1 },
     { title: 'Mijoz nomi', col: 2 },
-    { title: 'Telefon', col: 3 },
-    { title: 'Viloyat / Tuman', col: 4 },
-    { title: 'Hozirgi qarzdorlik', col: 5 },
+    { title: 'Hozirgi qarzdorlik', col: 3 },
+    { title: 'Telefon', col: 4 },
+    { title: 'Viloyat / Tuman', col: 5 },
     { title: 'Hozirgi haqdorlik', col: 6 },
   ];
 
@@ -116,16 +135,13 @@ export async function exportClientsAnnualToExcel(
     cell.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: 'FF9F1239' }, // Rose-800
+      fgColor: { argb: 'FF9F1239' },
     };
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     cell.border = blackBorder;
-
-    // Apply border to bottom cell in merge as well
     sheet.getCell(4, bh.col).border = blackBorder;
   });
 
-  // Months Top Header (Row 3, spanning 2 columns each)
   monthNames.forEach((mName, mIdx) => {
     const startCol = 7 + mIdx * 2;
     const endCol = startCol + 1;
@@ -137,44 +153,43 @@ export async function exportClientsAnnualToExcel(
     mCell.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: 'FF881337' }, // Rose-900
+      fgColor: { argb: 'FF881337' },
     };
     mCell.alignment = { horizontal: 'center', vertical: 'middle' };
     mCell.border = blackBorder;
     sheet.getCell(3, endCol).border = blackBorder;
 
-    // Sub-headers (Row 4: Qarz & Haqdorlik)
-    const debtHeaderCell = sheet.getCell(4, startCol);
-    debtHeaderCell.value = 'Qarzdorlik';
-    debtHeaderCell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF991B1B' } };
-    debtHeaderCell.fill = {
+    const creditHeaderCell = sheet.getCell(4, startCol);
+    creditHeaderCell.value = 'Qarzga mahsulot ($)';
+    creditHeaderCell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF991B1B' } };
+    creditHeaderCell.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: 'FFFEE2E2' }, // Light red
+      fgColor: { argb: 'FFFEE2E2' },
     };
-    debtHeaderCell.alignment = { horizontal: 'center', vertical: 'middle' };
-    debtHeaderCell.border = blackBorder;
+    creditHeaderCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    creditHeaderCell.border = blackBorder;
 
-    const advHeaderCell = sheet.getCell(4, endCol);
-    advHeaderCell.value = 'Haqdorlik';
-    advHeaderCell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF166534' } };
-    advHeaderCell.fill = {
+    const payHeaderCell = sheet.getCell(4, endCol);
+    payHeaderCell.value = "Mahsulot + To'lov ($)";
+    payHeaderCell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF166534' } };
+    payHeaderCell.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: 'FFDCFCE7' }, // Light green
+      fgColor: { argb: 'FFDCFCE7' },
     };
-    advHeaderCell.alignment = { horizontal: 'center', vertical: 'middle' };
-    advHeaderCell.border = blackBorder;
+    payHeaderCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    payHeaderCell.border = blackBorder;
   });
 
   sheet.getRow(3).height = 24;
-  sheet.getRow(4).height = 20;
+  sheet.getRow(4).height = 22;
 
   // 5. Populate Data Rows (Row 5+)
   let grandTotalCurrentDebt = 0;
   let grandTotalCurrentAdvance = 0;
-  const grandMonthlyDebt = new Array(12).fill(0);
-  const grandMonthlyAdvance = new Array(12).fill(0);
+  const grandMonthlyCredit = new Array(12).fill(0);
+  const grandMonthlyPayment = new Array(12).fill(0);
 
   items.forEach((item, index) => {
     const rowNumber = 5 + index;
@@ -184,22 +199,23 @@ export async function exportClientsAnnualToExcel(
 
     const locationStr = [c.region, c.district].filter(Boolean).join(', ') || c.address || '-';
 
-    // Build row values: base columns + 12 pairs of (debt, advance)
-    const monthPairs: (number | string)[] = [];
+    const monthPairs: number[] = [];
     item.months.forEach((m, mIdx) => {
-      grandMonthlyDebt[mIdx] += m.debt;
-      grandMonthlyAdvance[mIdx] += m.advance;
-      monthPairs.push(m.debt > 0 ? m.debt : 0);
-      monthPairs.push(m.advance > 0 ? m.advance : 0);
+      const cSum = m.creditProductSum ?? m.debt ?? 0;
+      const pSum = m.totalPaymentCombined ?? m.advance ?? 0;
+      grandMonthlyCredit[mIdx] += cSum;
+      grandMonthlyPayment[mIdx] += pSum;
+      monthPairs.push(cSum > 0 ? Math.round(cSum * 100) / 100 : 0);
+      monthPairs.push(pSum > 0 ? Math.round(pSum * 100) / 100 : 0);
     });
 
     const row = sheet.getRow(rowNumber);
     row.values = [
       index + 1,
       c.name,
+      item.currentDebt,
       c.phone,
       locationStr,
-      item.currentDebt,
       item.currentAdvance,
       ...monthPairs,
     ];
@@ -211,7 +227,6 @@ export async function exportClientsAnnualToExcel(
       cell.border = blackBorder;
       cell.font = { name: 'Arial', size: 9 };
 
-      // Zebra background
       if (index % 2 === 1) {
         cell.fill = {
           type: 'pattern',
@@ -220,32 +235,28 @@ export async function exportClientsAnnualToExcel(
         };
       }
 
-      // Column-specific alignments & number formats
-      if (col === 1 || col === 3) {
+      if (col === 1 || col === 4) {
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
-      } else if (col === 5) {
-        // Hozirgi qarzdorlik
+      } else if (col === 3) {
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
-        cell.numFmt = '#,##0';
+        cell.numFmt = '#,##0.##';
         if (item.currentDebt > 0) {
           cell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FFDC2626' } };
         }
       } else if (col === 6) {
-        // Hozirgi haqdorlik
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
-        cell.numFmt = '#,##0';
+        cell.numFmt = '#,##0.##';
         if (item.currentAdvance > 0) {
           cell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF16A34A' } };
         }
       } else if (col >= 7) {
-        // Monthly sub-columns
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
-        cell.numFmt = '#,##0';
-        const isDebtSubCol = (col - 7) % 2 === 0;
+        cell.numFmt = '#,##0.##';
+        const isCreditSubCol = (col - 7) % 2 === 0;
         const val = typeof cell.value === 'number' ? cell.value : 0;
-        if (isDebtSubCol && val > 0) {
+        if (isCreditSubCol && val > 0) {
           cell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FFDC2626' } };
-        } else if (!isDebtSubCol && val > 0) {
+        } else if (!isCreditSubCol && val > 0) {
           cell.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF16A34A' } };
         } else {
           cell.font = { name: 'Arial', size: 9, color: { argb: 'FF94A3B8' } };
@@ -262,22 +273,22 @@ export async function exportClientsAnnualToExcel(
 
   const monthlyTotals: number[] = [];
   for (let m = 0; m < 12; m++) {
-    monthlyTotals.push(grandMonthlyDebt[m]);
-    monthlyTotals.push(grandMonthlyAdvance[m]);
+    monthlyTotals.push(Math.round(grandMonthlyCredit[m] * 100) / 100);
+    monthlyTotals.push(Math.round(grandMonthlyPayment[m] * 100) / 100);
   }
 
   totalRow.values = [
     '',
     'JAMI YILLIK HISOBOT:',
+    Math.round(grandTotalCurrentDebt * 100) / 100,
     '',
     '',
-    grandTotalCurrentDebt,
-    grandTotalCurrentAdvance,
+    Math.round(grandTotalCurrentAdvance * 100) / 100,
     ...monthlyTotals,
   ];
   totalRow.height = 26;
 
-  sheet.mergeCells(totalRowNumber, 1, totalRowNumber, 4);
+  sheet.mergeCells(totalRowNumber, 1, totalRowNumber, 2);
 
   for (let col = 1; col <= totalCols; col++) {
     const cell = totalRow.getCell(col);
@@ -286,19 +297,22 @@ export async function exportClientsAnnualToExcel(
     cell.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: 'FFFEE2E2' }, // Rose-100
+      fgColor: { argb: 'FFFEE2E2' },
     };
 
-    if (col === 1) {
+    if (col <= 2) {
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
-    } else if (col >= 5) {
+    } else if (col === 3) {
       cell.alignment = { horizontal: 'right', vertical: 'middle' };
-      cell.numFmt = '#,##0';
-      if (col === 5) {
-        cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF991B1B' } };
-      } else if (col === 6) {
-        cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF166534' } };
-      }
+      cell.numFmt = '#,##0.##';
+      cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF991B1B' } };
+    } else if (col === 6) {
+      cell.alignment = { horizontal: 'right', vertical: 'middle' };
+      cell.numFmt = '#,##0.##';
+      cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF166534' } };
+    } else if (col >= 7) {
+      cell.alignment = { horizontal: 'right', vertical: 'middle' };
+      cell.numFmt = '#,##0.##';
     } else {
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
     }
@@ -312,7 +326,7 @@ export async function exportClientsAnnualToExcel(
   const url = window.URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `Mijozlar_Yillik_Qarzdorlik_Haqdorlik_${year}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  anchor.download = `Mijozlar_Yillik_Tahlil_${year}_${new Date().toISOString().slice(0, 10)}.xlsx`;
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);

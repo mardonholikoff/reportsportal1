@@ -155,9 +155,45 @@ export interface FinancialPaymentSplit {
   exchangeRate?: number; // Konvertatsiya kursi (ixtiyoriy)
 }
 
+export interface DailyPlanChangeDetail {
+  field: string;
+  before: string;
+  after: string;
+}
+
+export interface DailyPlanChangeRecord {
+  id: string;
+  timestamp: string; // O'zgarish kiritilgan vaqt (ISO)
+  planDate: string; // Reja sanasi (YYYY-MM-DD)
+  actionKind:
+    | 'plan_reupdated'
+    | 'note_updated'
+    | 'report_executed'
+    | 'report_updated'
+    | 'products_updated'
+    | 'financial_updated'
+    | 'closed'
+    | 'reopened'
+    | 'removed';
+  changedBy: string; // Kim o'zgartirdi
+  originalAuthor: string; // Aslida kim qo'shgan
+  summary: string;
+  changes: DailyPlanChangeDetail[];
+  reason?: string;
+  ipAddress?: string;
+  macAddress?: string;
+  deviceInfo?: string;
+  wasClosed?: boolean;
+  editContext?: 'reopened_after_close' | 'edited_while_closed' | 'open_plan';
+}
+
 export interface DailyPlanItem {
   id: string;
   agentUsername: string;
+  createdBy?: string;
+  createdIp?: string;
+  createdMac?: string;
+  createdDeviceInfo?: string;
   clientId: string;
   clientName: string;
   clientPhone: string;
@@ -181,6 +217,7 @@ export interface DailyPlanItem {
     reopenedBy: string;
     reopenReason: string;
   }>;
+  changeHistory?: DailyPlanChangeRecord[];
   plannedAction?: PlanActionType;
   plannedAmount?: number;
   actionDone?: PlanActionType;

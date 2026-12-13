@@ -15,6 +15,7 @@ import {
   getDeletedPlanIds,
   getPlanDateKey,
   getClosedDateKey,
+  resolvePlanEditContext,
 } from './services/storage';
 import {
   Client,
@@ -91,6 +92,8 @@ import {
   syncAgentMonthlyPlanPermissionToFirestore,
   syncManagedProfilesToFirestore,
   isFirestoreQuotaLimited,
+  getClientIpAddress,
+  getClientDeviceMetaSync,
 } from './services/firebase';
 import { formatDateDMY, formatMoney, formatNumber } from './utils/format';
 import { ImportedClientPayload } from './components/ExcelClientImporter';
@@ -744,6 +747,7 @@ export default function App() {
 
   // Subscribe to storage changes & Firebase Firestore real-time sync (Web & PWA continuous auto-sync)
   useEffect(() => {
+    getClientIpAddress().catch(() => {});
     // 0. Auto-reconcile any client balances that drifted from initialDebt + subsequent operations
     const initiallyReconciled = storageService.reconcileClientsWithInitialDebt();
     const initialAssignRes = storageService.ensureDefaultClientAgentAssignments();
@@ -1683,25 +1687,74 @@ export default function App() {
   // Handle Create Daily Plan (Agent selects clients with notes and optional custom date - works offline & online)
   const handleConfirmPlan = (selections: PlanSelectionItem[], planDate?: string) => {
     const currentUsername = user?.username || 'agentp1';
-    const newItems = storageService.createDailyPlan(currentUsername, selections, planDate);
+    const deviceMeta = getClientDeviceMetaSync();
+    const newItems = storageService.createDailyPlan(currentUsername, selections, planDate, deviceMeta);
     setDailyPlans([...storageService.getActive24hPlans()]);
     newItems.forEach((item) => syncPlanToFirestore(item));
     const dateLabel = planDate ? formatDateDMY(planDate) : 'Bugungi';
+    const firstUpdatedChange = newItems.map((n) => n.changeHistory?.[0]).find(Boolean);
     addSystemLog({
       userId: currentUsername,
-      userRole: 'agent',
+      userRole: user?.role || 'agent',
       actionType: 'reja_tuzish',
       actionTitle: `${dateLabel} kunlik reja tuzildi (${newItems.length} ta mijoz)`,
       details: `Sana: ${dateLabel}. Rejaga kiritilgan mijozlar: ${newItems.map((n) => n.clientName).join(', ')}`,
+      metadata: {
+        planAuditEvent: true,
+        changeKind: 'plan_created',
+        wasClosed: Boolean(firstUpdatedChange?.wasClosed),
+        editContext: firstUpdatedChange?.editContext || 'open_plan',
+        planDate: planDate || (newItems[0] ? getPlanDateKey(newItems[0]) : undefined),
+        planIds: newItems.map((n) => n.id),
+        clientIds: newItems.map((n) => n.clientId),
+        clientNames: newItems.map((n) => n.clientName),
+      },
     });
     showToast(`${dateLabel} uchun ${newItems.length} ta mijoz rejalashtirildi.`);
   };
 
   // Handle Update Plan Note
   const handleUpdatePlanNote = (planItemId: string, note: string) => {
-    storageService.updateDailyPlanNote(planItemId, note);
+    const currentUsername = user?.username || 'adminc';
+    const deviceMeta = getClientDeviceMetaSync();
+    const prevPlan =
+      dailyPlans.find((p) => p.id === planItemId) ||
+      storageService.getDailyPlans().find((p) => p.id === planItemId);
+    const oldNote = (prevPlan?.planNote || '').trim();
+    const { wasClosed: noteWasClosed, editContext: noteEditContext } = resolvePlanEditContext(prevPlan);
+    storageService.updateDailyPlanNote(planItemId, note, currentUsername, deviceMeta);
     const updated = storageService.getDailyPlans().find((p) => p.id === planItemId);
-    if (updated) syncPlanToFirestore(updated);
+    if (updated) {
+      syncPlanToFirestore(updated);
+      if (oldNote !== note.trim()) {
+        addSystemLog({
+          userId: currentUsername,
+          userRole: user?.role || 'agent',
+          actionType: 'amal_bajarish',
+          actionTitle: `Reja izohi tahrirlandi (@${currentUsername}): ${updated.clientName}`,
+          details: `Mijoz: ${updated.clientName} (${getPlanDateKey(updated)}). Oldingi izoh: "${oldNote || "Yo'q"}" -> Yangi izoh: "${note.trim() || "Olib tashlandi"}".`,
+          metadata: {
+            planAuditEvent: true,
+            planId: updated.id,
+            clientId: updated.clientId,
+            clientName: updated.clientName,
+            planDate: getPlanDateKey(updated),
+            originalAuthor: updated.createdBy || updated.agentUsername,
+            changeKind: 'note_updated',
+            wasClosed: noteWasClosed,
+            editContext: noteEditContext,
+            summary: `Reja izohi o'zgartirildi`,
+            changes: [
+              {
+                field: 'Reja izohi',
+                before: oldNote || "Izoh yo'q",
+                after: note.trim() || "Izoh olib tashlandi",
+              },
+            ],
+          },
+        });
+      }
+    }
     setDailyPlans([...storageService.getActive24hPlans()]);
     showToast("Reja izohi yangilandi.");
   };
@@ -1855,20 +1908,38 @@ export default function App() {
     closeDate?: string
   ) => {
     const currentUsername = user?.username || 'agentp1';
+    const deviceMeta = getClientDeviceMetaSync();
     const targetPlan =
       dailyPlans.find((p) => p.id === planItemId) ||
       storageService.getDailyPlans().find((p) => p.id === planItemId);
+    const wasExecutedBefore = Boolean(
+      targetPlan &&
+        (targetPlan.lastExecutedAt ||
+          (targetPlan.actionsHistory && targetPlan.actionsHistory.length > 0) ||
+          (targetPlan.reopenHistory && targetPlan.reopenHistory.length > 0) ||
+          targetPlan.actionDone)
+    );
+    const { wasClosed: reportWasClosedBefore, editContext: reportEditContextBefore } =
+      resolvePlanEditContext(targetPlan);
     const result = storageService.executeDailyPlanItem(
       planItemId,
       currentUsername,
       report,
-      closeDate
+      closeDate,
+      deviceMeta
     );
     if (result.success) {
       if (closeAfterSave) {
         const autoCloseReason =
           report.reportNote?.trim() || "Hisobot topshirildi va amallar to'liq yakunlandi";
-        storageService.closeDailyPlanItem(planItemId, currentUsername, autoCloseReason, false, closeDate);
+        storageService.closeDailyPlanItem(
+          planItemId,
+          currentUsername,
+          autoCloseReason,
+          false,
+          closeDate,
+          deviceMeta
+        );
       }
 
       const freshPlans = storageService.getDailyPlans();
@@ -1908,14 +1979,28 @@ export default function App() {
         detailsText += ` Reja bir vaqtning o'zida yakunlanib yopildi.`;
       }
 
+      const latestChange = updatedPlan?.changeHistory?.[0];
       addSystemLog({
         userId: currentUsername,
-        userRole: 'agent',
+        userRole: user?.role || 'agent',
         actionType: closeAfterSave ? 'reja_yopish' : 'amal_bajarish',
         actionTitle: closeAfterSave
-          ? `Hisobot topshirildi va reja yopildi (@${currentUsername} -> Tuzgan: @${targetPlan?.agentUsername || currentUsername})`
-          : `Mijoz amali bajarildi (@${currentUsername} -> Tuzgan: @${targetPlan?.agentUsername || currentUsername}): ${report.actionDone}`,
+          ? `Hisobot topshirildi va reja yopildi (@${currentUsername} -> Tuzgan: @${targetPlan?.createdBy || targetPlan?.agentUsername || currentUsername})`
+          : `Mijoz amali bajarildi (@${currentUsername} -> Tuzgan: @${targetPlan?.createdBy || targetPlan?.agentUsername || currentUsername}): ${report.actionDone}`,
         details: detailsText,
+        metadata: {
+          planAuditEvent: true,
+          planId: updatedPlan?.id || planItemId,
+          clientId: updatedPlan?.clientId || targetPlan?.clientId,
+          clientName: updatedPlan?.clientName || targetPlan?.clientName,
+          planDate: updatedPlan ? getPlanDateKey(updatedPlan) : undefined,
+          originalAuthor: updatedPlan?.createdBy || targetPlan?.createdBy || targetPlan?.agentUsername,
+          changeKind: wasExecutedBefore ? 'report_updated' : 'report_executed',
+          wasClosed: reportWasClosedBefore,
+          editContext: latestChange?.editContext || reportEditContextBefore,
+          summary: latestChange?.summary || detailsText,
+          changes: latestChange?.changes || [],
+        },
       });
 
       showToast(
@@ -1943,6 +2028,12 @@ export default function App() {
     closeDate?: string
   ) => {
     const currentUsername = user?.username || 'agentp1';
+    const deviceMeta = getClientDeviceMetaSync();
+    const prevPlanForProd =
+      dailyPlans.find((p) => p.id === planItemId) ||
+      storageService.getDailyPlans().find((p) => p.id === planItemId);
+    const { wasClosed: prodWasClosedBefore, editContext: prodEditContextBefore } =
+      resolvePlanEditContext(prevPlanForProd);
     const totalSalesUsd = data.productsDelivered.reduce(
       (sum, p) => sum + (p.totalPrice ?? p.quantity * p.unitPrice),
       0
@@ -1962,7 +2053,8 @@ export default function App() {
         deliveryPayment: resolvedDeliveryPayment,
         reportNote: data.reportNote,
       },
-      closeDate
+      closeDate,
+      deviceMeta
     );
     if (result.success) {
       if (closeAfterSave && result.plan) {
@@ -1976,7 +2068,8 @@ export default function App() {
           currentUsername,
           autoCloseReason,
           undefined,
-          closeDate
+          closeDate,
+          deviceMeta
         );
       }
 
@@ -2008,6 +2101,7 @@ export default function App() {
         resolvedDeliveryPayment.paymentLabel ||
         resolvedDeliveryPayment.paymentType ||
         "Nasiya";
+      const latestProdChange = finalPlan?.changeHistory?.[0];
 
       addSystemLog({
         userId: currentUsername,
@@ -2018,6 +2112,20 @@ export default function App() {
             ? `Sotilgan mahsulotlar va to'lov turi tahrirlandi (@${currentUsername})`
             : `Sotilgan mahsulotlar bekor qilinib omborga qaytarildi (@${currentUsername})`,
         details: `Mijoz: ${result.client?.name || finalPlan?.clientName || ''}. Holat: ${prodSummary}. To'lov shakli: ${payLabel}.`,
+        metadata: {
+          planAuditEvent: true,
+          planId: finalPlan?.id || planItemId,
+          clientId: finalPlan?.clientId || result.client?.id,
+          clientName: result.client?.name || finalPlan?.clientName,
+          planDate: finalPlan ? getPlanDateKey(finalPlan) : undefined,
+          originalAuthor: finalPlan?.createdBy || finalPlan?.agentUsername,
+          changeKind: 'products_updated',
+          wasClosed: prodWasClosedBefore,
+          editContext: result.plan?.changeHistory?.[0]?.editContext || prodEditContextBefore,
+          summary: latestProdChange?.summary || `Sotilgan mahsulotlar tahrirlandi`,
+          changes: latestProdChange?.changes || [],
+          reason: data.reportNote?.trim() || undefined,
+        },
       });
 
       showToast(
@@ -2045,11 +2153,18 @@ export default function App() {
     closeDate?: string
   ) => {
     const currentUsername = user?.username || 'agentp1';
+    const deviceMeta = getClientDeviceMetaSync();
+    const prevPlanForFin =
+      dailyPlans.find((p) => p.id === planItemId) ||
+      storageService.getDailyPlans().find((p) => p.id === planItemId);
+    const { wasClosed: finWasClosedBefore, editContext: finEditContextBefore } =
+      resolvePlanEditContext(prevPlanForFin);
     const result = storageService.updateFinancialActionOnPlanItem(
       planItemId,
       currentUsername,
       data,
-      closeDate
+      closeDate,
+      deviceMeta
     );
     if (result.success) {
       if (closeAfterSave && result.plan) {
@@ -2063,7 +2178,8 @@ export default function App() {
           currentUsername,
           autoCloseReason,
           undefined,
-          closeDate
+          closeDate,
+          deviceMeta
         );
       }
 
@@ -2082,6 +2198,7 @@ export default function App() {
         if (freshClient) syncClientToFirestore(freshClient);
       }
 
+      const latestFinChange = finalPlan?.changeHistory?.[0];
       addSystemLog({
         userId: currentUsername,
         userRole: user?.role || 'agent',
@@ -2095,6 +2212,20 @@ export default function App() {
             ? `Yangilangan to'lov: ${data.financialAction.amount.toLocaleString('uz-UZ')} USD (${data.financialAction.methodLabel}).`
             : "To'lov bekor qilindi (0 USD) va mijoz balansi oldingi holatiga qaytarildi."
         }`,
+        metadata: {
+          planAuditEvent: true,
+          planId: finalPlan?.id || planItemId,
+          clientId: finalPlan?.clientId || result.client?.id,
+          clientName: result.client?.name || finalPlan?.clientName,
+          planDate: finalPlan ? getPlanDateKey(finalPlan) : undefined,
+          originalAuthor: finalPlan?.createdBy || finalPlan?.agentUsername,
+          changeKind: 'financial_updated',
+          wasClosed: finWasClosedBefore,
+          editContext: result.plan?.changeHistory?.[0]?.editContext || finEditContextBefore,
+          summary: latestFinChange?.summary || `Moliyaviy to'lov tahrirlandi`,
+          changes: latestFinChange?.changes || [],
+          reason: data.reportNote?.trim() || undefined,
+        },
       });
 
       showToast(
@@ -2132,6 +2263,12 @@ export default function App() {
     closeDate?: string
   ) => {
     const currentUsername = user?.username || 'agentp1';
+    const deviceMeta = getClientDeviceMetaSync();
+    const prevPlanForClose =
+      dailyPlans.find((p) => p.id === planItemId) ||
+      storageService.getDailyPlans().find((p) => p.id === planItemId);
+    const { wasClosed: closeWasClosedBefore, editContext: closeEditContextBefore } =
+      resolvePlanEditContext(prevPlanForClose);
     const reason =
       closeReason?.trim() ||
       (closedWithoutActionOverride ? 'Bajarilmasdan yopildi' : 'Amallar yakunlandi');
@@ -2140,7 +2277,8 @@ export default function App() {
       currentUsername,
       reason,
       closedWithoutActionOverride,
-      closeDate
+      closeDate,
+      deviceMeta
     );
     if (success) {
       const freshPlans = storageService.getDailyPlans();
@@ -2160,9 +2298,10 @@ export default function App() {
       }
 
       const isUnperformed = Boolean(updatedPlan?.closedWithoutAction);
+      const latestCloseChange = updatedPlan?.changeHistory?.[0];
       addSystemLog({
         userId: currentUsername,
-        userRole: 'agent',
+        userRole: user?.role || 'agent',
         actionType: 'reja_yopish',
         actionTitle: isUnperformed
           ? `Mijoz rejasi bajarilmasdan yopildi`
@@ -2170,6 +2309,20 @@ export default function App() {
         details: `Reja ID: ${planItemId}. Mijoz: ${updatedPlan?.clientName || ''}. Holati: ${
           isUnperformed ? 'Bajarilmasdan yopilgan' : 'Bajarib yopilgan'
         }. Agent @${currentUsername} tomonidan yopildi. Yopilish sababi: ${reason}`,
+        metadata: {
+          planAuditEvent: true,
+          planId: updatedPlan?.id || planItemId,
+          clientId: updatedPlan?.clientId,
+          clientName: updatedPlan?.clientName,
+          planDate: updatedPlan ? getPlanDateKey(updatedPlan) : undefined,
+          originalAuthor: updatedPlan?.createdBy || updatedPlan?.agentUsername,
+          changeKind: 'closed',
+          wasClosed: closeWasClosedBefore,
+          editContext: latestCloseChange?.editContext || closeEditContextBefore,
+          summary: latestCloseChange?.summary || `Reja yopildi (${reason})`,
+          changes: latestCloseChange?.changes || [],
+          reason,
+        },
       });
       showToast(
         isUnperformed
@@ -2184,10 +2337,12 @@ export default function App() {
   // Reopen closed plan item(s) with mandatory reason (reason visible only to Admin)
   const handleReopenPlanItems = async (planItemIds: string[], reopenReason: string) => {
     const currentUsername = user?.username || 'agentc1';
+    const deviceMeta = getClientDeviceMetaSync();
     const reopenedItems = storageService.reopenDailyPlanItems(
       planItemIds,
       currentUsername,
-      reopenReason
+      reopenReason,
+      deviceMeta
     );
     if (reopenedItems.length > 0) {
       // 1. Darhol lokal React holatini va localStorage'ni faol rejalarga yangilaymiz
@@ -2206,17 +2361,35 @@ export default function App() {
       }
 
       const clientNames = reopenedItems.map((p) => p.clientName).join(', ');
-      addSystemLog({
-        userId: currentUsername,
-        userRole: user?.role || 'agent',
-        actionType: 'reja_tuzish',
-        actionTitle: `Yopilgan mijoz reja(lari) qayta ochildi (${reopenedItems.length} ta)`,
-        details: `Mijozlar: ${clientNames}. Qayta ochish izohi: ${reopenReason}`,
+      reopenedItems.forEach((rp) => {
+        addSystemLog({
+          userId: currentUsername,
+          userRole: user?.role || 'agent',
+          actionType: 'reja_tuzish',
+          actionTitle: `Yopilgan mijoz rejasi qayta ochildi: ${rp.clientName}`,
+          details: `Mijoz: ${rp.clientName} (${getPlanDateKey(rp)}). Asl qo'shgan: @${rp.createdBy || rp.agentUsername}. Qayta ochgan: @${currentUsername}. Qayta ochish izohi: ${reopenReason}`,
+          metadata: {
+            planAuditEvent: true,
+            planId: rp.id,
+            clientId: rp.clientId,
+            clientName: rp.clientName,
+            planDate: getPlanDateKey(rp),
+            originalAuthor: rp.createdBy || rp.agentUsername,
+            changeKind: 'reopened',
+            wasClosed: true,
+            editContext: 'reopened_after_close',
+            summary: `Yopilgan reja qayta ochildi`,
+            changes: rp.changeHistory?.[0]?.changes || [
+              { field: 'Reja holati', before: 'Yopilgan', after: 'Qayta ochildi' },
+            ],
+            reason: reopenReason,
+          },
+        });
       });
       showToast(
         reopenedItems.length === 1
           ? `"${reopenedItems[0].clientName}" rejasi qayta ochildi!`
-          : `${reopenedItems.length} ta mijoz rejasi qayta ochildi!`
+          : `${reopenedItems.length} ta mijoz rejasi qayta ochildi (${clientNames})!`
       );
     }
   };
@@ -2232,13 +2405,50 @@ export default function App() {
       setDailyPlans(storageService.getActive24hPlans());
       setClients(storageService.getClients());
 
-      const clientNames = result.removedPlans.map((p) => p.clientName).join(', ');
-      addSystemLog({
-        userId: currentUsername,
-        userRole: user?.role || 'agent',
-        actionType: 'reja_ochirish',
-        actionTitle: `Rejadagi mijoz(lar) olib tashlandi (${result.removedPlans.length} ta)`,
-        details: `Mijozlar: ${clientNames}. Olib tashlash izohi: ${reason}`,
+      result.removedPlans.forEach((rp) => {
+        const beforeParts: string[] = [
+          `Holat: ${rp.status}`,
+          `Reja amali: ${rp.actionDone || rp.plannedAction || '-'}`,
+        ];
+        if (rp.planNote) beforeParts.push(`Izoh: ${rp.planNote}`);
+        if (rp.financialAction && rp.financialAction.amount > 0) {
+          beforeParts.push(`To'lov: ${rp.financialAction.amount} USD (${rp.financialAction.methodLabel})`);
+        }
+        if (rp.productsDelivered && rp.productsDelivered.length > 0) {
+          beforeParts.push(
+            `Mahsulot: ${rp.productsDelivered.map((p) => `${p.name} (${p.quantity} ${p.unit})`).join(', ')}`
+          );
+        }
+        const { wasClosed: remWasClosed, editContext: remEditContext } = resolvePlanEditContext(rp);
+        addSystemLog({
+          userId: currentUsername,
+          userRole: user?.role || 'agent',
+          actionType: 'reja_ochirish',
+          actionTitle: `Rejadagi mijoz olib tashlandi: ${rp.clientName}`,
+          details: `Mijoz: ${rp.clientName} (${getPlanDateKey(rp)}). Asl qo'shgan: @${rp.createdBy || rp.agentUsername}. Olib tashlagan: @${currentUsername}. Sabab: ${reason}`,
+          metadata: {
+            planAuditEvent: true,
+            planId: rp.id,
+            clientId: rp.clientId,
+            clientName: rp.clientName,
+            clientPhone: rp.clientPhone,
+            planDate: getPlanDateKey(rp),
+            createdAt: rp.createdAt,
+            originalAuthor: rp.createdBy || rp.agentUsername,
+            changeKind: 'removed',
+            wasClosed: remWasClosed,
+            editContext: remEditContext,
+            summary: `Mijoz kunlik rejadan olib tashlandi`,
+            changes: [
+              {
+                field: 'Rejadagi mijoz',
+                before: beforeParts.join(' • '),
+                after: `Rejadan olib tashlandi`,
+              },
+            ],
+            reason,
+          },
+        });
       });
       showToast(
         result.removedPlans.length === 1
@@ -3485,6 +3695,7 @@ export default function App() {
                     warehouseProducts={warehouseProducts}
                     clients={clients}
                     dailyPlans={dailyPlans}
+                    systemLogs={systemLogs}
                     onDeleteWarehouseProduct={handleDeleteWarehouseProduct}
                     userRole={user.role}
                   />

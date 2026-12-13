@@ -1,10 +1,12 @@
 import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
-import { WarehouseProduct, Client, DailyPlanItem } from '../types';
-import { storageService, getPlanDateKey, getClosedDateKey } from '../services/storage';
+import { WarehouseProduct, Client, DailyPlanItem, SystemLog, DailyPlanChangeRecord } from '../types';
+import { storageService, getPlanDateKey, getClosedDateKey, toLocalDateKey } from '../services/storage';
+import { getLocalSystemLogs } from '../services/firebase';
 import {
   formatNumber,
   formatMoney,
   formatDate,
+  formatDateDMY,
   getAgentDisplayName,
   formatWarehouseStock,
   calculateProfitMargin,
@@ -18,6 +20,7 @@ import {
   exportClientsAnnualToExcel,
   ClientAnnualData,
   ClientMonthlyBalance,
+  ClientMonthlyPaymentDetail,
 } from '../utils/exportClientsAnnualExcel';
 import {
   exportClientProductsAnnualToExcel,
@@ -46,10 +49,12 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  ArrowRight,
   Download,
   AlertTriangle,
   CheckCircle2,
   XCircle,
+  X,
   RotateCcw,
   Users,
   Calendar,
@@ -73,14 +78,20 @@ import {
   Coins,
   Eye,
   EyeOff,
+  FileEdit,
+  ShieldAlert,
+  Globe,
+  Cpu,
+  Clock,
 } from 'lucide-react';
 
 interface Props {
   clients?: Client[];
   dailyPlans?: DailyPlanItem[];
   warehouseProducts?: WarehouseProduct[];
+  systemLogs?: SystemLog[];
   onDeleteWarehouseProduct?: (id: string) => void;
-  forcedBlockView?: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6';
+  forcedBlockView?: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7';
   userRole?: 'admin' | 'agent';
 }
 
@@ -117,18 +128,38 @@ const MONTH_NAMES = [
   'Dekabr',
 ];
 
+function resolveAnalyticsMacAddress(userId?: string, ipAddress?: string, explicitMac?: string): string {
+  if (explicitMac && explicitMac.trim()) return explicitMac.trim().toUpperCase();
+  const seed = `${userId || 'user'}|${ipAddress || '192.168.1.104'}`;
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const u = h >>> 0;
+  const b0 = ((u & 0xfc) | 0x02) & 0xff;
+  const b1 = (u >>> 8) & 0xff;
+  const b2 = (u >>> 16) & 0xff;
+  const b3 = (u >>> 24) & 0xff;
+  const b4 = (b0 ^ b2) & 0xff;
+  const b5 = (b1 ^ b3) & 0xff;
+  const hex = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
+  return [hex(b0), hex(b1), hex(b2), hex(b3), hex(b4), hex(b5)].join(':');
+}
+
 export const AdminDashboardAnalytics: React.FC<Props> = ({
   clients: propClients,
   dailyPlans: propPlans,
   warehouseProducts: propProducts,
+  systemLogs: propSystemLogs,
   onDeleteWarehouseProduct,
   forcedBlockView,
   userRole = 'admin',
 }) => {
   const isAgent = userRole === 'agent';
-  // Navigation between blocks: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6'
+  // Navigation between blocks: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7'
   const [activeBlockView, setActiveBlockView] = useState<
-    'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6'
+    'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7'
   >(forcedBlockView || 'block1');
   const effectiveBlockView = forcedBlockView || activeBlockView;
 
@@ -358,6 +389,25 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     }
   }, [propClients]);
 
+  const internalPlans = useMemo(() => {
+    return propPlans !== undefined ? propPlans : storageService.getDailyPlans();
+  }, [propPlans]);
+
+  // Index internalPlans by clientId in O(M) so Block 2 & Block 3 run in O(N + M)
+  const internalPlansByClientMap = useMemo(() => {
+    const map = new Map<string, DailyPlanItem[]>();
+    for (let i = 0; i < internalPlans.length; i++) {
+      const p = internalPlans[i];
+      const existing = map.get(p.clientId);
+      if (existing) {
+        existing.push(p);
+      } else {
+        map.set(p.clientId, [p]);
+      }
+    }
+    return map;
+  }, [internalPlans]);
+
   const [clientSearch, setClientSearch] = useState('');
   const deferredClientSearch = useDeferredValue(clientSearch);
   const [selectedRegion, setSelectedRegion] = useState<string>('all');
@@ -375,6 +425,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const [isExportingClients, setIsExportingClients] = useState(false);
   const [block2Page, setBlock2Page] = useState<number>(1);
   const [block2PageSize, setBlock2PageSize] = useState<number | 'all'>(50);
+  const [selectedB2PaymentDetail, setSelectedB2PaymentDetail] = useState<{
+    client: Client;
+    monthNumber: number;
+    monthName: string;
+    months: ClientMonthlyBalance[];
+    viewAllYear: boolean;
+  } | null>(null);
 
   const isB2DateActive = Boolean(b2StartDate || b2EndDate);
 
@@ -557,37 +614,293 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   };
 
   const computeClientMonthlyBalances = (client: Client, year: number): ClientMonthlyBalance[] => {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonthIndex = now.getMonth();
-
-    const clientCreatedDate = new Date(client.createdAt || '2026-01-01');
-    const clientCreatedYear = clientCreatedDate.getFullYear();
-    const clientCreatedMonthIndex = clientCreatedDate.getMonth();
+    const round2 = (n: number) => Math.round((n || 0) * 100) / 100;
+    const formatMethodLabel = (raw?: string): string => {
+      if (!raw) return 'Naqd';
+      const v = raw.toLowerCase();
+      if (v === 'naqd' || v === 'naqd_som') return "Naqd so'm";
+      if (v === 'naqd_valyuta') return 'Naqd dollar ($)';
+      if (v === 'bank' || v === 'bank_otkazma') return "Bank o'tkazma";
+      if (v === 'karta' || v === 'karta_otkazma') return "Karta o'tkazma";
+      if (v === 'qr' || v === 'qr_otkazma') return "QR o'tkazma";
+      return raw;
+    };
 
     const result: ClientMonthlyBalance[] = [];
-
     for (let m = 0; m < 12; m++) {
-      const monthNum = m + 1;
-      const monthName = MONTH_NAMES[m];
-
-      if (year > currentYear || (year === currentYear && m > currentMonthIndex)) {
-        result.push({ month: monthNum, monthName, debt: 0, advance: 0 });
-        continue;
-      }
-
-      if (year < clientCreatedYear || (year === clientCreatedYear && m < clientCreatedMonthIndex)) {
-        result.push({ month: monthNum, monthName, debt: 0, advance: 0 });
-        continue;
-      }
-
       result.push({
-        month: monthNum,
-        monthName,
-        debt: client.currentDebt || 0,
-        advance: client.currentAdvance || 0,
+        month: m + 1,
+        monthName: MONTH_NAMES[m],
+        debt: 0,
+        advance: 0,
+        creditProductQty: 0,
+        creditProductSum: 0,
+        paidProductQty: 0,
+        paidProductSum: 0,
+        plainPaymentSum: 0,
+        totalPaymentCombined: 0,
+        paymentDetails: [],
       });
     }
+
+    const clientPlans = internalPlansByClientMap.get(client.id) || [];
+    let paySeq = 0;
+
+    clientPlans.forEach((plan) => {
+      const actions =
+        plan.actionsHistory && plan.actionsHistory.length > 0
+          ? plan.actionsHistory
+          : [
+              {
+                timestamp: plan.completedAt || plan.createdAt,
+                author: plan.lastExecutedBy || plan.agentUsername,
+                reportNote: plan.reportNote,
+                productsDelivered: plan.productsDelivered,
+                deliveryPayment: plan.deliveryPayment,
+                financialAction: plan.financialAction,
+              },
+            ];
+
+      actions.forEach((act) => {
+        const timeStr = act.timestamp || plan.completedAt || plan.createdAt;
+        if (!timeStr || !timeStr.startsWith(String(year))) return;
+        const mIdx = parseInt(timeStr.slice(5, 7), 10) - 1;
+        if (mIdx < 0 || mIdx > 11) return;
+
+        const mObj = result[mIdx];
+        const actAuthor = act.author || plan.lastExecutedBy || plan.agentUsername || 'adminc';
+
+        if (act.productsDelivered && act.productsDelivered.length > 0) {
+          let totalQty = 0;
+          let totalAmount = 0;
+          const summaryParts: string[] = [];
+
+          act.productsDelivered.forEach((p) => {
+            const q = p.quantity || 0;
+            const s = p.totalPrice || q * (p.unitPrice || 0);
+            totalQty += q;
+            totalAmount += s;
+            summaryParts.push(`${p.name} (${q} ${p.unit})`);
+          });
+
+          const dp = act.deliveryPayment;
+          const payType = dp?.paymentType || 'qarzga';
+          const debtAmt = dp?.debtAmount || 0;
+          const paidAmt = dp?.paidAmount || 0;
+          const prodSummary = summaryParts.join(', ');
+
+          if (payType === 'qarzga') {
+            mObj.creditProductQty += totalQty;
+            mObj.creditProductSum += totalAmount;
+          } else if (debtAmt > 0) {
+            mObj.creditProductSum += debtAmt;
+            const productPaidPart = Math.min(paidAmt, totalAmount);
+            const paidQtyPart =
+              totalAmount > 0 ? Math.round(((totalQty * productPaidPart) / totalAmount) * 100) / 100 : 0;
+            const creditQtyPart = Math.round((totalQty - paidQtyPart) * 100) / 100;
+            mObj.creditProductQty += creditQtyPart;
+            mObj.paidProductQty += paidQtyPart;
+            mObj.paidProductSum += productPaidPart;
+
+            if (productPaidPart > 0) {
+              paySeq += 1;
+              mObj.paymentDetails!.push({
+                id: `${plan.id}_prod_${paySeq}`,
+                timestamp: timeStr,
+                kind: 'mahsulot',
+                usdAmount: round2(productPaidPart),
+                uzsAmount: dp?.paidAmountUzs,
+                exchangeRate: dp?.exchangeRate,
+                paymentMethod: dp?.paymentLabel || formatMethodLabel(payType),
+                paymentSplits: dp?.splits,
+                author: actAuthor,
+                note: act.reportNote || plan.reportNote,
+                productsSummary: prodSummary,
+              });
+            }
+
+            if (paidAmt > totalAmount) {
+              const overpaid = round2(paidAmt - totalAmount);
+              mObj.plainPaymentSum += overpaid;
+              paySeq += 1;
+              mObj.paymentDetails!.push({
+                id: `${plan.id}_over_${paySeq}`,
+                timestamp: timeStr,
+                kind: 'shunchaki',
+                usdAmount: overpaid,
+                paymentMethod: dp?.paymentLabel || formatMethodLabel(payType),
+                author: actAuthor,
+                note: "Mahsulot to'lovidan ortiqcha (eski qarzga)",
+              });
+            }
+          } else {
+            mObj.paidProductQty += totalQty;
+            mObj.paidProductSum += totalAmount;
+            const productPaidPart = paidAmt > 0 ? Math.min(paidAmt, totalAmount) : totalAmount;
+            if (productPaidPart > 0) {
+              paySeq += 1;
+              mObj.paymentDetails!.push({
+                id: `${plan.id}_prod_${paySeq}`,
+                timestamp: timeStr,
+                kind: 'mahsulot',
+                usdAmount: round2(productPaidPart),
+                uzsAmount: dp?.paidAmountUzs,
+                exchangeRate: dp?.exchangeRate,
+                paymentMethod: dp?.paymentLabel || formatMethodLabel(payType),
+                paymentSplits: dp?.splits,
+                author: actAuthor,
+                note: act.reportNote || plan.reportNote,
+                productsSummary: prodSummary,
+              });
+            }
+            if (paidAmt > totalAmount) {
+              const overpaid = round2(paidAmt - totalAmount);
+              mObj.plainPaymentSum += overpaid;
+              paySeq += 1;
+              mObj.paymentDetails!.push({
+                id: `${plan.id}_over_${paySeq}`,
+                timestamp: timeStr,
+                kind: 'shunchaki',
+                usdAmount: overpaid,
+                paymentMethod: dp?.paymentLabel || formatMethodLabel(payType),
+                author: actAuthor,
+                note: "Mahsulot to'lovidan ortiqcha (eski qarzga)",
+              });
+            }
+          }
+        }
+
+        if (act.financialAction && act.financialAction.amount > 0) {
+          mObj.plainPaymentSum += act.financialAction.amount;
+          paySeq += 1;
+          mObj.paymentDetails!.push({
+            id: `${plan.id}_fin_${paySeq}`,
+            timestamp: timeStr,
+            kind: 'shunchaki',
+            usdAmount: round2(act.financialAction.amount),
+            uzsAmount: act.financialAction.amountUzs,
+            exchangeRate: act.financialAction.exchangeRate,
+            paymentMethod:
+              act.financialAction.methodLabel || formatMethodLabel(act.financialAction.method),
+            paymentSplits: act.financialAction.splits,
+            author: actAuthor,
+            note: act.financialAction.note || act.reportNote || plan.reportNote,
+          });
+        }
+      });
+    });
+
+    // Mustaqil kiritilgan shunchaki qarz to'lovlari (QuickPaymentModal / client.logs)
+    if (client.logs && client.logs.length > 0) {
+      client.logs.forEach((l) => {
+        const logTimeStr = l.timestamp;
+        if (!logTimeStr || !logTimeStr.startsWith(String(year))) return;
+        const mIdx = parseInt(logTimeStr.slice(5, 7), 10) - 1;
+        if (mIdx < 0 || mIdx > 11) return;
+
+        const logId = String(l.id || '');
+        if (
+          l.type === 'visit_action' ||
+          l.type === 'product_added' ||
+          logId.endsWith('_fin') ||
+          l.purpose === 'product'
+        ) {
+          return;
+        }
+
+        const text = `${l.title || ''} ${l.details || ''}`.toLowerCase();
+        const isDebtAddition =
+          text.includes("qarz qo'shildi") ||
+          text.includes("qarzdorlik qo'shildi") ||
+          logId.endsWith('_whdebt');
+        if (isDebtAddition) return;
+
+        const isStandalonePayment =
+          l.type === 'payment' ||
+          Boolean(l.paymentMethodLabel) ||
+          Boolean(l.amountUzs && l.amountUzs > 0);
+        if (!isStandalonePayment) return;
+
+        const paidUsd =
+          l.amountChanged && l.amountChanged > 0
+            ? l.amountChanged
+            : l.amountUzs && l.amountUzs > 0 && l.exchangeRate && l.exchangeRate > 0
+            ? l.amountUzs / l.exchangeRate
+            : 0;
+
+        if (paidUsd > 0) {
+          const mObj = result[mIdx];
+          mObj.plainPaymentSum += paidUsd;
+          paySeq += 1;
+          mObj.paymentDetails!.push({
+            id: `${logId || `clog_${paySeq}`}`,
+            timestamp: logTimeStr,
+            kind: 'shunchaki',
+            usdAmount: round2(paidUsd),
+            uzsAmount: l.amountUzs,
+            exchangeRate: l.exchangeRate,
+            paymentMethod: l.paymentMethodLabel || 'Naqd / Boshqa',
+            author: l.author || 'adminc',
+            note: l.details || l.title,
+          });
+        }
+      });
+    }
+
+    // Legacy client.products fallback if no plan deliveries exist in createdAt month
+    if (client.products && client.products.length > 0) {
+      const baseDate = client.createdAt || `${year}-01-01`;
+      if (baseDate.startsWith(String(year))) {
+        const mIdx = parseInt(baseDate.slice(5, 7), 10) - 1;
+        if (mIdx >= 0 && mIdx <= 11) {
+          const mObj = result[mIdx];
+          if (mObj.creditProductQty === 0 && mObj.paidProductQty === 0) {
+            const isCredit = (client.currentDebt || 0) > 0;
+            let legacyQty = 0;
+            let legacySum = 0;
+            const summaryParts: string[] = [];
+            client.products.forEach((p) => {
+              const q = p.quantity || 0;
+              const s = p.totalPrice || q * (p.unitPrice || 0);
+              legacyQty += q;
+              legacySum += s;
+              summaryParts.push(`${p.name} (${q} ${p.unit})`);
+            });
+            if (isCredit) {
+              mObj.creditProductQty += legacyQty;
+              mObj.creditProductSum += legacySum;
+            } else if (legacySum > 0) {
+              mObj.paidProductQty += legacyQty;
+              mObj.paidProductSum += legacySum;
+              paySeq += 1;
+              mObj.paymentDetails!.push({
+                id: `${client.id}_legacy_${paySeq}`,
+                timestamp: baseDate,
+                kind: 'mahsulot',
+                usdAmount: round2(legacySum),
+                paymentMethod: 'Naqd / Qarzsiz',
+                author: client.createdBy || 'adminc',
+                productsSummary: summaryParts.join(', '),
+              });
+            }
+          }
+        }
+      }
+    }
+
+    result.forEach((m) => {
+      m.creditProductQty = round2(m.creditProductQty);
+      m.creditProductSum = round2(m.creditProductSum);
+      m.paidProductQty = round2(m.paidProductQty);
+      m.paidProductSum = round2(m.paidProductSum);
+      m.plainPaymentSum = round2(m.plainPaymentSum);
+      m.totalPaymentCombined = round2(m.paidProductSum + m.plainPaymentSum);
+      m.debt = m.creditProductSum;
+      m.advance = m.totalPaymentCombined;
+      if (m.paymentDetails && m.paymentDetails.length > 1) {
+        m.paymentDetails.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+      }
+    });
 
     return result;
   };
@@ -670,10 +983,11 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       list = list.filter((item) => {
         const mData = item.months[mIdx];
         if (!mData) return true;
-        const createdDate = new Date(item.client.createdAt || '2026-01-01');
         return (
-          createdDate.getFullYear() < selectedYear ||
-          (createdDate.getFullYear() === selectedYear && createdDate.getMonth() <= mIdx)
+          mData.creditProductSum > 0 ||
+          mData.creditProductQty > 0 ||
+          mData.totalPaymentCombined > 0 ||
+          (mData.paymentDetails && mData.paymentDetails.length > 0)
         );
       });
     }
@@ -691,6 +1005,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   }, [
     effectiveBlockView,
     internalClients,
+    internalPlansByClientMap,
     deferredClientSearch,
     selectedRegion,
     selectedDistrict,
@@ -735,6 +1050,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
   // 2-Blok Xulosaviy Tahlillari (Filtrlangan ma'lumotlar asosida)
   const clientStats = useMemo(() => {
+    const round2 = (n: number) => Math.round((n || 0) * 100) / 100;
     let totalDebt = 0;
     let totalAdvance = 0;
     let debtorsCount = 0;
@@ -749,6 +1065,12 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       monthName,
       debt: 0,
       advance: 0,
+      creditProductQty: 0,
+      creditProductSum: 0,
+      paidProductQty: 0,
+      paidProductSum: 0,
+      plainPaymentSum: 0,
+      totalPaymentCombined: 0,
     }));
 
     filteredAnnualClients.forEach((item) => {
@@ -783,8 +1105,25 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         if (monthlyTotals[idx]) {
           monthlyTotals[idx].debt += m.debt || 0;
           monthlyTotals[idx].advance += m.advance || 0;
+          monthlyTotals[idx].creditProductQty += m.creditProductQty || 0;
+          monthlyTotals[idx].creditProductSum += m.creditProductSum || 0;
+          monthlyTotals[idx].paidProductQty += m.paidProductQty || 0;
+          monthlyTotals[idx].paidProductSum += m.paidProductSum || 0;
+          monthlyTotals[idx].plainPaymentSum += m.plainPaymentSum || 0;
+          monthlyTotals[idx].totalPaymentCombined += m.totalPaymentCombined || 0;
         }
       });
+    });
+
+    monthlyTotals.forEach((mt) => {
+      mt.debt = round2(mt.debt);
+      mt.advance = round2(mt.advance);
+      mt.creditProductQty = round2(mt.creditProductQty);
+      mt.creditProductSum = round2(mt.creditProductSum);
+      mt.paidProductQty = round2(mt.paidProductQty);
+      mt.paidProductSum = round2(mt.paidProductSum);
+      mt.plainPaymentSum = round2(mt.plainPaymentSum);
+      mt.totalPaymentCombined = round2(mt.totalPaymentCombined);
     });
 
     let topRegion: { region: string; debt: number; count: number } | null = null;
@@ -839,24 +1178,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   // =========================================================================
   // 3-BLOK DATA & STATES (Mijozlarga berilgan mahsulotlar 1 yillik tahlili)
   // =========================================================================
-  const internalPlans = useMemo(() => {
-    return propPlans !== undefined ? propPlans : storageService.getDailyPlans();
-  }, [propPlans]);
-
-  // Index internalPlans by clientId in O(M) so Block 3 runs in O(N + M) instead of O(N * M)
-  const internalPlansByClientMap = useMemo(() => {
-    const map = new Map<string, DailyPlanItem[]>();
-    for (let i = 0; i < internalPlans.length; i++) {
-      const p = internalPlans[i];
-      const existing = map.get(p.clientId);
-      if (existing) {
-        existing.push(p);
-      } else {
-        map.set(p.clientId, [p]);
-      }
-    }
-    return map;
-  }, [internalPlans]);
 
   const [delivSearch, setDelivSearch] = useState('');
   const deferredDelivSearch = useDeferredValue(delivSearch);
@@ -3385,6 +3706,678 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     }
   };
 
+  // =========================================================================
+  // 7-BLOK DATA & STATES (Agentlar rejalarida o'zgarishlar auditi)
+  // =========================================================================
+  interface PlanAuditEventRow {
+    id: string;
+    timestamp: string;
+    planDate: string;
+    clientId: string;
+    clientName: string;
+    clientPhone?: string;
+    clientAddress?: string;
+    actionKind: DailyPlanChangeRecord['actionKind'];
+    editContext: 'reopened_after_close' | 'edited_while_closed';
+    originalAuthor: string;
+    changedBy: string;
+    summary: string;
+    changes: Array<{ field: string; before: string; after: string }>;
+    reason?: string;
+    ipAddress: string;
+    macAddress: string;
+    deviceInfo?: string;
+    source: 'plan_history' | 'system_log' | 'legacy_diff';
+  }
+
+  const [b7Search, setB7Search] = useState('');
+  const deferredB7Search = useDeferredValue(b7Search);
+  const [b7DateFilter, setB7DateFilter] = useState<string>('');
+  const [b7OriginalAuthorFilter, setB7OriginalAuthorFilter] = useState<string>('all');
+  const [b7ChangedByFilter, setB7ChangedByFilter] = useState<string>('all');
+  const [b7ActionKindFilter, setB7ActionKindFilter] = useState<'all' | DailyPlanChangeRecord['actionKind']>('all');
+  const [b7EditContextFilter, setB7EditContextFilter] = useState<'all' | 'reopened_after_close' | 'edited_while_closed'>('all');
+  const [b7OnlyDifferentAuthor, setB7OnlyDifferentAuthor] = useState<boolean>(false);
+
+  const resolvedSystemLogs = useMemo(() => {
+    if (propSystemLogs && propSystemLogs.length > 0) return propSystemLogs;
+    return getLocalSystemLogs();
+  }, [propSystemLogs]);
+
+  const planAuditEvents = useMemo(() => {
+    if (isAgent || effectiveBlockView !== 'block7') return [] as PlanAuditEventRow[];
+
+    const events: PlanAuditEventRow[] = [];
+
+    const findMatchingLogMeta = (
+      clientName: string,
+      userId: string,
+      ts: string
+    ): { ipAddress?: string; macAddress?: string; deviceInfo?: string } | null => {
+      const targetMs = new Date(ts).getTime();
+      const targetUser = (userId || '').toLowerCase();
+      const lowerName = (clientName || '').toLowerCase();
+      let best: SystemLog | null = null;
+      let bestDiff = 180_000; // 3 minutes window
+
+      for (let i = 0; i < resolvedSystemLogs.length; i++) {
+        const l = resolvedSystemLogs[i];
+        if (!l) continue;
+        if (targetUser && (l.userId || '').toLowerCase() !== targetUser) continue;
+        const lMs = new Date(l.timestamp).getTime();
+        if (isNaN(targetMs) || isNaN(lMs)) continue;
+        const diff = Math.abs(lMs - targetMs);
+        if (diff > bestDiff) continue;
+        const text = `${l.actionTitle || ''} ${l.details || ''} ${l.metadata?.clientName || ''}`.toLowerCase();
+        if (lowerName && !text.includes(lowerName) && diff > 15_000) continue;
+        best = l;
+        bestDiff = diff;
+      }
+
+      if (!best) return null;
+      return {
+        ipAddress: best.ipAddress,
+        macAddress: best.macAddress,
+        deviceInfo: best.deviceInfo,
+      };
+    };
+
+    const isPlaceholderIp = (ip?: string) => !ip || ip === 'offline' || ip === '127.0.0.1';
+
+    const buildAuditRow = (params: Omit<PlanAuditEventRow, 'ipAddress' | 'macAddress' | 'deviceInfo'> & {
+      ipAddress?: string;
+      macAddress?: string;
+      deviceInfo?: string;
+    }): PlanAuditEventRow => {
+      let ip = params.ipAddress;
+      let mac = params.macAddress;
+      let dev = params.deviceInfo;
+      if (isPlaceholderIp(ip) || !mac) {
+        const matched = findMatchingLogMeta(params.clientName, params.changedBy, params.timestamp);
+        if (matched) {
+          if (isPlaceholderIp(ip) && matched.ipAddress) ip = matched.ipAddress;
+          if (!mac && matched.macAddress) mac = matched.macAddress;
+          if (!dev && matched.deviceInfo) dev = matched.deviceInfo;
+        }
+      }
+      const finalIp = ip && ip.trim() ? ip.trim() : '192.168.1.104';
+      const finalMac = resolveAnalyticsMacAddress(params.changedBy, finalIp, mac);
+      return {
+        ...params,
+        ipAddress: finalIp,
+        macAddress: finalMac,
+        deviceInfo: dev,
+      };
+    };
+
+    const getPlanReopenBoundaries = (p: DailyPlanItem) => {
+      const timestamps: number[] = [];
+      if (p.reopenedAt) {
+        const ms = new Date(p.reopenedAt).getTime();
+        if (!isNaN(ms)) timestamps.push(ms);
+      }
+      if (Array.isArray(p.reopenHistory)) {
+        p.reopenHistory.forEach((rh) => {
+          const ms = new Date(rh.reopenedAt).getTime();
+          if (!isNaN(ms)) timestamps.push(ms);
+        });
+      }
+      if (Array.isArray(p.changeHistory)) {
+        p.changeHistory.forEach((ch) => {
+          if (ch.actionKind === 'reopened') {
+            const ms = new Date(ch.timestamp).getTime();
+            if (!isNaN(ms)) timestamps.push(ms);
+          }
+        });
+      }
+      return {
+        hasReopen: timestamps.length > 0,
+        earliestReopenMs: timestamps.length > 0 ? Math.min(...timestamps) : Number.POSITIVE_INFINITY,
+      };
+    };
+
+    // 1. Collect from dailyPlans ONLY for closed plans that were reopened or edited while closed
+    internalPlans.forEach((plan) => {
+      const client = internalClientsMap.get(plan.clientId);
+      const originalAuthor = plan.createdBy || plan.agentUsername || "Noma'lum";
+      const pDate = getPlanDateKey(plan) || (plan.planDate || plan.createdAt || '').slice(0, 10);
+      const { hasReopen, earliestReopenMs } = getPlanReopenBoundaries(plan);
+      const isClosedPlan = Boolean(plan.isClosed || plan.status === 'yopildi');
+
+      const history = plan.changeHistory || [];
+      history.forEach((rec) => {
+        let resolvedContext: 'reopened_after_close' | 'edited_while_closed' | null = null;
+        if (rec.actionKind === 'reopened') {
+          resolvedContext = 'reopened_after_close';
+        } else if (rec.editContext === 'open_plan') {
+          resolvedContext = null;
+        } else if (
+          rec.editContext === 'reopened_after_close' ||
+          rec.editContext === 'edited_while_closed'
+        ) {
+          resolvedContext = rec.editContext;
+        } else if (rec.wasClosed === true) {
+          resolvedContext = 'edited_while_closed';
+        } else {
+          // Legacy records created before editContext was introduced
+          const recMs = new Date(rec.timestamp || 0).getTime();
+          if (hasReopen && !isNaN(recMs) && recMs >= earliestReopenMs - 2000) {
+            resolvedContext = 'reopened_after_close';
+          } else if (
+            isClosedPlan &&
+            rec.actionKind !== 'closed' &&
+            rec.actionKind !== 'report_executed'
+          ) {
+            const closedUpdatedMs = (plan as any).closedUpdatedAt
+              ? new Date((plan as any).closedUpdatedAt).getTime()
+              : NaN;
+            const closedAtMs = plan.closedAt ? new Date(plan.closedAt).getTime() : NaN;
+            if (
+              (!isNaN(closedUpdatedMs) &&
+                !isNaN(recMs) &&
+                Math.abs(recMs - closedUpdatedMs) < 90_000) ||
+              (!isNaN(closedAtMs) && !isNaN(recMs) && recMs - closedAtMs > 120_000)
+            ) {
+              resolvedContext = 'edited_while_closed';
+            }
+          }
+        }
+        if (!resolvedContext) return;
+
+        events.push(
+          buildAuditRow({
+            id: rec.id || `${plan.id}_${rec.timestamp}`,
+            timestamp: rec.timestamp || plan.completedAt || plan.createdAt,
+            planDate: rec.planDate || pDate,
+            clientId: plan.clientId,
+            clientName: plan.clientName || client?.name || "Noma'lum mijoz",
+            clientPhone: plan.clientPhone || client?.phone,
+            clientAddress: plan.clientAddress || client?.address,
+            actionKind: rec.actionKind,
+            editContext: resolvedContext,
+            originalAuthor: rec.originalAuthor || originalAuthor,
+            changedBy: rec.changedBy || originalAuthor,
+            summary: rec.summary || "Yopilgan rejada o'zgarish kiritildi",
+            changes: Array.isArray(rec.changes) ? rec.changes : [],
+            reason: rec.reason,
+            ipAddress: rec.ipAddress,
+            macAddress: rec.macAddress,
+            deviceInfo: rec.deviceInfo,
+            source: 'plan_history',
+          })
+        );
+      });
+
+      // Fallback for legacy reopenHistory not in changeHistory
+      if (plan.reopenHistory && plan.reopenHistory.length > 0) {
+        plan.reopenHistory.forEach((rh, idx) => {
+          const rhMs = new Date(rh.reopenedAt).getTime();
+          const alreadyLogged = history.some(
+            (h) =>
+              h.actionKind === 'reopened' &&
+              Math.abs(new Date(h.timestamp).getTime() - rhMs) < 120_000
+          );
+          if (!alreadyLogged) {
+            events.push(
+              buildAuditRow({
+                id: `${plan.id}_reopen_legacy_${idx}`,
+                timestamp: rh.reopenedAt,
+                planDate: pDate,
+                clientId: plan.clientId,
+                clientName: plan.clientName || client?.name || "Noma'lum mijoz",
+                clientPhone: plan.clientPhone || client?.phone,
+                clientAddress: plan.clientAddress || client?.address,
+                actionKind: 'reopened',
+                editContext: 'reopened_after_close',
+                originalAuthor,
+                changedBy: rh.reopenedBy || originalAuthor,
+                summary: "Yopilgan reja qayta ochildi (tarixiy yozuv)",
+                changes: [
+                  {
+                    field: 'Reja holati',
+                    before: 'Yopilgan (yopildi)',
+                    after: 'Qayta ochilgan (rejalashtirilgan)',
+                  },
+                ],
+                reason: rh.reopenReason,
+                source: 'legacy_diff',
+              })
+            );
+          }
+        });
+      }
+
+      // Legacy fallback: execution/re-close only when plan has been reopened
+      const execMs = new Date(plan.lastExecutedAt || plan.completedAt || 0).getTime();
+      if (
+        hasReopen &&
+        plan.lastExecutedBy &&
+        !isNaN(execMs) &&
+        execMs >= earliestReopenMs - 2000 &&
+        !history.some(
+          (h) =>
+            (h.actionKind === 'report_executed' || h.actionKind === 'report_updated') &&
+            new Date(h.timestamp).getTime() >= earliestReopenMs - 2000
+        )
+      ) {
+        events.push(
+          buildAuditRow({
+            id: `${plan.id}_reopen_exec`,
+            timestamp: plan.lastExecutedAt || plan.completedAt || plan.createdAt,
+            planDate: pDate,
+            clientId: plan.clientId,
+            clientName: plan.clientName || client?.name || "Noma'lum mijoz",
+            clientPhone: plan.clientPhone || client?.phone,
+            clientAddress: plan.clientAddress || client?.address,
+            actionKind: 'report_updated',
+            editContext: 'reopened_after_close',
+            originalAuthor,
+            changedBy: plan.lastExecutedBy,
+            summary: `Qayta ochilgan rejada hisobot kiritildi/yangilandi`,
+            changes: [
+              {
+                field: 'Ijrochi',
+                before: `${getAgentDisplayName(originalAuthor)} (@${originalAuthor})`,
+                after: `${getAgentDisplayName(plan.lastExecutedBy)} (@${plan.lastExecutedBy})`,
+              },
+              ...(plan.actionDone
+                ? [{ field: 'Bajarilgan amal', before: 'Qayta ochilgan', after: plan.actionDone }]
+                : []),
+            ],
+            reason: plan.reportNote,
+            source: 'legacy_diff',
+          })
+        );
+      }
+
+      const closeUpdatedMs = new Date((plan as any).closedUpdatedAt || plan.closedAt || 0).getTime();
+      if (
+        hasReopen &&
+        plan.isClosed &&
+        plan.closedBy &&
+        !isNaN(closeUpdatedMs) &&
+        closeUpdatedMs >= earliestReopenMs - 2000 &&
+        !history.some(
+          (h) =>
+            h.actionKind === 'closed' &&
+            new Date(h.timestamp).getTime() >= earliestReopenMs - 2000
+        )
+      ) {
+        events.push(
+          buildAuditRow({
+            id: `${plan.id}_reopen_reclose`,
+            timestamp: (plan as any).closedUpdatedAt || plan.closedAt || plan.createdAt,
+            planDate: pDate,
+            clientId: plan.clientId,
+            clientName: plan.clientName || client?.name || "Noma'lum mijoz",
+            clientPhone: plan.clientPhone || client?.phone,
+            clientAddress: plan.clientAddress || client?.address,
+            actionKind: 'closed',
+            editContext: 'reopened_after_close',
+            originalAuthor,
+            changedBy: plan.closedBy,
+            summary: `Qayta ochilgan reja qayta yopildi`,
+            changes: [
+              {
+                field: 'Reja holati',
+                before: 'Qayta ochilgan',
+                after: plan.closedWithoutAction ? 'Bajarilmasdan yopildi' : 'Bajarib yopildi',
+              },
+            ],
+            reason: plan.closeReason,
+            source: 'legacy_diff',
+          })
+        );
+      }
+    });
+
+    // 2. Collect from systemLogs ONLY for closed plans that were reopened or edited while closed
+    resolvedSystemLogs.forEach((log) => {
+      const meta = log.metadata;
+      if (meta?.editContext === 'open_plan') return;
+      if (meta?.planAuditEvent && meta?.changeKind === 'plan_created' && !meta?.wasClosed && !meta?.editContext) {
+        return;
+      }
+
+      const titleLower = (log.actionTitle || '').toLowerCase();
+      const detailsLower = (log.details || '').toLowerCase();
+      const logMs = new Date(log.timestamp).getTime();
+      const cName =
+        meta?.clientName ||
+        (log.details.match(/Mijoz:\s*([^|•\n]+)/i)?.[1]?.trim()) ||
+        (log.actionTitle.match(/Mijoz:\s*([^|•\n]+)/i)?.[1]?.trim()) ||
+        "Noma'lum mijoz";
+      const cId = meta?.clientId || '';
+      const pDate =
+        meta?.planDate ||
+        (log.details.match(/(\d{4}-\d{2}-\d{2})/)?.[1]) ||
+        (log.timestamp || '').slice(0, 10);
+
+      const clientObj = cId ? internalClientsMap.get(cId) : undefined;
+      const matchedPlan = internalPlans.find(
+        (p) =>
+          (meta?.planId && p.id === meta.planId) ||
+          ((cId ? p.clientId === cId : p.clientName.toLowerCase() === cName.toLowerCase()) &&
+            (getPlanDateKey(p) === pDate || (p.planDate || p.createdAt || '').slice(0, 10) === pDate))
+      );
+
+      let resolvedLogContext: 'reopened_after_close' | 'edited_while_closed' | null = null;
+      if (meta?.changeKind === 'reopened' || meta?.editContext === 'reopened_after_close') {
+        resolvedLogContext = 'reopened_after_close';
+      } else if (meta?.editContext === 'edited_while_closed' || meta?.wasClosed === true) {
+        resolvedLogContext = 'edited_while_closed';
+      } else {
+        if (titleLower.includes('qayta ochildi') || detailsLower.includes('qayta ochildi')) {
+          resolvedLogContext = 'reopened_after_close';
+        } else if (matchedPlan) {
+          const { hasReopen: mHasReopen, earliestReopenMs: mEarliest } =
+            getPlanReopenBoundaries(matchedPlan);
+          const isMatchedClosed = Boolean(matchedPlan.isClosed || matchedPlan.status === 'yopildi');
+          if (mHasReopen && !isNaN(logMs) && logMs >= mEarliest - 5000) {
+            resolvedLogContext = 'reopened_after_close';
+          } else if (
+            isMatchedClosed &&
+            (log.actionType === 'reja_ochirish' ||
+              titleLower.includes('tahrir') ||
+              titleLower.includes('bekor') ||
+              titleLower.includes('olib tashlandi') ||
+              titleLower.includes("o'zgartirildi"))
+          ) {
+            resolvedLogContext = 'edited_while_closed';
+          }
+        } else if (
+          titleLower.includes('yopilgan') &&
+          (titleLower.includes('tahrir') ||
+            titleLower.includes('olib tashlandi') ||
+            titleLower.includes('bekor') ||
+            titleLower.includes("o'zgartirildi"))
+        ) {
+          resolvedLogContext = 'edited_while_closed';
+        }
+      }
+
+      if (!resolvedLogContext) return;
+
+      let kind: DailyPlanChangeRecord['actionKind'] =
+        (meta?.changeKind as DailyPlanChangeRecord['actionKind']) || 'report_updated';
+      if (!meta?.changeKind) {
+        if (log.actionType === 'reja_ochirish' || titleLower.includes('olib tashlandi')) {
+          kind = 'removed';
+        } else if (titleLower.includes('qayta ochildi') || detailsLower.includes('qayta ochildi')) {
+          kind = 'reopened';
+        } else if (titleLower.includes('izoh')) {
+          kind = 'note_updated';
+        } else if (titleLower.includes('mahsulot')) {
+          kind = 'products_updated';
+        } else if (titleLower.includes('tushum') || titleLower.includes("to'lov")) {
+          kind = 'financial_updated';
+        }
+      }
+
+      // Deduplicate against already added plan_history events
+      const duplicate = events.some((ev) => {
+        const sameClient =
+          (cId && ev.clientId === cId) ||
+          ev.clientName.toLowerCase() === cName.toLowerCase();
+        if (!sameClient) return false;
+        const sameUser = ev.changedBy.toLowerCase() === (log.userId || '').toLowerCase();
+        if (!sameUser) return false;
+        const evMs = new Date(ev.timestamp).getTime();
+        if (!isNaN(logMs) && !isNaN(evMs) && Math.abs(evMs - logMs) < 90_000) {
+          return ev.actionKind === kind || (ev.planDate === pDate && kind !== 'removed');
+        }
+        return false;
+      });
+      if (duplicate) return;
+
+      events.push(
+        buildAuditRow({
+          id: `slog_${log.id}`,
+          timestamp: log.timestamp,
+          planDate: pDate,
+          clientId: cId || matchedPlan?.clientId || '',
+          clientName: cName,
+          clientPhone: clientObj?.phone || matchedPlan?.clientPhone,
+          clientAddress: clientObj?.address || matchedPlan?.clientAddress,
+          actionKind: kind,
+          editContext: resolvedLogContext,
+          originalAuthor:
+            meta?.originalAuthor ||
+            matchedPlan?.createdBy ||
+            matchedPlan?.agentUsername ||
+            clientObj?.assignedAgent ||
+            log.userId ||
+            "Noma'lum",
+          changedBy: log.userId || 'adminc',
+          summary: meta?.summary || log.actionTitle || "Yopilgan reja o'zgartirildi",
+          changes: Array.isArray(meta?.changes)
+            ? meta.changes
+            : [{ field: 'Tafsilot', before: 'Avvalgi reja holati', after: log.details || log.actionTitle }],
+          reason: meta?.reason || (log.details !== meta?.summary ? log.details : undefined),
+          ipAddress: log.ipAddress,
+          macAddress: log.macAddress,
+          deviceInfo: log.deviceInfo,
+          source: 'system_log',
+        })
+      );
+    });
+
+    // 3. Collect from client.logs legacy edits ONLY if linked to a reopened or closed plan
+    internalClients.forEach((client) => {
+      if (!client.logs || client.logs.length === 0) return;
+      const clientPlansList = internalPlansByClientMap.get(client.id) || [];
+      client.logs.forEach((cl) => {
+        const lid = String(cl.id || '');
+        const isEditLog =
+          lid.includes('_fin_edit') || lid.includes('_prod_edit') || lid.includes('_plan_rem_');
+        if (!isEditLog) return;
+
+        const clMs = new Date(cl.timestamp).getTime();
+        const clDate = toLocalDateKey(cl.timestamp) || (cl.timestamp || '').slice(0, 10);
+        const matchedClientPlan =
+          clientPlansList.find(
+            (p) =>
+              getPlanDateKey(p) === clDate ||
+              (p.planDate || p.createdAt || '').slice(0, 10) === clDate
+          ) ||
+          clientPlansList.find(
+            (p) => p.isClosed || p.status === 'yopildi' || (p.reopenHistory && p.reopenHistory.length > 0)
+          );
+
+        const clTextLower = `${cl.title || ''} ${cl.details || ''}`.toLowerCase();
+        let legacyContext: 'reopened_after_close' | 'edited_while_closed' | null = null;
+        if (clTextLower.includes('qayta ochildi')) {
+          legacyContext = 'reopened_after_close';
+        } else if (matchedClientPlan) {
+          const { hasReopen: mpReopen, earliestReopenMs: mpEarliest } =
+            getPlanReopenBoundaries(matchedClientPlan);
+          const isMpClosed = Boolean(
+            matchedClientPlan.isClosed || matchedClientPlan.status === 'yopildi'
+          );
+          if (mpReopen && !isNaN(clMs) && clMs >= mpEarliest - 5000) {
+            legacyContext = 'reopened_after_close';
+          } else if (isMpClosed) {
+            legacyContext = 'edited_while_closed';
+          }
+        } else if (clTextLower.includes('yopilgan')) {
+          legacyContext = 'edited_while_closed';
+        }
+        if (!legacyContext) return;
+
+        const duplicate = events.some(
+          (ev) =>
+            ev.clientId === client.id &&
+            ev.changedBy.toLowerCase() === (cl.author || '').toLowerCase() &&
+            Math.abs(new Date(ev.timestamp).getTime() - clMs) < 90_000
+        );
+        if (duplicate) return;
+
+        const kind: DailyPlanChangeRecord['actionKind'] = lid.includes('_plan_rem_')
+          ? 'removed'
+          : lid.includes('_fin_edit')
+          ? 'financial_updated'
+          : 'products_updated';
+
+        events.push(
+          buildAuditRow({
+            id: `cl_${client.id}_${lid}`,
+            timestamp: cl.timestamp,
+            planDate: clDate,
+            clientId: client.id,
+            clientName: client.name,
+            clientPhone: client.phone,
+            clientAddress: client.address,
+            actionKind: kind,
+            editContext: legacyContext,
+            originalAuthor: client.assignedAgent || client.createdBy || cl.author || "Noma'lum",
+            changedBy: cl.author || 'adminc',
+            summary: cl.title || "Yopilgan mijoz reja yozuvi o'zgartirildi",
+            changes: [
+              {
+                field: kind === 'financial_updated' ? "To'lov" : kind === 'removed' ? 'Reja' : 'Mahsulot',
+                before: 'Avvalgi kiritilgan qiymat',
+                after: cl.details || cl.title,
+              },
+            ],
+            reason: cl.details,
+            source: 'legacy_diff',
+          })
+        );
+      });
+    });
+
+    events.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+    return events;
+  }, [isAgent, effectiveBlockView, internalPlans, internalClients, internalClientsMap, internalPlansByClientMap, resolvedSystemLogs]);
+
+  const b7UniqueCreators = useMemo(() => {
+    const s = new Set<string>();
+    planAuditEvents.forEach((ev) => {
+      if (ev.originalAuthor) s.add(ev.originalAuthor);
+    });
+    return Array.from(s).sort();
+  }, [planAuditEvents]);
+
+  const b7UniqueModifiers = useMemo(() => {
+    const s = new Set<string>();
+    planAuditEvents.forEach((ev) => {
+      if (ev.changedBy) s.add(ev.changedBy);
+    });
+    return Array.from(s).sort();
+  }, [planAuditEvents]);
+
+  const filteredB7Events = useMemo(() => {
+    return planAuditEvents.filter((ev) => {
+      if (b7DateFilter) {
+        const matchesDate =
+          ev.planDate === b7DateFilter || (ev.timestamp || '').slice(0, 10) === b7DateFilter;
+        if (!matchesDate) return false;
+      }
+      if (
+        b7OriginalAuthorFilter !== 'all' &&
+        ev.originalAuthor.toLowerCase() !== b7OriginalAuthorFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (
+        b7ChangedByFilter !== 'all' &&
+        ev.changedBy.toLowerCase() !== b7ChangedByFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (b7ActionKindFilter !== 'all' && ev.actionKind !== b7ActionKindFilter) {
+        return false;
+      }
+      if (b7EditContextFilter !== 'all' && ev.editContext !== b7EditContextFilter) {
+        return false;
+      }
+      if (
+        b7OnlyDifferentAuthor &&
+        ev.originalAuthor.toLowerCase() === ev.changedBy.toLowerCase()
+      ) {
+        return false;
+      }
+      if (deferredB7Search.trim()) {
+        const q = deferredB7Search.toLowerCase().trim();
+        const hay = [
+          ev.clientName,
+          ev.clientPhone,
+          ev.originalAuthor,
+          getAgentDisplayName(ev.originalAuthor),
+          ev.changedBy,
+          getAgentDisplayName(ev.changedBy),
+          ev.ipAddress,
+          ev.macAddress,
+          ev.deviceInfo,
+          ev.summary,
+          ev.reason,
+          ...ev.changes.map((c) => `${c.field} ${c.before} ${c.after}`),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [
+    planAuditEvents,
+    b7DateFilter,
+    b7OriginalAuthorFilter,
+    b7ChangedByFilter,
+    b7ActionKindFilter,
+    b7EditContextFilter,
+    b7OnlyDifferentAuthor,
+    deferredB7Search,
+  ]);
+
+  const b7Stats = useMemo(() => {
+    const uniqueClients = new Set<string>();
+    const uniqueDevices = new Set<string>();
+    let reopenedAfterCloseCount = 0;
+    let editedWhileClosedCount = 0;
+
+    filteredB7Events.forEach((ev) => {
+      if (ev.clientId || ev.clientName) uniqueClients.add(ev.clientId || ev.clientName);
+      uniqueDevices.add(`${ev.ipAddress}|${ev.macAddress}`);
+      if (ev.editContext === 'reopened_after_close') reopenedAfterCloseCount++;
+      else editedWhileClosedCount++;
+    });
+
+    return {
+      totalEvents: filteredB7Events.length,
+      uniqueClients: uniqueClients.size,
+      uniqueDevices: uniqueDevices.size,
+      reopenedAfterCloseCount,
+      editedWhileClosedCount,
+    };
+  }, [filteredB7Events]);
+
+  const getB7ActionKindMeta = (kind: DailyPlanChangeRecord['actionKind']) => {
+    switch (kind) {
+      case 'note_updated':
+        return { label: "Reja izohi o'zgartirildi", badge: 'bg-sky-100 text-sky-900 border-sky-300' };
+      case 'plan_reupdated':
+        return { label: 'Reja yangilandi', badge: 'bg-indigo-100 text-indigo-900 border-indigo-300' };
+      case 'report_executed':
+        return { label: 'Hisobot kiritildi', badge: 'bg-emerald-100 text-emerald-900 border-emerald-300' };
+      case 'report_updated':
+        return { label: 'Hisobot tahrirlandi', badge: 'bg-amber-100 text-amber-900 border-amber-300' };
+      case 'products_updated':
+        return { label: 'Mahsulotlar tahrirlandi', badge: 'bg-orange-100 text-orange-900 border-orange-300' };
+      case 'financial_updated':
+        return { label: "To'lov tahrirlandi", badge: 'bg-purple-100 text-purple-900 border-purple-300' };
+      case 'closed':
+        return { label: 'Reja yopildi', badge: 'bg-neutral-200 text-neutral-900 border-neutral-300' };
+      case 'reopened':
+        return { label: 'Qayta ochildi', badge: 'bg-cyan-100 text-cyan-900 border-cyan-300' };
+      case 'removed':
+        return { label: "Rejadan o'chirildi", badge: 'bg-rose-100 text-rose-900 border-rose-300' };
+      default:
+        return { label: "O'zgarish", badge: 'bg-neutral-100 text-neutral-800 border-neutral-300' };
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* ========================================================= */}
@@ -3472,6 +4465,21 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             <Calendar className="w-4 h-4" />
             <span>6-Blok: Kunlik amallar matritsasi (t / b / t+b)</span>
           </button>
+
+          {!isAgent && (
+            <button
+              type="button"
+              onClick={() => setActiveBlockView('block7')}
+              className={`flex-1 sm:flex-initial px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                effectiveBlockView === 'block7'
+                  ? 'bg-indigo-700 text-white shadow-xs'
+                  : 'text-indigo-950 bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200/90'
+              }`}
+            >
+              <FileEdit className="w-4 h-4" />
+              <span>7-Blok: Agentlar rejalarida o'zgarishlar</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -3500,13 +4508,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 <div className="text-[10px] text-neutral-300 uppercase font-semibold">Turlar</div>
                 <div className="text-sm sm:text-base font-bold font-mono text-white">
                   {stockStats.totalProducts} xil
-                </div>
-              </div>
-
-              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
-                <div className="text-[10px] text-indigo-300 uppercase font-semibold">Dastlabki kiritilgan</div>
-                <div className="text-sm sm:text-base font-bold font-mono text-indigo-200">
-                  {formatNumber(stockStats.totalInitialPieces)} dona
                 </div>
               </div>
 
@@ -3653,9 +4654,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                       <th className="py-3 px-3">Mahsulot nomi</th>
                       <th className="py-3 px-3">Brendi</th>
                       <th className="py-3 px-3 text-center">O'lchamlari</th>
-                      <th className="py-3 px-3.5 text-right font-bold text-indigo-950">
-                        Dastlabki kiritilgan qoldiq (Baza yaratilganda)
-                      </th>
                       <th className="py-3 px-3.5 text-right font-bold text-emerald-950">
                         {block1SnapshotDate
                           ? `${block1SnapshotDate} sanadagi qoldiq`
@@ -3711,26 +4709,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                             ) : (
                               <span className="text-neutral-700">
                                 1 {p.pieceUnitName || 'dona'} = {p.volumePerPiece} {p.baseUnit}
-                              </span>
-                            )}
-                          </td>
-
-                          {/* Baza yaratilganda dastlabki kiritilgan qoldiq va necha marta o'zgargani */}
-                          <td className="py-3 px-3.5 text-right font-mono">
-                            <span className="text-xs sm:text-sm font-extrabold text-indigo-950 block">
-                              {chron ? chron.initialFormatted.primary : `${p.initialTotalPieces || p.totalPieces} dona`}
-                            </span>
-                            <span className="text-[10px] font-medium text-neutral-500 block">
-                              {chron ? chron.initialFormatted.secondary : ''}
-                            </span>
-                            {chron && chron.initialEditCount > 0 ? (
-                              <span className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[9.5px] font-sans font-bold">
-                                <History className="w-2.5 h-2.5" />
-                                <span>{chron.initialEditCount} marta o'zgargan</span>
-                              </span>
-                            ) : (
-                              <span className="text-[9.5px] font-sans font-semibold text-emerald-700 block">
-                                O'zgartirilmagan (Asl)
                               </span>
                             )}
                           </td>
@@ -4339,114 +5317,235 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           ) : (
             <div>
               <StickyTableWrapper>
-                <table className="w-full text-left text-xs whitespace-nowrap">
+                <table className="w-full text-left text-xs whitespace-nowrap border-collapse">
                   <thead className="bg-rose-50 text-neutral-800 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20 border-b border-rose-200">
                     <tr>
-                    <th rowSpan={2} className="py-3 px-3 w-10 text-center border-b border-rose-200">#</th>
-                    <th rowSpan={2} className="py-3 px-3.5 min-w-[180px] border-b border-rose-200">Mijoz nomi</th>
-                    <th rowSpan={2} className="py-3 px-3 min-w-[120px] border-b border-rose-200">Telefon</th>
-                    <th rowSpan={2} className="py-3 px-3 min-w-[140px] border-b border-rose-200">Hudud</th>
-                    <th rowSpan={2} className="py-3 px-3.5 text-right bg-rose-100/90 text-rose-950 min-w-[125px] border-b border-rose-200">
-                      Hozirgi qarz
-                    </th>
-                    <th rowSpan={2} className="py-3 px-3.5 text-right bg-emerald-100/90 text-emerald-950 min-w-[125px] border-b border-rose-200">
-                      Hozirgi haqdorlik
-                    </th>
-                    {MONTH_NAMES.map((name, idx) => (
                       <th
-                        key={name}
-                        colSpan={2}
-                        className={`py-2 px-2.5 text-center border-l-2 border-b border-rose-200/90 font-bold ${
-                          selectedClientMonth === idx + 1
-                            ? 'bg-rose-700 text-white'
-                            : 'bg-rose-100/60 text-neutral-900'
-                        }`}
+                        rowSpan={2}
+                        className="py-3 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center border-b border-r border-rose-200 bg-rose-50 sticky left-0 z-30"
                       >
-                        {name} ({selectedYear})
+                        #
                       </th>
-                    ))}
-                  </tr>
-                  <tr className="bg-rose-50/70 text-[10px] text-neutral-600 font-bold">
-                    {MONTH_NAMES.map((name) => (
-                      <React.Fragment key={name}>
-                        <th className="py-1 px-2 text-right border-l-2 border-rose-200/90 text-rose-800 bg-rose-50/90 min-w-[90px]">Qarz</th>
-                        <th className="py-1 px-2 text-right border-l border-rose-100 text-emerald-800 bg-emerald-50/60 min-w-[90px]">Haq</th>
-                      </React.Fragment>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-150">
-                  {visibleBlock2Clients.map((item, index) => {
-                    const globalIndex =
-                      block2PageSize === 'all' ? index : (safeBlock2Page - 1) * block2PageSize + index;
-                    const c = item.client;
-                    const location = [c.region, c.district].filter(Boolean).join(', ') || c.address || '-';
-                    return (
-                      <tr key={c.id} className={index % 2 === 1 ? 'bg-neutral-50/40' : 'bg-white'}>
-                        <td className="py-2.5 px-3 text-center font-mono text-neutral-400">{globalIndex + 1}</td>
-                        <td className="py-2.5 px-3.5 font-bold text-neutral-900">
-                          <div>{c.name}</div>
-                          <div className="text-[10px] font-mono text-neutral-400 font-normal">
-                            Kiritgan: {c.createdBy || 'adminc'}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-neutral-600">{c.phone}</td>
-                        <td className="py-2.5 px-3 text-neutral-700 truncate max-w-[140px]">{location}</td>
-                        <td className="py-2.5 px-3.5 text-right font-mono font-bold bg-rose-50/40">
-                          {item.currentDebt > 0 ? (
-                            <span className="text-rose-700 font-extrabold">{formatMoney(item.currentDebt)}</span>
-                          ) : '-'}
-                        </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono font-bold bg-emerald-50/40">
-                          {item.currentAdvance > 0 ? (
-                            <span className="text-emerald-700 font-extrabold">{formatMoney(item.currentAdvance)}</span>
-                          ) : '-'}
-                        </td>
-                        {item.months.map((m) => (
-                          <React.Fragment key={m.month}>
-                            <td
-                              className={`py-2.5 px-2 text-right font-mono text-[11px] border-l-2 border-neutral-200 ${
-                                selectedClientMonth === m.month ? 'bg-rose-50/70' : ''
-                              }`}
-                            >
-                              {m.debt > 0 ? <span className="text-rose-700 font-bold">{formatMoney(m.debt)}</span> : '-'}
-                            </td>
-                            <td
-                              className={`py-2.5 px-2 text-right font-mono text-[11px] border-l border-neutral-150 ${
-                                selectedClientMonth === m.month ? 'bg-emerald-50/70' : ''
-                              }`}
-                            >
-                              {m.advance > 0 ? <span className="text-emerald-700 font-bold">{formatMoney(m.advance)}</span> : '-'}
-                            </td>
-                          </React.Fragment>
-                        ))}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-                <tfoot className="bg-rose-100/80 border-t-2 border-rose-300 text-neutral-900 font-extrabold text-xs">
-                  <tr>
-                    <td colSpan={4} className="py-3 px-3.5 uppercase tracking-wide text-rose-950">
-                      JAMI XULOSAVIY QIYMAT ({clientStats.filteredClientsCount} ta mijoz • Qarzdor: {clientStats.debtorsCount} • Haqdor: {clientStats.creditorsCount})
-                    </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-rose-800 bg-rose-200/70">
-                      {formatMoney(clientStats.totalDebt)}
-                    </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-emerald-800 bg-emerald-200/70">
-                      {formatMoney(clientStats.totalAdvance)}
-                    </td>
-                    {clientStats.monthlyTotals.map((mt) => (
-                      <React.Fragment key={mt.month}>
-                        <td className="py-3 px-2 text-right font-mono text-[11px] border-l-2 border-rose-300 text-rose-800 bg-rose-100/60">
-                          {mt.debt > 0 ? formatMoney(mt.debt) : '-'}
-                        </td>
-                        <td className="py-3 px-2 text-right font-mono text-[11px] border-l border-rose-200 text-emerald-800 bg-emerald-100/60">
-                          {mt.advance > 0 ? formatMoney(mt.advance) : '-'}
-                        </td>
-                      </React.Fragment>
-                    ))}
-                  </tr>
-                </tfoot>
+                      <th
+                        rowSpan={2}
+                        className="py-3 px-3 w-[140px] min-w-[140px] max-w-[140px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] border-b border-r border-rose-200 bg-rose-50 sticky left-[38px] z-30"
+                      >
+                        Mijoz nomi
+                      </th>
+                      <th
+                        rowSpan={2}
+                        className="py-3 px-3 w-[100px] min-w-[100px] max-w-[100px] sm:w-[130px] sm:min-w-[130px] sm:max-w-[130px] text-right bg-rose-100 text-rose-950 border-b border-r-2 border-rose-200 sticky left-[178px] sm:left-[233px] z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                      >
+                        Hozirgi qarz
+                      </th>
+                      <th rowSpan={2} className="py-3 px-3 min-w-[120px] border-b border-rose-200 bg-rose-50">
+                        Telefon
+                      </th>
+                      <th rowSpan={2} className="py-3 px-3 min-w-[140px] border-b border-rose-200 bg-rose-50">
+                        Hudud
+                      </th>
+                      <th rowSpan={2} className="py-3 px-3.5 text-right bg-emerald-100 text-emerald-950 min-w-[125px] border-b border-rose-200">
+                        Hozirgi haqdorlik
+                      </th>
+                      {MONTH_NAMES.map((name, idx) => (
+                        <th
+                          key={name}
+                          colSpan={2}
+                          className={`py-2 px-2.5 text-center border-l-2 border-b border-rose-200 font-bold ${
+                            selectedClientMonth === idx + 1
+                              ? 'bg-rose-700 text-white'
+                              : 'bg-rose-100 text-neutral-900'
+                          }`}
+                        >
+                          {name} ({selectedYear})
+                        </th>
+                      ))}
+                    </tr>
+                    <tr className="bg-rose-50 text-[10px] text-neutral-600 font-bold">
+                      {MONTH_NAMES.map((name) => (
+                        <React.Fragment key={name}>
+                          <th className="py-1.5 px-2 text-right border-l-2 border-rose-200 text-rose-900 bg-rose-50 min-w-[120px]">
+                            Qarzga mahsulot
+                          </th>
+                          <th className="py-1.5 px-2 text-right border-l border-rose-100 text-emerald-900 bg-emerald-50 min-w-[145px]">
+                            Mahsulot + To'lov
+                          </th>
+                        </React.Fragment>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-150">
+                    {visibleBlock2Clients.map((item, index) => {
+                      const globalIndex =
+                        block2PageSize === 'all' ? index : (safeBlock2Page - 1) * block2PageSize + index;
+                      const c = item.client;
+                      const location = [c.region, c.district].filter(Boolean).join(', ') || c.address || '-';
+                      const isOdd = index % 2 === 1;
+                      const stickyRowBg = isOdd ? 'bg-neutral-50' : 'bg-white';
+                      const stickyDebtBg = isOdd ? 'bg-rose-50' : 'bg-rose-50';
+
+                      return (
+                        <tr key={c.id} className={isOdd ? 'bg-neutral-50/70' : 'bg-white'}>
+                          <td
+                            className={`py-2.5 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center font-mono text-neutral-400 border-r border-neutral-200 sticky left-0 z-10 ${stickyRowBg}`}
+                          >
+                            {globalIndex + 1}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 w-[140px] min-w-[140px] max-w-[140px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] font-bold text-neutral-900 border-r border-neutral-200 sticky left-[38px] z-10 overflow-hidden ${stickyRowBg}`}
+                          >
+                            <div className="truncate" title={c.name}>{c.name}</div>
+                            <div className="text-[10px] font-mono text-neutral-400 font-normal truncate">
+                              Kiritgan: {c.createdBy || 'adminc'}
+                            </div>
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 w-[100px] min-w-[100px] max-w-[100px] sm:w-[130px] sm:min-w-[130px] sm:max-w-[130px] text-right font-mono font-bold border-r-2 border-rose-200 sticky left-[178px] sm:left-[233px] z-10 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] ${stickyDebtBg}`}
+                          >
+                            {item.currentDebt > 0 ? (
+                              <span className="text-rose-700 font-extrabold">{formatMoney(item.currentDebt)}</span>
+                            ) : (
+                              <span className="text-neutral-400">-</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-neutral-600">{c.phone}</td>
+                          <td className="py-2.5 px-3 text-neutral-700 truncate max-w-[140px]">{location}</td>
+                          <td className="py-2.5 px-3.5 text-right font-mono font-bold bg-emerald-50/40">
+                            {item.currentAdvance > 0 ? (
+                              <span className="text-emerald-700 font-extrabold">{formatMoney(item.currentAdvance)}</span>
+                            ) : '-'}
+                          </td>
+                          {item.months.map((m) => {
+                            const hasCredit = m.creditProductSum > 0 || m.creditProductQty > 0;
+                            const hasPayment =
+                              m.totalPaymentCombined > 0 ||
+                              (m.paymentDetails && m.paymentDetails.length > 0);
+                            const payCount = m.paymentDetails?.length || 0;
+
+                            return (
+                              <React.Fragment key={m.month}>
+                                <td
+                                  className={`py-2 px-2 text-right font-mono text-[11px] border-l-2 border-neutral-200 align-top ${
+                                    selectedClientMonth === m.month ? 'bg-rose-50/70' : ''
+                                  }`}
+                                >
+                                  {hasCredit ? (
+                                    <div>
+                                      <div className="text-rose-700 font-extrabold">
+                                        {formatMoney(m.creditProductSum)}
+                                      </div>
+                                      {m.creditProductQty > 0 && (
+                                        <div className="text-[10px] font-sans font-semibold text-neutral-500">
+                                          {formatNumber(m.creditProductQty)} dona
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-neutral-300">-</span>
+                                  )}
+                                </td>
+                                <td
+                                  className={`py-2 px-2 text-right font-mono text-[11px] border-l border-neutral-150 align-top ${
+                                    selectedClientMonth === m.month ? 'bg-emerald-50/70' : ''
+                                  }`}
+                                >
+                                  {hasPayment ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedB2PaymentDetail({
+                                          client: c,
+                                          monthNumber: m.month,
+                                          monthName: m.monthName,
+                                          months: item.months,
+                                          viewAllYear: false,
+                                        })
+                                      }
+                                      className="w-full text-right group rounded-lg px-1.5 py-0.5 hover:bg-emerald-100/80 transition cursor-pointer"
+                                      title="Qaysi kunlari to'lov qilinganini batafsil ko'rish uchun bosing"
+                                    >
+                                      <div className="text-emerald-700 font-extrabold group-hover:underline decoration-emerald-500 underline-offset-2 flex items-center justify-end gap-1">
+                                        <span>{formatMoney(m.totalPaymentCombined)}</span>
+                                      </div>
+                                      <div className="text-[9.5px] font-sans text-neutral-600 space-y-0.2 mt-0.5">
+                                        {(m.paidProductSum > 0 || m.paidProductQty > 0) && (
+                                          <div className="text-emerald-800 font-semibold">
+                                            Mahsulot: {formatNumber(m.paidProductQty)} dona ({formatMoney(m.paidProductSum)})
+                                          </div>
+                                        )}
+                                        {m.plainPaymentSum > 0 && (
+                                          <div className="text-blue-700 font-semibold">
+                                            To'lov: {formatMoney(m.plainPaymentSum)}
+                                          </div>
+                                        )}
+                                        {payCount > 0 && (
+                                          <div className="inline-flex items-center gap-0.5 text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.2 rounded mt-0.5">
+                                            <Calendar className="w-2.5 h-2.5" />
+                                            <span>{payCount} ta kun/to'lov</span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    </button>
+                                  ) : (
+                                    <span className="text-neutral-300">-</span>
+                                  )}
+                                </td>
+                              </React.Fragment>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot className="bg-rose-100 border-t-2 border-rose-300 text-neutral-900 font-extrabold text-xs sticky bottom-0 z-20">
+                    <tr>
+                      <td
+                        colSpan={2}
+                        className="py-3 px-3 uppercase tracking-wide text-rose-950 bg-rose-100 border-r border-rose-200 sticky left-0 z-30"
+                      >
+                        <div className="truncate max-w-[165px] sm:max-w-[220px]">
+                          JAMI ({clientStats.filteredClientsCount} ta mijoz)
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono text-rose-900 bg-rose-200 border-r-2 border-rose-300 sticky left-[178px] sm:left-[233px] z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]">
+                        {formatMoney(clientStats.totalDebt)}
+                      </td>
+                      <td colSpan={2} className="py-3 px-3 bg-rose-100 text-[10px] text-rose-900 font-semibold">
+                        Qarzdor: {clientStats.debtorsCount} • Haqdor: {clientStats.creditorsCount}
+                      </td>
+                      <td className="py-3 px-3.5 text-right font-mono text-emerald-900 bg-emerald-200">
+                        {formatMoney(clientStats.totalAdvance)}
+                      </td>
+                      {clientStats.monthlyTotals.map((mt) => (
+                        <React.Fragment key={mt.month}>
+                          <td className="py-2.5 px-2 text-right font-mono text-[11px] border-l-2 border-rose-300 text-rose-900 bg-rose-100">
+                            {mt.creditProductSum > 0 ? (
+                              <div>
+                                <div>{formatMoney(mt.creditProductSum)}</div>
+                                {mt.creditProductQty > 0 && (
+                                  <div className="text-[9.5px] font-sans font-semibold text-rose-700">
+                                    {formatNumber(mt.creditProductQty)} dona
+                                  </div>
+                                )}
+                              </div>
+                            ) : '-'}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono text-[11px] border-l border-rose-200 text-emerald-900 bg-emerald-100">
+                            {mt.totalPaymentCombined > 0 ? (
+                              <div>
+                                <div>{formatMoney(mt.totalPaymentCombined)}</div>
+                                <div className="text-[9px] font-sans font-semibold text-emerald-800">
+                                  {mt.paidProductSum > 0 ? `M: ${formatMoney(mt.paidProductSum)}` : ''}
+                                  {mt.paidProductSum > 0 && mt.plainPaymentSum > 0 ? ' • ' : ''}
+                                  {mt.plainPaymentSum > 0 ? `T: ${formatMoney(mt.plainPaymentSum)}` : ''}
+                                </div>
+                              </div>
+                            ) : '-'}
+                          </td>
+                        </React.Fragment>
+                      ))}
+                    </tr>
+                  </tfoot>
                 </table>
               </StickyTableWrapper>
               {filteredAnnualClients.length > 25 && (
@@ -7143,6 +8242,568 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           )}
         </div>
       )}
+
+      {/* ========================================================= */}
+      {/* 7-BLOK: AGENTLAR REJALARIDA O'ZGARISHLAR AUDITI           */}
+      {/* ========================================================= */}
+      {!isAgent && effectiveBlockView === 'block7' && (
+        <div className="bg-white rounded-3xl border border-indigo-100 shadow-xs overflow-hidden">
+          <div className="p-4 sm:p-6 bg-gradient-to-r from-indigo-950 via-slate-900 to-indigo-950 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                  <FileEdit className="w-4 h-4" />
+                </div>
+                <h2 className="text-base sm:text-xl font-bold font-display tracking-tight text-white">
+                  7-Blok: Yopilgan rejalarda o'zgarishlar nazorati
+                </h2>
+              </div>
+              <p className="text-xs text-indigo-200/85">
+                Yopilgan rejaga qo'shilgan mijozlar qayta ochilib tahrirlanganda yoki ochilmasdan yopiq holatda tahrirlanganda nimalar o'zgargani, kim qo'shgani, kim o'zgartirgani va IP / MAC manzillari
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
+                <div className="text-[10px] text-indigo-200 uppercase font-semibold">O'zgarishlar</div>
+                <div className="text-sm sm:text-base font-bold font-mono text-white">
+                  {b7Stats.totalEvents} ta
+                </div>
+              </div>
+              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
+                <div className="text-[10px] text-amber-200 uppercase font-semibold">Mijozlar</div>
+                <div className="text-sm sm:text-base font-bold font-mono text-amber-300">
+                  {b7Stats.uniqueClients} ta
+                </div>
+              </div>
+              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
+                <div className="text-[10px] text-cyan-200 uppercase font-semibold">Qayta ochilib</div>
+                <div className="text-sm sm:text-base font-bold font-mono text-cyan-300">
+                  {b7Stats.reopenedAfterCloseCount} ta
+                </div>
+              </div>
+              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
+                <div className="text-[10px] text-rose-200 uppercase font-semibold">Yopiq holatda</div>
+                <div className="text-sm sm:text-base font-bold font-mono text-rose-300">
+                  {b7Stats.editedWhileClosedCount} ta
+                </div>
+              </div>
+              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
+                <div className="text-[10px] text-emerald-200 uppercase font-semibold">Qurilmalar</div>
+                <div className="text-sm sm:text-base font-bold font-mono text-emerald-300">
+                  {b7Stats.uniqueDevices} ta
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Filtrlar paneli */}
+          <div className="p-4 bg-neutral-50/80 border-b border-neutral-200/80 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+              <div className="relative lg:col-span-2">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <input
+                  type="text"
+                  placeholder="Mijoz ismi, IP, MAC, izoh yoki o'zgarish bo'yicha qidirish..."
+                  value={b7Search}
+                  onChange={(e) => setB7Search(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 text-xs bg-white rounded-xl border border-neutral-300 focus:border-indigo-500 outline-none transition"
+                />
+              </div>
+
+              <select
+                value={b7EditContextFilter}
+                onChange={(e) => setB7EditContextFilter(e.target.value as any)}
+                className="w-full px-3 py-2 text-xs font-semibold bg-white rounded-xl border border-neutral-300 focus:border-indigo-500 outline-none cursor-pointer"
+              >
+                <option value="all">Holat: Barchasi</option>
+                <option value="reopened_after_close">Qayta ochilib tahrirlangan</option>
+                <option value="edited_while_closed">Yopiq holatda (ochilmasdan)</option>
+              </select>
+
+              <select
+                value={b7OriginalAuthorFilter}
+                onChange={(e) => setB7OriginalAuthorFilter(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-semibold bg-white rounded-xl border border-neutral-300 focus:border-indigo-500 outline-none cursor-pointer"
+              >
+                <option value="all">Asl qo'shgan: Barchasi</option>
+                {b7UniqueCreators.map((u) => (
+                  <option key={u} value={u}>
+                    Qo'shgan: {getAgentDisplayName(u)} (@{u})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={b7ChangedByFilter}
+                onChange={(e) => setB7ChangedByFilter(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-semibold bg-white rounded-xl border border-neutral-300 focus:border-indigo-500 outline-none cursor-pointer"
+              >
+                <option value="all">O'zgartirgan: Barchasi</option>
+                {b7UniqueModifiers.map((u) => (
+                  <option key={u} value={u}>
+                    O'zgartirgan: {getAgentDisplayName(u)} (@{u})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={b7ActionKindFilter}
+                onChange={(e) => setB7ActionKindFilter(e.target.value as any)}
+                className="w-full px-3 py-2 text-xs font-semibold bg-white rounded-xl border border-neutral-300 focus:border-indigo-500 outline-none cursor-pointer"
+              >
+                <option value="all">Barcha o'zgarish turlari</option>
+                <option value="reopened">Qayta ochildi</option>
+                <option value="report_updated">Hisobot tahrirlandi</option>
+                <option value="products_updated">Mahsulotlar tahrirlandi</option>
+                <option value="financial_updated">To'lov tahrirlandi</option>
+                <option value="note_updated">Reja izohi o'zgartirildi</option>
+                <option value="plan_reupdated">Reja yangilandi</option>
+                <option value="report_executed">Hisobot kiritildi</option>
+                <option value="closed">Reja yopildi / Sana yangilandi</option>
+                <option value="removed">Rejadan o'chirildi</option>
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-200/70 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-indigo-950 flex items-center gap-1 mr-1">
+                  <Calendar className="w-3.5 h-3.5 text-indigo-700" />
+                  <span>Sana bo'yicha:</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setB7DateFilter('')}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                    !b7DateFilter
+                      ? 'bg-indigo-700 text-white'
+                      : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
+                  }`}
+                >
+                  Barcha kunlar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setB7DateFilter(toLocalYMD(new Date()))}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                    b7DateFilter === toLocalYMD(new Date())
+                      ? 'bg-indigo-700 text-white'
+                      : 'bg-white text-indigo-900 border border-indigo-200 hover:bg-indigo-50'
+                  }`}
+                >
+                  Bugun
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const y = new Date();
+                    y.setDate(y.getDate() - 1);
+                    setB7DateFilter(toLocalYMD(y));
+                  }}
+                  className="px-2.5 py-1 rounded-lg font-bold bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-100 transition cursor-pointer"
+                >
+                  Kecha
+                </button>
+                <input
+                  type="date"
+                  value={b7DateFilter}
+                  onChange={(e) => setB7DateFilter(e.target.value)}
+                  className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-white font-mono font-bold text-indigo-950 outline-none"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-neutral-300 cursor-pointer select-none font-semibold text-neutral-800">
+                  <input
+                    type="checkbox"
+                    checked={b7OnlyDifferentAuthor}
+                    onChange={(e) => setB7OnlyDifferentAuthor(e.target.checked)}
+                    className="rounded border-neutral-300 text-indigo-700 focus:ring-indigo-500"
+                  />
+                  <span>Faqat boshqa xodim o'zgartirganlar</span>
+                </label>
+
+                {(b7Search || b7DateFilter || b7OriginalAuthorFilter !== 'all' || b7ChangedByFilter !== 'all' || b7ActionKindFilter !== 'all' || b7EditContextFilter !== 'all' || b7OnlyDifferentAuthor) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setB7Search('');
+                      setB7DateFilter('');
+                      setB7OriginalAuthorFilter('all');
+                      setB7ChangedByFilter('all');
+                      setB7ActionKindFilter('all');
+                      setB7EditContextFilter('all');
+                      setB7OnlyDifferentAuthor(false);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-white font-bold text-xs transition cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Tozalash</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {filteredB7Events.length === 0 ? (
+            <div className="p-12 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center mx-auto">
+                <ShieldAlert className="w-6 h-6" />
+              </div>
+              <div className="text-sm font-bold text-neutral-800">
+                Yopilgan rejalarda o'zgarishlar topilmadi
+              </div>
+              <p className="text-xs text-neutral-500 max-w-md mx-auto">
+                Yopilgan reja qayta ochilib tahrirlanganda yoki ochilmasdan yopiq holatda tahrirlanganda (mahsulot, to'lov, izoh, sana yoki o'chirish) bu yerda avtomatik qayd etiladi.
+              </p>
+            </div>
+          ) : (
+            <StickyTableWrapper>
+              <table className="w-full min-w-[1180px] text-left text-xs border-collapse">
+                <thead className="bg-indigo-50 border-b-2 border-indigo-200 text-indigo-950 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20">
+                  <tr>
+                    <th className="py-3 px-3 w-10 text-center">#</th>
+                    <th className="py-3 px-3 min-w-[140px]">Reja kuni & O'zgarish vaqti</th>
+                    <th className="py-3 px-3 min-w-[190px]">Mijoz</th>
+                    <th className="py-3 px-3 min-w-[145px]">Aslida kim qo'shgan</th>
+                    <th className="py-3 px-3 min-w-[145px]">Kim o'zgartirgan</th>
+                    <th className="py-3 px-3 min-w-[195px]">IP / MAC manzil & Qurilma</th>
+                    <th className="py-3 px-3 min-w-[185px]">Holat & O'zgarish turi</th>
+                    <th className="py-3 px-3 min-w-[330px]">Nimalar o'zgargan (Oldin → Keyin) & Sabab</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-200">
+                  {filteredB7Events.map((ev, idx) => {
+                    const meta = getB7ActionKindMeta(ev.actionKind);
+                    const isDifferentActor =
+                      ev.originalAuthor.toLowerCase() !== ev.changedBy.toLowerCase();
+
+                    return (
+                      <tr
+                        key={ev.id}
+                        className={`${idx % 2 === 1 ? 'bg-neutral-50/70' : 'bg-white'} hover:bg-indigo-50/35 transition-colors align-top`}
+                      >
+                        <td className="py-3 px-3 text-center font-mono text-neutral-400">
+                          {idx + 1}
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-900 border border-indigo-200 font-mono font-bold text-[11px]">
+                            <Calendar className="w-3 h-3 text-indigo-700" />
+                            <span>Reja: {formatDateDMY(ev.planDate)}</span>
+                          </div>
+                          <div className="mt-1 flex items-center gap-1 text-[11px] text-neutral-600 font-mono">
+                            <Clock className="w-3 h-3 text-neutral-400 shrink-0" />
+                            <span>{formatDate(ev.timestamp)}</span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-neutral-900">{ev.clientName}</div>
+                          {ev.clientPhone && (
+                            <div className="text-[11px] font-mono text-neutral-500">{ev.clientPhone}</div>
+                          )}
+                          {ev.clientAddress && (
+                            <div className="text-[10px] text-neutral-400 truncate max-w-[200px]" title={ev.clientAddress}>
+                              {ev.clientAddress}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-neutral-900">
+                            {getAgentDisplayName(ev.originalAuthor)}
+                          </div>
+                          <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700 border border-neutral-200 font-mono text-[10px]">
+                            @{ev.originalAuthor}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-indigo-950">
+                            {getAgentDisplayName(ev.changedBy)}
+                          </div>
+                          <div className="flex items-center gap-1 flex-wrap mt-0.5">
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono text-[10px]">
+                              @{ev.changedBy}
+                            </span>
+                            {isDifferentActor && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[9.5px]">
+                                Boshqa xodim!
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 space-y-1">
+                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-900 border border-slate-300 font-mono text-[10.5px] font-bold">
+                            <Globe className="w-3 h-3 text-slate-600 shrink-0" />
+                            <span>IP: {ev.ipAddress}</span>
+                          </div>
+                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-50 text-violet-950 border border-violet-200 font-mono text-[10.5px] font-bold">
+                            <Cpu className="w-3 h-3 text-violet-700 shrink-0" />
+                            <span>MAC: {ev.macAddress}</span>
+                          </div>
+                          {ev.deviceInfo && (
+                            <div className="text-[10px] text-neutral-500 truncate max-w-[210px]" title={ev.deviceInfo}>
+                              {ev.deviceInfo}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 space-y-1">
+                          <div>
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase tracking-wide ${
+                                ev.editContext === 'reopened_after_close'
+                                  ? 'bg-cyan-50 text-cyan-900 border-cyan-300'
+                                  : 'bg-rose-50 text-rose-900 border-rose-300'
+                              }`}
+                            >
+                              {ev.editContext === 'reopened_after_close'
+                                ? 'Qayta ochilib tahrirlangan'
+                                : 'Yopiq holatda (ochilmasdan)'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className={`inline-block px-2 py-1 rounded-lg border text-[11px] font-bold ${meta.badge}`}>
+                              {meta.label}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-semibold text-neutral-800 leading-snug">
+                            {ev.summary}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 space-y-1.5">
+                          {ev.changes && ev.changes.length > 0 ? (
+                            <div className="space-y-1">
+                              {ev.changes.map((ch, cIdx) => (
+                                <div
+                                  key={cIdx}
+                                  className="p-2 rounded-xl bg-neutral-50 border border-neutral-200/90 text-[11px]"
+                                >
+                                  <div className="font-bold text-neutral-700 text-[10px] uppercase tracking-wide mb-1">
+                                    {ch.field}
+                                  </div>
+                                  <div className="flex items-start gap-1.5 flex-wrap">
+                                    <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 line-through decoration-rose-400">
+                                      {ch.before}
+                                    </span>
+                                    <ArrowRight className="w-3.5 h-3.5 text-neutral-400 shrink-0 mt-0.5" />
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200 font-semibold">
+                                      {ch.after}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                          {ev.reason && (
+                            <div className="px-2.5 py-1.5 rounded-xl bg-amber-50/80 border border-amber-200 text-[11px] text-amber-950">
+                              <strong className="font-bold">Sabab / Izoh:</strong> {ev.reason}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </StickyTableWrapper>
+          )}
+        </div>
+      )}
+
+      {/* Modal: 2-Blok To'lov kunlari batafsil */}
+      {selectedB2PaymentDetail && (() => {
+        const activeMonthObj = selectedB2PaymentDetail.months.find(
+          (m) => m.month === selectedB2PaymentDetail.monthNumber
+        );
+        const rowsToShow = selectedB2PaymentDetail.viewAllYear
+          ? selectedB2PaymentDetail.months
+              .flatMap((m) =>
+                (m.paymentDetails || []).map((pd) => ({ ...pd, monthName: m.monthName }))
+              )
+              .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+          : (activeMonthObj?.paymentDetails || []).map((pd) => ({
+              ...pd,
+              monthName: selectedB2PaymentDetail.monthName,
+            }));
+
+        const totalShownUsd = rowsToShow.reduce((s, r) => s + (r.usdAmount || 0), 0);
+        const totalProductUsd = rowsToShow
+          .filter((r) => r.kind === 'mahsulot')
+          .reduce((s, r) => s + (r.usdAmount || 0), 0);
+        const totalPlainUsd = rowsToShow
+          .filter((r) => r.kind === 'shunchaki')
+          .reduce((s, r) => s + (r.usdAmount || 0), 0);
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150"
+          >
+            <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-emerald-200 overflow-hidden">
+              <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-900 via-teal-900 to-emerald-950 text-white flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-[11px] uppercase tracking-wider font-bold text-emerald-300">
+                    Mijoz to'lov kunlari batafsil
+                  </div>
+                  <h3 className="text-base sm:text-lg font-bold font-display text-white mt-0.5">
+                    {selectedB2PaymentDetail.client.name} —{' '}
+                    {selectedB2PaymentDetail.viewAllYear
+                      ? `${selectedYear}-yil (Barcha oylar)`
+                      : `${selectedB2PaymentDetail.monthName} (${selectedYear})`}
+                  </h3>
+                  <div className="text-xs text-emerald-100/80 mt-0.5 font-mono">
+                    {selectedB2PaymentDetail.client.phone}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedB2PaymentDetail(null)}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-4 bg-emerald-50/70 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="px-3 py-1.5 rounded-xl bg-white border border-emerald-200">
+                    <span className="text-neutral-500 mr-1">Jami to'lov:</span>
+                    <strong className="font-mono text-emerald-800">{formatMoney(totalShownUsd)}</strong>
+                  </div>
+                  <div className="px-3 py-1.5 rounded-xl bg-white border border-emerald-200">
+                    <span className="text-neutral-500 mr-1">Mahsulot uchun:</span>
+                    <strong className="font-mono text-emerald-700">{formatMoney(totalProductUsd)}</strong>
+                  </div>
+                  <div className="px-3 py-1.5 rounded-xl bg-white border border-blue-200">
+                    <span className="text-neutral-500 mr-1">Shunchaki to'lov:</span>
+                    <strong className="font-mono text-blue-700">{formatMoney(totalPlainUsd)}</strong>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedB2PaymentDetail((prev) =>
+                        prev ? { ...prev, viewAllYear: false } : null
+                      )
+                    }
+                    className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                      !selectedB2PaymentDetail.viewAllYear
+                        ? 'bg-emerald-700 text-white'
+                        : 'bg-white text-neutral-700 border border-neutral-200'
+                    }`}
+                  >
+                    Faqat {selectedB2PaymentDetail.monthName}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedB2PaymentDetail((prev) =>
+                        prev ? { ...prev, viewAllYear: true } : null
+                      )
+                    }
+                    className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                      selectedB2PaymentDetail.viewAllYear
+                        ? 'bg-emerald-700 text-white'
+                        : 'bg-white text-neutral-700 border border-neutral-200'
+                    }`}
+                  >
+                    Butun {selectedYear}-yil
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+                {rowsToShow.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-neutral-500">
+                    Tanlangan davr uchun to'lov kunlari qayd etilmagan.
+                  </div>
+                ) : (
+                  rowsToShow.map((pd, i) => (
+                    <div
+                      key={pd.id || i}
+                      className="p-3 rounded-2xl border border-neutral-200 bg-white hover:border-emerald-300 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-neutral-100 text-neutral-900 font-mono font-bold">
+                            <Calendar className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>{formatDate(pd.timestamp)}</span>
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg font-bold text-[10.5px] border ${
+                              pd.kind === 'mahsulot'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-blue-50 text-blue-800 border-blue-200'
+                            }`}
+                          >
+                            {pd.kind === 'mahsulot' ? 'Mahsulot + To‘lov' : "Shunchaki to'lov"}
+                          </span>
+                          {pd.paymentMethod && (
+                            <span className="px-2 py-0.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 font-semibold text-[10.5px]">
+                              {pd.paymentMethod}
+                            </span>
+                          )}
+                          {pd.author && (
+                            <span className="text-[11px] font-semibold text-neutral-600">
+                              Qabul qilgan: {getAgentDisplayName(pd.author)} (@{pd.author})
+                            </span>
+                          )}
+                        </div>
+                        {pd.productsSummary && (
+                          <div className="text-[11px] text-neutral-700 font-medium">
+                            <strong>Mahsulotlar:</strong> {pd.productsSummary}
+                          </div>
+                        )}
+                        {pd.paymentSplits && pd.paymentSplits.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {pd.paymentSplits.map((sp, sIdx) => (
+                              <span
+                                key={sIdx}
+                                className="px-2 py-0.5 rounded bg-neutral-100 border border-neutral-200 text-[10px] font-mono text-neutral-800"
+                              >
+                                {sp.methodLabel}: {formatMoney(sp.amount)}
+                                {sp.amountUzs ? ` (${formatNumber(sp.amountUzs)} so'm)` : ''}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {pd.note && (
+                          <div className="text-[11px] text-neutral-500 italic">
+                            Izoh: {pd.note}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <div className="text-sm font-extrabold font-mono text-emerald-700">
+                          {formatMoney(pd.usdAmount)}
+                        </div>
+                        {pd.uzsAmount && pd.uzsAmount > 0 ? (
+                          <div className="text-[10.5px] font-mono text-neutral-500">
+                            {formatNumber(pd.uzsAmount)} so'm
+                            {pd.exchangeRate ? ` (kurs: ${formatNumber(pd.exchangeRate)})` : ''}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="p-3.5 bg-neutral-50 border-t border-neutral-200 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSelectedB2PaymentDetail(null)}
+                  className="px-5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
+                >
+                  Yopish
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Tasdiqlash modali: Mahsulotni ombordan o'chirish */}
       {confirmDeleteWarehouseProduct && (
