@@ -23,6 +23,7 @@ import {
   buildWarehouseProductChronology,
   buildWarehouseChronologyMap,
   resolveWarehouseProductIntakeDate,
+  isMatchingWarehouseProduct,
 } from '../utils/warehouseChronology';
 import {
   sanitizeDecimalInputStr,
@@ -175,6 +176,8 @@ export interface WarehouseProductSearchSelectProps {
   disabled?: boolean;
   placeholder?: string;
   allowClearManual?: boolean;
+  disallowOutOfStock?: boolean;
+  availablePiecesMap?: Record<string, number>;
 }
 
 export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelectProps> = ({
@@ -184,6 +187,8 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
   disabled,
   placeholder = "Ombordagi mahsulotni qidiring (3 ta so'z orqali: brend, nom, marka)...",
   allowClearManual = false,
+  disallowOutOfStock = false,
+  availablePiecesMap,
 }) => {
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
@@ -199,31 +204,54 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
     [products, selectedId]
   );
 
+  const getEffectiveStock = (wh: WarehouseProduct): number => {
+    if (availablePiecesMap && availablePiecesMap[wh.id] !== undefined) {
+      return Math.max(0, availablePiecesMap[wh.id]);
+    }
+    return Math.max(0, wh.totalPieces || 0);
+  };
+
   // So'z yozib 3 ta so'z orqali qidirish imkoniyati (multi-word search)
   const filteredProducts = useMemo(() => {
     const rawWords = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    if (rawWords.length === 0) {
-      return products.slice(0, 60);
-    }
-    return products.filter((wh) => {
-      const combined = [
-        wh.brand,
-        wh.name,
-        wh.mark1,
-        wh.mark2,
-        ...(wh.extraMarks || []),
-        wh.packageUnitName,
-        wh.pieceUnitName,
-        wh.baseUnit,
-        wh.notes,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
+    const matches =
+      rawWords.length === 0
+        ? [...products]
+        : products.filter((wh) => {
+            const combined = [
+              wh.brand,
+              wh.name,
+              wh.mark1,
+              wh.mark2,
+              ...(wh.extraMarks || []),
+              wh.packageUnitName,
+              wh.pieceUnitName,
+              wh.baseUnit,
+              wh.notes,
+            ]
+              .filter(Boolean)
+              .join(' ')
+              .toLowerCase();
 
-      return rawWords.every((word) => combined.includes(word));
-    });
-  }, [products, query]);
+            return rawWords.every((word) => combined.includes(word));
+          });
+
+    if (disallowOutOfStock) {
+      matches.sort((a, b) => {
+        const aStock = availablePiecesMap && availablePiecesMap[a.id] !== undefined
+          ? availablePiecesMap[a.id]
+          : a.totalPieces || 0;
+        const bStock = availablePiecesMap && availablePiecesMap[b.id] !== undefined
+          ? availablePiecesMap[b.id]
+          : b.totalPieces || 0;
+        const aAvail = aStock > 0 ? 1 : 0;
+        const bAvail = bStock > 0 ? 1 : 0;
+        return bAvail - aAvail;
+      });
+    }
+
+    return rawWords.length === 0 ? matches.slice(0, 60) : matches;
+  }, [products, query, disallowOutOfStock, availablePiecesMap]);
 
   if (selectedProduct && !isOpen) {
     const minSellPrice =
@@ -245,7 +273,7 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="text-[10px] text-neutral-500 flex items-center flex-wrap gap-x-2 gap-y-0.5 font-mono leading-tight">
             <span>
-              Zaxira: <strong className="text-neutral-800">{selectedProduct.totalPieces}</strong> {selectedProduct.pieceUnitName || 'dona'}
+              Zaxira: <strong className="text-neutral-800">{getEffectiveStock(selectedProduct)}</strong> {selectedProduct.pieceUnitName || 'dona'}
             </span>
             <span>•</span>
             <span>
@@ -358,6 +386,8 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
             </div>
           ) : (
             filteredProducts.map((wh) => {
+              const effStock = getEffectiveStock(wh);
+              const isOutOfStock = Boolean(disallowOutOfStock && effStock <= 0 && wh.id !== selectedId);
               const minSellPrice =
                 wh.minSellingPrice !== undefined ? wh.minSellingPrice : wh.price || 0;
               const minUnitLabel =
@@ -369,24 +399,39 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
                 <button
                   type="button"
                   key={wh.id}
+                  disabled={isOutOfStock}
                   onClick={() => {
+                    if (isOutOfStock) return;
                     onSelect(wh.id);
                     setIsOpen(false);
                     setQuery('');
                   }}
-                  className={`w-full text-left px-2.5 py-2 hover:bg-rose-50/70 transition flex flex-col gap-1 cursor-pointer ${
-                    wh.id === selectedId ? 'bg-rose-50 font-semibold' : ''
-                  }`}
+                  className={`w-full text-left px-2.5 py-2 transition flex flex-col gap-1 ${
+                    isOutOfStock
+                      ? 'bg-neutral-50/80 opacity-55 cursor-not-allowed'
+                      : 'hover:bg-rose-50/70 cursor-pointer'
+                  } ${wh.id === selectedId ? 'bg-rose-50 font-semibold' : ''}`}
                 >
-                  <div className="font-bold text-[11.5px] sm:text-xs text-neutral-900 leading-snug whitespace-normal break-words">
-                    <span className="text-rose-700 font-extrabold mr-1">[{wh.brand}]</span>
-                    {wh.name} {wh.mark1 ? `[${wh.mark1}]` : ''}
+                  <div className="font-bold text-[11.5px] sm:text-xs text-neutral-900 leading-snug whitespace-normal break-words flex items-center justify-between gap-1.5">
+                    <span>
+                      <span className="text-rose-700 font-extrabold mr-1">[{wh.brand}]</span>
+                      {wh.name} {wh.mark1 ? `[${wh.mark1}]` : ''}
+                    </span>
+                    {isOutOfStock && (
+                      <span className="shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
+                        Zaxirada yo&apos;q
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="text-[10px] text-neutral-500 font-mono leading-tight whitespace-normal">
-                      Zaxira: <strong className="text-neutral-700">{wh.totalPieces}</strong> {wh.pieceUnitName || 'dona'}
+                      Zaxira:{' '}
+                      <strong className={effStock <= 0 ? 'text-rose-700' : 'text-neutral-700'}>
+                        {effStock}
+                      </strong>{' '}
+                      {wh.pieceUnitName || 'dona'}
                       {wh.packageUnitName
-                        ? ` (${Math.floor(wh.totalPieces / (wh.piecesPerPackage || 1))} ${wh.packageUnitName})`
+                        ? ` (${Math.floor(effStock / (wh.piecesPerPackage || 1))} ${wh.packageUnitName})`
                         : ''}
                     </div>
                     <div
@@ -434,21 +479,31 @@ export const ExecutePlanModal: React.FC<Props> = ({
   warehouseProducts,
   userRole = 'agent',
 }) => {
+  const [storageTick, setStorageTick] = useState(0);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setStorageTick((t) => t + 1);
+    return storageService.subscribe(() => {
+      setStorageTick((t) => t + 1);
+    });
+  }, [isOpen]);
+
   // Load warehouse products enriched with live chronological stock (matches warehouse tables)
   const rawWarehouseProducts = useMemo(() => {
-    return warehouseProducts && warehouseProducts.length > 0
-      ? warehouseProducts
-      : storageService.getWarehouseProducts();
-  }, [warehouseProducts, isOpen]);
+    const fresh = storageService.getWarehouseProducts();
+    if (fresh && fresh.length > 0) return fresh;
+    return warehouseProducts || [];
+  }, [warehouseProducts, isOpen, storageTick]);
 
   const allPlansForChron = useMemo(
     () => (isOpen ? storageService.getDailyPlans() : []),
-    [isOpen, planItem?.id]
+    [isOpen, planItem?.id, storageTick]
   );
 
   const allClientsForChron = useMemo(
     () => (isOpen ? storageService.getClients() : []),
-    [isOpen, client?.id]
+    [isOpen, client?.id, storageTick]
   );
 
   const warehouseChronologyMap = useMemo(() => {
@@ -512,6 +567,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
   const [hasProducts, setHasProducts] = useState(false);
   const [isEditingSoldProducts, setIsEditingSoldProducts] = useState(false);
   const [products, setProducts] = useState<ProductItem[]>([createEmptyProductRow()]);
+  const [rowStockNotices, setRowStockNotices] = useState<Record<number, string>>({});
   const [revealedRowMinPrices, setRevealedRowMinPrices] = useState<Record<string, boolean>>({});
   const [orderDiscountPercent, setOrderDiscountPercent] = useState<number | ''>('');
   const [orderDiscountAmount, setOrderDiscountAmount] = useState<number | ''>('');
@@ -833,7 +889,81 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   useEffect(() => {
     setSubmitError(null);
+    setRowStockNotices({});
   }, [isOpen, closeDate, products, hasProducts, extraReturns, hasReturns, reportNote]);
+
+  const oldPiecesByWhId = useMemo(() => {
+    const map = new Map<string, number>();
+    (existingSoldData?.productsDelivered || []).forEach((op) => {
+      const wh = op.warehouseId
+        ? actualWarehouseProducts.find((w) => w.id === op.warehouseId)
+        : actualWarehouseProducts.find((w) => isMatchingWarehouseProduct(w, op, actualWarehouseProducts));
+      if (!wh) return;
+      const pcs = convertQuantityToPieces(wh, Number(op.quantity) || 0, op.unit);
+      if (pcs > 0) {
+        map.set(wh.id, (map.get(wh.id) || 0) + pcs);
+      }
+    });
+    return map;
+  }, [existingSoldData, actualWarehouseProducts]);
+
+  const oldEffDate = useMemo(
+    () => (planItem ? getClosedDateKey(planItem) || getPlanDateKey(planItem) || getTodayDateStr() : getTodayDateStr()),
+    [planItem]
+  );
+
+  const getBaseAvailablePiecesForWh = (whId: string): number => {
+    const wh = actualWarehouseProducts.find((w) => w.id === whId);
+    if (!wh) return 0;
+    const chron = warehouseChronologyMap.get(whId);
+    const livePieces = chron ? chron.currentPieces : wh.totalPieces || 0;
+    const oldPcs = oldPiecesByWhId.get(whId) || 0;
+    const availNow = Math.max(0, Math.round((livePieces + oldPcs) * 100) / 100);
+    const effDate = closeDate || oldEffDate || getTodayDateStr();
+    if (effDate && chron) {
+      const intakeYmd = resolveWarehouseProductIntakeDate(wh);
+      if (intakeYmd && effDate < intakeYmd) return 0;
+      const snap = chron.getStockAtDate(effDate);
+      const oldOnOrBefore = oldEffDate && oldEffDate <= effDate ? oldPcs : 0;
+      return Math.max(0, Math.min(availNow, Math.round((snap.pieces + oldOnOrBefore) * 100) / 100));
+    }
+    return availNow;
+  };
+
+  const getRowAvailablePieces = (rowIdx: number, whId: string, rowsList: ProductItem[] = products): number => {
+    const wh = actualWarehouseProducts.find((w) => w.id === whId);
+    if (!wh) return 0;
+    const baseAvail = getBaseAvailablePiecesForWh(whId);
+    const otherRowsPieces = rowsList.reduce((sum, other, oIdx) => {
+      if (oIdx === rowIdx || !other.warehouseId || other.warehouseId !== whId) return sum;
+      const qty = Number(other.quantity) || 0;
+      if (qty <= 0) return sum;
+      return sum + convertQuantityToPieces(wh, qty, other.unit);
+    }, 0);
+    return Math.max(0, Math.round((baseAvail - otherRowsPieces) * 100) / 100);
+  };
+
+  const getMaxQtyInUnit = (wh: WarehouseProduct, availPieces: number, targetUnit?: string): number => {
+    const safeAvail = Math.max(0, availPieces);
+    const u = (targetUnit || '').toLowerCase().trim();
+    const pkgName = (wh.packageUnitName || '').toLowerCase().trim();
+    const baseUnit = (wh.baseUnit || '').toLowerCase().trim();
+    const piecesPerPkg = wh.piecesPerPackage && wh.piecesPerPackage > 1 ? wh.piecesPerPackage : 1;
+    const volPerPiece = wh.volumePerPiece && wh.volumePerPiece > 0 ? wh.volumePerPiece : 1;
+
+    if (pkgName && piecesPerPkg > 1 && u === pkgName) {
+      return Math.max(0, Math.floor((safeAvail / piecesPerPkg) * 100) / 100);
+    }
+    if (
+      baseUnit &&
+      volPerPiece > 1 &&
+      u === baseUnit &&
+      u !== (wh.pieceUnitName || '').toLowerCase().trim()
+    ) {
+      return Math.max(0, Math.floor(safeAvail * volPerPiece * 100) / 100);
+    }
+    return Math.max(0, Math.floor(safeAvail * 100) / 100);
+  };
 
   // Nakladnoy modal state
   const [nakladnoyData, setNakladnoyData] = useState<NakladnoyData | null>(null);
@@ -1443,7 +1573,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
     return baseMinPrice;
   };
 
-  // Select warehouse product for row (uses 5-blok minSellingPrice)
+  // Select warehouse product for row (uses 5-blok minSellingPrice & enforces available stock)
   const handleSelectWarehouseProduct = (index: number, warehouseId: string) => {
     const wh = actualWarehouseProducts.find((w) => w.id === warehouseId);
     if (!wh) {
@@ -1465,10 +1595,25 @@ export const ExecutePlanModal: React.FC<Props> = ({
       return;
     }
 
-    const defaultUnit = wh.packageUnitName || wh.pieceUnitName || 'dona';
-    const unitPrice = getWarehouseSellingPriceForUnit(wh, defaultUnit);
+    const availPieces = getRowAvailablePieces(index, wh.id);
+    if (availPieces <= 0) {
+      setRowStockNotices((prev) => ({
+        ...prev,
+        [index]: `"${wh.brand} - ${wh.name}" omborda qoldiq qolmagan (0 ${wh.pieceUnitName || 'dona'})!`,
+      }));
+      return;
+    }
 
-    const currentQty = products[index]?.quantity || 1;
+    const piecesPerPkg = wh.piecesPerPackage && wh.piecesPerPackage > 1 ? wh.piecesPerPackage : 1;
+    const defaultUnit =
+      wh.packageUnitName && piecesPerPkg > 1 && availPieces >= piecesPerPkg
+        ? wh.packageUnitName
+        : wh.pieceUnitName || 'dona';
+    const unitPrice = getWarehouseSellingPriceForUnit(wh, defaultUnit);
+    const maxQtyInUnit = getMaxQtyInUnit(wh, availPieces, defaultUnit);
+
+    const requestedQty = products[index]?.quantity || 1;
+    const currentQty = Math.min(requestedQty, maxQtyInUnit);
     const fullName = `${wh.brand} - ${wh.name} ${wh.mark1 ? `[${wh.mark1}]` : ''}`.trim();
     const baseTotal = Math.round(currentQty * unitPrice * 100) / 100;
 
@@ -1488,18 +1633,37 @@ export const ExecutePlanModal: React.FC<Props> = ({
       };
       return copy;
     });
+    if (requestedQty > maxQtyInUnit) {
+      setRowStockNotices((prev) => ({
+        ...prev,
+        [index]: `Omborda mavjud qoldiq: ${maxQtyInUnit} ${defaultUnit} — miqdor mavjud qoldiqqa moslandi.`,
+      }));
+    } else {
+      setRowStockNotices((prev) => {
+        const next = { ...prev };
+        delete next[index];
+        return next;
+      });
+    }
   };
 
-  // Change unit for warehouse product in row (uses 5-blok minSellingPrice)
+  // Change unit for warehouse product in row (uses 5-blok minSellingPrice & enforces available stock)
   const handleUnitChange = (index: number, newUnit: string) => {
     const item = products[index];
     const wh = actualWarehouseProducts.find((w) => w.id === item.warehouseId);
     let unitPrice = item.originalUnitPrice ?? item.unitPrice;
+    let qty = item.quantity || 1;
+    let clampedMsg: string | null = null;
     if (wh) {
       unitPrice = getWarehouseSellingPriceForUnit(wh, newUnit);
+      const availPieces = getRowAvailablePieces(index, wh.id);
+      const maxQtyInNewUnit = getMaxQtyInUnit(wh, availPieces, newUnit);
+      if (qty > maxQtyInNewUnit) {
+        qty = maxQtyInNewUnit;
+        clampedMsg = `Omborda ushbu birlikda ko'pi bilan ${maxQtyInNewUnit} ${newUnit} mavjud (${availPieces} ${wh.pieceUnitName || 'dona'})!`;
+      }
     }
 
-    const qty = item.quantity || 1;
     const baseTotal = qty * unitPrice;
     const discPct = item.discountPercent || 0;
     const discAmt = Math.round(((baseTotal * discPct) / 100) * 100) / 100;
@@ -1510,6 +1674,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
       copy[index] = {
         ...copy[index],
         unit: newUnit,
+        quantity: qty,
         unitPrice,
         originalUnitPrice: unitPrice,
         discountAmount: discAmt,
@@ -1517,14 +1682,32 @@ export const ExecutePlanModal: React.FC<Props> = ({
       };
       return copy;
     });
+    if (clampedMsg) {
+      setRowStockNotices((prev) => ({ ...prev, [index]: clampedMsg! }));
+    }
   };
 
-  // Change quantity or unitPrice in row
+  // Change quantity or unitPrice in row (clamps to available warehouse stock)
   const handleProductQuantityChange = (index: number, qtyVal: number) => {
+    let clampedNotice: string | null = null;
     setProducts((prev) => {
       const copy = [...prev];
       const item = { ...copy[index] };
-      item.quantity = sanitizeNonNegativeNumber(qtyVal, 0, { max: 1_000_000, decimals: 3 });
+      let cleanQty = sanitizeNonNegativeNumber(qtyVal, 0, { max: 1_000_000, decimals: 3 });
+
+      const wh = item.warehouseId
+        ? actualWarehouseProducts.find((w) => w.id === item.warehouseId)
+        : undefined;
+      if (wh) {
+        const availPieces = getRowAvailablePieces(index, wh.id, prev);
+        const maxQtyInUnit = getMaxQtyInUnit(wh, availPieces, item.unit);
+        if (cleanQty > maxQtyInUnit) {
+          cleanQty = maxQtyInUnit;
+          clampedNotice = `Omborda faqat ${maxQtyInUnit} ${item.unit} (${availPieces} ${wh.pieceUnitName || 'dona'}) mavjud — undan ortiq sotib bo'lmaydi!`;
+        }
+      }
+
+      item.quantity = cleanQty;
       const uPrice = sanitizeNonNegativeNumber(item.originalUnitPrice ?? item.unitPrice, 0, {
         max: 1_000_000_000,
         decimals: 2,
@@ -1537,6 +1720,17 @@ export const ExecutePlanModal: React.FC<Props> = ({
       copy[index] = item;
       return copy;
     });
+
+    if (clampedNotice) {
+      setRowStockNotices((prev) => ({ ...prev, [index]: clampedNotice! }));
+    } else {
+      setRowStockNotices((prev) => {
+        if (!prev[index]) return prev;
+        const next = { ...prev };
+        delete next[index];
+        return next;
+      });
+    }
   };
 
   const handleProductPriceChange = (index: number, priceVal: number) => {
@@ -1919,22 +2113,18 @@ export const ExecutePlanModal: React.FC<Props> = ({
       const allPlansList = storageService.getDailyPlans();
       const allClientsList = storageService.getClients();
 
-      const oldPiecesByWhId = new Map<string, number>();
-      (existingSoldData?.productsDelivered || []).forEach((op) => {
-        if (!op.warehouseId) return;
-        const wh = actualWarehouseProducts.find((w) => w.id === op.warehouseId);
-        if (!wh) return;
-        const pcs = convertQuantityToPieces(wh, op.quantity || 0, op.unit);
-        oldPiecesByWhId.set(wh.id, (oldPiecesByWhId.get(wh.id) || 0) + pcs);
-      });
-      const oldEffDate = getClosedDateKey(planItem) || getPlanDateKey(planItem) || todayKey;
-
       const reqPiecesByWhId = new Map<string, number>();
       validFormProds.forEach((p) => {
-        if (!p.warehouseId || !(Number(p.quantity) > 0)) return;
-        const wh = actualWarehouseProducts.find((w) => w.id === p.warehouseId);
+        const wh = p.warehouseId
+          ? actualWarehouseProducts.find((w) => w.id === p.warehouseId)
+          : actualWarehouseProducts.find((w) => isMatchingWarehouseProduct(w, p, actualWarehouseProducts));
         if (!wh) return;
-        const pcs = convertQuantityToPieces(wh, Number(p.quantity) || 0, p.unit);
+        const qty = Number(p.quantity) || 0;
+        if (qty <= 0) {
+          errors.push(`"${wh.brand} - ${wh.name}" uchun sotiladigan miqdorni kiriting (0 dan katta)!`);
+          return;
+        }
+        const pcs = convertQuantityToPieces(wh, qty, p.unit);
         reqPiecesByWhId.set(wh.id, (reqPiecesByWhId.get(wh.id) || 0) + pcs);
       });
 
@@ -3877,6 +4067,19 @@ export const ExecutePlanModal: React.FC<Props> = ({
                         );
                         const baseRowTotal =
                           (p.quantity || 0) * (p.originalUnitPrice ?? p.unitPrice ?? 0);
+                        const rowAvailMap: Record<string, number> = {};
+                        actualWarehouseProducts.forEach((w) => {
+                          rowAvailMap[w.id] = getRowAvailablePieces(idx, w.id);
+                        });
+                        const rowAvailPieces = selectedWh ? rowAvailMap[selectedWh.id] ?? 0 : 0;
+                        const maxQtyInUnit = selectedWh
+                          ? getMaxQtyInUnit(selectedWh, rowAvailPieces, p.unit)
+                          : 1_000_000;
+                        const reqRowPieces = selectedWh
+                          ? convertQuantityToPieces(selectedWh, Number(p.quantity) || 0, p.unit)
+                          : 0;
+                        const isOverStock = Boolean(selectedWh && reqRowPieces > rowAvailPieces + 0.01);
+                        const rowNotice = rowStockNotices[idx];
 
                         return (
                           <div
@@ -3921,17 +4124,19 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                 products={actualWarehouseProducts}
                                 selectedId={p.warehouseId || ''}
                                 disabled={isProductSectionLocked}
+                                disallowOutOfStock={true}
+                                availablePiecesMap={rowAvailMap}
                                 onSelect={(whId) => handleSelectWarehouseProduct(idx, whId)}
                               />
                               {selectedWh && (
                                 <div className="mt-1.5 p-2 rounded-lg bg-indigo-50/70 border border-indigo-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium">
                                   <span className="text-neutral-700">
-                                    Zaxirada:{' '}
-                                    <strong className="text-neutral-900">
-                                      {selectedWh.totalPieces} {selectedWh.pieceUnitName || 'dona'}
+                                    Mavjud zaxira:{' '}
+                                    <strong className={rowAvailPieces <= 0 ? 'text-rose-700' : 'text-neutral-900'}>
+                                      {rowAvailPieces} {selectedWh.pieceUnitName || 'dona'}
                                     </strong>
                                     {selectedWh.packageUnitName
-                                      ? ` (${Math.floor(selectedWh.totalPieces / (selectedWh.piecesPerPackage || 1))} ${selectedWh.packageUnitName})`
+                                      ? ` (${Math.floor(rowAvailPieces / (selectedWh.piecesPerPackage || 1))} ${selectedWh.packageUnitName})`
                                       : ''}
                                   </span>
                                   <span className="text-indigo-900 font-bold font-mono flex items-center gap-1.5">
@@ -3954,6 +4159,17 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                     >
                                       {getWarehouseSellingPriceForUnit(selectedWh, p.unit)} USD (1 {p.unit})
                                     </button>
+                                  </span>
+                                </div>
+                              )}
+                              {(rowNotice || isOverStock || (selectedWh && rowAvailPieces <= 0)) && (
+                                <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold flex items-center gap-1.5">
+                                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                  <span>
+                                    {rowNotice ||
+                                      (isOverStock
+                                        ? `So'ralgan miqdor mavjud qoldiqdan oshib ketdi! Ko'pi bilan ${maxQtyInUnit} ${p.unit} (${rowAvailPieces} ${selectedWh?.pieceUnitName || 'dona'}) sotish mumkin.`
+                                        : `Ushbu mahsulotdan omborda mavjud qoldiq qolmagan (0 ${selectedWh?.pieceUnitName || 'dona'}).`)}
                                   </span>
                                 </div>
                               )}
@@ -4001,12 +4217,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
                               <div>
                                 <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
-                                  Miqdori
+                                  Miqdori {selectedWh ? `(maks: ${maxQtyInUnit})` : ''}
                                 </label>
                                 <input
                                   type="number"
                                   disabled={isProductSectionLocked}
-                                  min="1"
+                                  min="0.01"
+                                  max={selectedWh ? maxQtyInUnit : undefined}
                                   step="any"
                                   placeholder="1"
                                   value={p.quantity || ''}
@@ -4019,7 +4236,11 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                       })
                                     )
                                   }
-                                  className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-mono font-bold text-neutral-900 outline-none focus:border-rose-500 h-[36px]"
+                                  className={`w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs font-mono font-bold text-neutral-900 outline-none h-[36px] ${
+                                    isOverStock
+                                      ? 'border-rose-500 focus:border-rose-600 bg-rose-50/40'
+                                      : 'border-neutral-200 focus:border-rose-500'
+                                  }`}
                                 />
                               </div>
 
@@ -5524,7 +5745,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
                 {isClosed ? (
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-900 text-white text-xs font-bold shadow-xs transition cursor-pointer min-h-[40px] flex items-center gap-1.5"
+                    disabled={deliveryValidation.errors.length > 0}
+                    className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-900 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-xs transition cursor-pointer min-h-[40px] flex items-center gap-1.5"
                   >
                     <CheckCircle className="w-4 h-4" />
                     <span>O&apos;zgarishlarni bazaga saqlash</span>
@@ -5533,7 +5755,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
                   <>
                     <button
                       type="submit"
-                      className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white text-xs font-bold shadow-xs transition cursor-pointer min-h-[40px] flex items-center gap-1.5"
+                      disabled={deliveryValidation.errors.length > 0}
+                      className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 active:bg-rose-900 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-xs transition cursor-pointer min-h-[40px] flex items-center gap-1.5"
                     >
                       <CheckCircle className="w-4 h-4" />
                       <span>
@@ -5545,8 +5768,9 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
                     <button
                       type="button"
+                      disabled={deliveryValidation.errors.length > 0}
                       onClick={() => executeSaveReport(true)}
-                      className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white text-xs font-bold shadow-xs transition cursor-pointer min-h-[40px] flex items-center gap-1.5"
+                      className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-xs transition cursor-pointer min-h-[40px] flex items-center gap-1.5"
                       title="Hisobotni saqlash va ushbu mijoz rejasini bir vaqtda yakunlab yopish (agar amal bajarildi belgilanmagan bo'lsa, bajarilmasdan yopiladi)"
                     >
                       <Lock className="w-4 h-4" />

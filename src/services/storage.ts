@@ -2036,20 +2036,25 @@ class StorageService {
 
     const reqPiecesByWhId = new Map<string, number>();
     validProds.forEach((vp) => {
-      if (!vp.warehouseId) return;
-      const wh = whMap.get(vp.warehouseId);
+      const wh = vp.warehouseId
+        ? whMap.get(vp.warehouseId)
+        : warehouseProducts.find((w) => isMatchingWarehouseProduct(w, vp, warehouseProducts));
       if (!wh) return;
       const pcs = convertQuantityToPieces(wh, Number(vp.quantity) || 0, vp.unit);
-      reqPiecesByWhId.set(vp.warehouseId, (reqPiecesByWhId.get(vp.warehouseId) || 0) + pcs);
+      reqPiecesByWhId.set(wh.id, (reqPiecesByWhId.get(wh.id) || 0) + pcs);
     });
 
     const oldPiecesByWhId = new Map<string, number>();
     (oldProducts || []).forEach((op) => {
-      if (!op.warehouseId || (op.quantity || 0) <= 0) return;
-      const wh = whMap.get(op.warehouseId);
+      if ((op.quantity || 0) <= 0) return;
+      const wh = op.warehouseId
+        ? whMap.get(op.warehouseId)
+        : op.name
+          ? warehouseProducts.find((w) => isMatchingWarehouseProduct(w, op, warehouseProducts))
+          : undefined;
       if (!wh) return;
       const pcs = convertQuantityToPieces(wh, Number(op.quantity) || 0, op.unit);
-      oldPiecesByWhId.set(op.warehouseId, (oldPiecesByWhId.get(op.warehouseId) || 0) + pcs);
+      oldPiecesByWhId.set(wh.id, (oldPiecesByWhId.get(wh.id) || 0) + pcs);
     });
 
     const allClients = this.getClients();
@@ -2705,8 +2710,12 @@ class StorageService {
 
       // 2. Deduct new products from warehouse inventory
       validProds.forEach((vp) => {
-        if (vp.warehouseId) {
-          this.deductProductFromWarehouse(vp.warehouseId, vp.quantity, vp.unit);
+        const whList = this.getWarehouseProducts();
+        const wh = vp.warehouseId
+          ? whList.find((w) => w.id === vp.warehouseId)
+          : whList.find((w) => isMatchingWarehouseProduct(w, vp, whList));
+        if (wh && (vp.quantity || 0) > 0) {
+          this.deductProductFromWarehouse(wh.id, vp.quantity, vp.unit);
         }
       });
 
@@ -3067,8 +3076,12 @@ class StorageService {
 
     // 2. Yangilangan sotilgan mahsulotlar miqdorini ombor zaxirasidan ayiramiz
     newProducts.forEach((np) => {
-      if (np.warehouseId && (np.quantity || 0) > 0) {
-        this.deductProductFromWarehouse(np.warehouseId, np.quantity, np.unit);
+      const whList = this.getWarehouseProducts();
+      const wh = np.warehouseId
+        ? whList.find((w) => w.id === np.warehouseId)
+        : whList.find((w) => isMatchingWarehouseProduct(w, np, whList));
+      if (wh && (np.quantity || 0) > 0) {
+        this.deductProductFromWarehouse(wh.id, np.quantity, np.unit);
       }
     });
 

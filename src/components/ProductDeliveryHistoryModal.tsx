@@ -1439,261 +1439,13 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                 </div>
               )}
 
-              {/* BAZAGA KIRITILGANDAGI SONI (BOSH QOLDIQ) VA UNI O'ZGARTIRISH PANELI — IXCHAM KO'RINISHDA */}
-              <div className="p-2.5 sm:p-3 rounded-2xl bg-indigo-50/90 border border-indigo-300 shadow-2xs space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="px-2 py-0.5 rounded-md bg-indigo-700 text-white text-[10px] font-bold uppercase tracking-wider">
-                      Bosh qoldiq
-                    </span>
-                    <span className="text-xs font-bold text-indigo-950">
-                      Bazaga kiritilgandagi soni:{' '}
-                      <strong className="font-mono text-indigo-900 underline">
-                        {chronology.initialFormatted.primary} ({chronology.initialPieces}{' '}
-                        {activeProduct.pieceUnitName || 'dona'})
-                      </strong>
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1 text-[10.5px] font-mono font-bold flex-wrap">
-                    <span className="px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-indigo-950">
-                      Bosh: {chronology.initialPieces}
-                    </span>
-                    {totalRestockedPieces > 0 && (
-                      <>
-                        <span className="text-emerald-700">+</span>
-                        <span className="px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800">
-                          Yangi keldi: +{totalRestockedPieces}
-                        </span>
-                      </>
-                    )}
-                    <span className="text-indigo-700">&minus;</span>
-                    <span className="px-2 py-0.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800">
-                      Amallar: {netSoldUpToTodayPieces}
-                    </span>
-                    <span className="text-indigo-700">=</span>
-                    <span className="px-2 py-0.5 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-950">
-                      Hozirgi: {chronology.currentPieces} dona
-                    </span>
-                  </div>
-                </div>
-
-                {isAdmin && saveSuccessMsg && (
-                  <div className="p-2 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-950 text-xs font-bold flex items-center justify-between gap-2 animate-in fade-in">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                      <span>{saveSuccessMsg}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setSaveSuccessMsg(null)}
-                      className="text-emerald-800 hover:text-emerald-950 px-1.5 py-0.5 text-xs font-bold cursor-pointer"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                )}
-
-                {isAdmin && editInitError && (
-                  <div className="p-2 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-bold flex items-center justify-between gap-2">
-                    <span>{editInitError}</span>
-                    <button
-                      type="button"
-                      onClick={() => setEditInitError(null)}
-                      className="text-rose-700 hover:text-rose-950 px-1.5 py-0.5 text-xs font-bold cursor-pointer"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                )}
-
-                {isAdmin && (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 items-center">
-                    {/* 1. Birlik tanlash (Agar korobka/qadoq bo'lsa) */}
-                    {hasPackageForInit && (
-                      <div className="lg:col-span-3">
-                        <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-white border border-indigo-200">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (editInitUnitType !== 'package') {
-                                setEditInitUnitType('package');
-                                setEditInitQtyStr(
-                                  String(
-                                    Math.round((previewNewInitialPieces / piecesPerPkgForInit) * 100) /
-                                      100
-                                  )
-                                );
-                              }
-                            }}
-                            className={`py-1 px-2 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
-                              editInitUnitType === 'package'
-                                ? 'bg-indigo-700 text-white shadow-2xs'
-                                : 'text-indigo-900 hover:bg-indigo-50'
-                            }`}
-                          >
-                            {activeProduct.packageUnitName} (1={piecesPerPkgForInit})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (editInitUnitType !== 'piece') {
-                                setEditInitUnitType('piece');
-                                setEditInitQtyStr(String(previewNewInitialPieces));
-                              }
-                            }}
-                            className={`py-1 px-2 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
-                              editInitUnitType === 'piece'
-                                ? 'bg-indigo-700 text-white shadow-2xs'
-                                : 'text-indigo-900 hover:bg-indigo-50'
-                            }`}
-                          >
-                            {activeProduct.pieceUnitName || 'dona'}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 2. Bazaga kiritilgandagi sonini yozish */}
-                    <div className={hasPackageForInit ? 'lg:col-span-3' : 'lg:col-span-4'}>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = Math.max(0, (parseFloat(editInitQtyStr) || 0) - 1);
-                            setEditInitQtyStr(String(next));
-                            setSaveSuccessMsg(null);
-                            setEditInitError(null);
-                          }}
-                          className="w-8 h-8 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-900 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
-                          title="Kamaytirish (-1)"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={editInitQtyStr}
-                          onChange={(e) => {
-                            setEditInitQtyStr(
-                              sanitizeDecimalInputStr(e.target.value, {
-                                max: 1_000_000_000,
-                                maxDecimals: 2,
-                              })
-                            );
-                            setSaveSuccessMsg(null);
-                            setEditInitError(null);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleSaveInitialStockChange();
-                            }
-                          }}
-                          className="w-full h-8 px-2.5 rounded-xl border border-indigo-400 bg-white font-mono font-extrabold text-xs text-indigo-950 text-center focus:outline-none focus:border-indigo-700"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = (parseFloat(editInitQtyStr) || 0) + 1;
-                            setEditInitQtyStr(String(next));
-                            setSaveSuccessMsg(null);
-                          }}
-                          className="w-8 h-8 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-900 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
-                          title="Ko'paytirish (+1)"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 3. Natija oldindan ko'rinishi (Yangi bosh qoldiq -> Yangi hozirgi qoldiq) */}
-                    <div className={hasPackageForInit ? 'lg:col-span-4' : 'lg:col-span-5'}>
-                      <div className="px-2.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-[10.5px] flex flex-wrap items-center justify-between gap-1.5">
-                        <div>
-                          <span className="text-neutral-500 mr-1">Yangi bosh:</span>
-                          <span className="font-mono font-extrabold text-indigo-950">
-                            {previewNewInitialFormatted.primary} ({previewNewInitialPieces})
-                          </span>
-                        </div>
-                        <ArrowRight className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                        <div>
-                          <span className="text-emerald-800 font-bold mr-1">Hozirgi:</span>
-                          <span className="font-mono font-extrabold text-emerald-700">
-                            {previewNewCurrentFormatted.primary} ({previewNewCurrentPieces})
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 4. Saqlash tugmasi */}
-                    <div className={hasPackageForInit ? 'lg:col-span-2' : 'lg:col-span-3'}>
-                      <button
-                        type="button"
-                        onClick={handleSaveInitialStockChange}
-                        className="w-full h-8 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-950 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer"
-                      >
-                        <Save className="w-3.5 h-3.5 shrink-0" />
-                        <span>Saqlash</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className={`grid grid-cols-1 sm:grid-cols-2 ${isAdmin ? 'lg:grid-cols-4' : 'lg:grid-cols-2'} gap-2.5`}>
-                {/* 1. Baza yaratilganda kiritilgan dastlabki qoldiq (Faqat admin uchun) */}
-                {isAdmin && (
-                  <div className="p-2.5 sm:p-3 rounded-2xl bg-white border border-indigo-200/80 shadow-2xs">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10.5px] font-bold text-indigo-800 uppercase tracking-wide">
-                        1. Baza yaratilganda:
-                      </span>
-                      <span className="text-[10px] font-mono font-bold bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded-md border border-indigo-200">
-                        {formatDateDMY(chronology.initialDate)}
-                      </span>
-                    </div>
-                    <div className="text-sm sm:text-base font-extrabold font-mono text-indigo-950 mt-0.5 tabular-nums">
-                      {chronology.initialFormatted.primary}
-                    </div>
-                    <div className="text-[10px] text-neutral-600 font-mono">
-                      {chronology.initialFormatted.secondary}
-                    </div>
-                  </div>
-                )}
-
-                {/* 2. Dastlabki qoldiq necha marta va qanday o'zgargani (Faqat admin uchun) */}
-                {isAdmin && (
-                  <div
-                    onClick={() => setActiveTab('initial_changes')}
-                    className="p-2.5 sm:p-3 rounded-2xl bg-amber-50/70 hover:bg-amber-50 border border-amber-200 shadow-2xs cursor-pointer transition"
-                    title="Dastlabki qoldiq o'zgarishlari xronologiyasini ko'rish uchun bosing"
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10.5px] font-bold text-amber-900 uppercase tracking-wide">
-                        2. Bosh qoldiq tahriri:
-                      </span>
-                      <History className="w-3.5 h-3.5 text-amber-700" />
-                    </div>
-                    <div className="text-sm sm:text-base font-extrabold font-mono text-amber-950 mt-0.5 tabular-nums">
-                      {chronology.initialEditCount > 0
-                        ? `${chronology.initialEditCount} marta o'zgartirilgan`
-                        : "O'zgartirilmagan (Asl)"}
-                    </div>
-                    <div className="text-[10px] text-amber-800 font-semibold flex items-center gap-1">
-                      <span>Jami yozuvlar: {chronology.initialAndEditLogs.length} ta</span>
-                      <span className="underline ml-auto">Ko'rish &rarr;</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* 3. Tanlangan sanadagi ombor qoldig'i */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {/* 1. Tanlangan sanadagi ombor qoldig'i */}
                 <div className="p-2.5 sm:p-3 rounded-2xl bg-teal-50/80 border border-teal-300 shadow-2xs">
                   <div className="flex items-center justify-between gap-1 flex-wrap">
                     <span className="text-[10.5px] font-bold text-teal-900 uppercase tracking-wide flex items-center gap-1">
                       <Calendar className="w-3 h-3 text-teal-700" />
-                      <span>3. Sanadagi qoldiq:</span>
+                      <span>Sanadagi qoldiq:</span>
                     </span>
                     <input
                       type="date"
@@ -1719,11 +1471,11 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                   )}
                 </div>
 
-                {/* 4. Hozirgi joriy qoldiq va Jami sotilgan */}
+                {/* 2. Hozirgi joriy qoldiq va Jami sotilgan */}
                 <div className="p-2.5 sm:p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200 shadow-2xs">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[10.5px] font-bold text-emerald-800 uppercase tracking-wide">
-                      4. Hozirgi qoldiq:
+                      Hozirgi qoldiq:
                     </span>
                     <span className="text-[10px] font-mono font-bold bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded-md">
                       Sotilgan: {summary.formattedPieces}
@@ -1767,7 +1519,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                       >
                         <History className="w-3.5 h-3.5" />
                         <span>
-                          Dastlabki qoldiq va o'zgarishlar xronologiyasi ({chronology.initialAndEditLogs.length})
+                          Kirim va o'zgarishlar tarixi ({chronology.initialAndEditLogs.length})
                         </span>
                       </button>
                     </>
@@ -1951,11 +1703,212 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
 
           {/* Content Table / Mobile Cards */}
           <div className="p-4 sm:p-6 space-y-6">
-          {/* 1-BO'LIM: BAZA YARATILGANDA KIRITILGAN DASTLABKI QOLDIQ VA UNING O'ZGARISHLARI XRONOLOGIYASI (FAQAT ADMIN) */}
+          {/* 1-BO'LIM: BAZA YARATILGANDA KIRITILGAN DASTLABKI QOLDIQ VA UNING O'ZGARISHLARI XRONOLOGIYASI (FAQAT ADMIN VA INITIAL_CHANGES TABIDA) */}
           {chronology && isAdmin && (activeTab === 'all_chronology' || activeTab === 'initial_changes') && (
             <div className="space-y-4">
-              {/* Dastlabki qoldiq va tahrirlar tarixi */}
-              <div className="rounded-2xl border border-amber-200 bg-amber-50/30 overflow-hidden shadow-2xs">
+              {activeTab === 'initial_changes' && (
+                <>
+                  {/* BAZAGA KIRITILGANDAGI SONI (BOSH QOLDIQ) VA UNI O'ZGARTIRISH PANELI — FAQAT SHU TABDA */}
+                  <div className="p-2.5 sm:p-3 rounded-2xl bg-indigo-50/90 border border-indigo-300 shadow-2xs space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2 py-0.5 rounded-md bg-indigo-700 text-white text-[10px] font-bold uppercase tracking-wider">
+                          Bosh qoldiq
+                        </span>
+                        <span className="text-xs font-bold text-indigo-950">
+                          Bazaga kiritilgandagi soni:{' '}
+                          <strong className="font-mono text-indigo-900 underline">
+                            {chronology.initialFormatted.primary} ({chronology.initialPieces}{' '}
+                            {activeProduct?.pieceUnitName || 'dona'})
+                          </strong>
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1 text-[10.5px] font-mono font-bold flex-wrap">
+                        <span className="px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-indigo-950">
+                          Bosh: {chronology.initialPieces}
+                        </span>
+                        {totalRestockedPieces > 0 && (
+                          <>
+                            <span className="text-emerald-700">+</span>
+                            <span className="px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800">
+                              Yangi keldi: +{totalRestockedPieces}
+                            </span>
+                          </>
+                        )}
+                        <span className="text-indigo-700">&minus;</span>
+                        <span className="px-2 py-0.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800">
+                          Amallar: {netSoldUpToTodayPieces}
+                        </span>
+                        <span className="text-indigo-700">=</span>
+                        <span className="px-2 py-0.5 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-950">
+                          Hozirgi: {chronology.currentPieces} dona
+                        </span>
+                      </div>
+                    </div>
+
+                    {saveSuccessMsg && (
+                      <div className="p-2 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-950 text-xs font-bold flex items-center justify-between gap-2 animate-in fade-in">
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span>{saveSuccessMsg}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSaveSuccessMsg(null)}
+                          className="text-emerald-800 hover:text-emerald-950 px-1.5 py-0.5 text-xs font-bold cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
+
+                    {editInitError && (
+                      <div className="p-2 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-bold flex items-center justify-between gap-2">
+                        <span>{editInitError}</span>
+                        <button
+                          type="button"
+                          onClick={() => setEditInitError(null)}
+                          className="text-rose-700 hover:text-rose-950 px-1.5 py-0.5 text-xs font-bold cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
+
+                    {activeProduct && (
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 items-center">
+                        {hasPackageForInit && (
+                          <div className="lg:col-span-3">
+                            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-white border border-indigo-200">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (editInitUnitType !== 'package') {
+                                    setEditInitUnitType('package');
+                                    setEditInitQtyStr(
+                                      String(
+                                        Math.round((previewNewInitialPieces / piecesPerPkgForInit) * 100) /
+                                          100
+                                      )
+                                    );
+                                  }
+                                }}
+                                className={`py-1 px-2 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
+                                  editInitUnitType === 'package'
+                                    ? 'bg-indigo-700 text-white shadow-2xs'
+                                    : 'text-indigo-900 hover:bg-indigo-50'
+                                }`}
+                              >
+                                {activeProduct.packageUnitName} (1={piecesPerPkgForInit})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (editInitUnitType !== 'piece') {
+                                    setEditInitUnitType('piece');
+                                    setEditInitQtyStr(String(previewNewInitialPieces));
+                                  }
+                                }}
+                                className={`py-1 px-2 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
+                                  editInitUnitType === 'piece'
+                                    ? 'bg-indigo-700 text-white shadow-2xs'
+                                    : 'text-indigo-900 hover:bg-indigo-50'
+                                }`}
+                              >
+                                {activeProduct.pieceUnitName || 'dona'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className={hasPackageForInit ? 'lg:col-span-3' : 'lg:col-span-4'}>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = Math.max(0, (parseFloat(editInitQtyStr) || 0) - 1);
+                                setEditInitQtyStr(String(next));
+                                setSaveSuccessMsg(null);
+                                setEditInitError(null);
+                              }}
+                              className="w-8 h-8 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-900 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
+                              title="Kamaytirish (-1)"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={editInitQtyStr}
+                              onChange={(e) => {
+                                setEditInitQtyStr(
+                                  sanitizeDecimalInputStr(e.target.value, {
+                                    max: 1_000_000_000,
+                                    maxDecimals: 2,
+                                  })
+                                );
+                                setSaveSuccessMsg(null);
+                                setEditInitError(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSaveInitialStockChange();
+                                }
+                              }}
+                              className="w-full h-8 px-2.5 rounded-xl border border-indigo-400 bg-white font-mono font-extrabold text-xs text-indigo-950 text-center focus:outline-none focus:border-indigo-700"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = (parseFloat(editInitQtyStr) || 0) + 1;
+                                setEditInitQtyStr(String(next));
+                                setSaveSuccessMsg(null);
+                              }}
+                              className="w-8 h-8 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-900 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
+                              title="Ko'paytirish (+1)"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className={hasPackageForInit ? 'lg:col-span-4' : 'lg:col-span-5'}>
+                          <div className="px-2.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-[10.5px] flex flex-wrap items-center justify-between gap-1.5">
+                            <div>
+                              <span className="text-neutral-500 mr-1">Yangi bosh:</span>
+                              <span className="font-mono font-extrabold text-indigo-950">
+                                {previewNewInitialFormatted.primary} ({previewNewInitialPieces})
+                              </span>
+                            </div>
+                            <ArrowRight className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                            <div>
+                              <span className="text-emerald-800 font-bold mr-1">Hozirgi:</span>
+                              <span className="font-mono font-extrabold text-emerald-700">
+                                {previewNewCurrentFormatted.primary} ({previewNewCurrentPieces})
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className={hasPackageForInit ? 'lg:col-span-2' : 'lg:col-span-3'}>
+                          <button
+                            type="button"
+                            onClick={handleSaveInitialStockChange}
+                            className="w-full h-8 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-950 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer"
+                          >
+                            <Save className="w-3.5 h-3.5 shrink-0" />
+                            <span>Saqlash</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Dastlabki qoldiq va tahrirlar tarixi */}
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/30 overflow-hidden shadow-2xs">
                 <div className="px-4 py-3 bg-amber-100/80 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <History className="w-4 h-4 text-amber-800" />
@@ -2088,6 +2041,8 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                   </table>
                 </div>
               </div>
+                </>
+              )}
 
               {/* Qadam-baqadam barcha qoldiq o'zgarishlari zanjiri (Dastlabki -> Tahrir -> Sotuv -> Qaytarish -> Joriy) */}
               <div className="rounded-2xl border border-indigo-200 bg-white overflow-hidden shadow-2xs">

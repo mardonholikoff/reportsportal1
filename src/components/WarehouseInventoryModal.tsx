@@ -355,7 +355,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                   key={p.id}
                   onClick={() => setSelectedProductForHistory(p)}
                   className="bg-white rounded-2xl border border-neutral-200/90 p-4 shadow-2xs hover:border-rose-300 hover:shadow-xs transition cursor-pointer"
-                  title="Mahsulotning bazaga kiritilgandagi sonini (Bosh qoldiqni) o'zgartirish va xronologiyasini ko'rish uchun bosing"
+                  title="Mahsulot sotuvlari va harakat xronologiyasini ko'rish uchun bosing"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-neutral-100">
                     <div>
@@ -365,7 +365,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                           e.stopPropagation();
                           setSelectedProductForHistory(p);
                         }}
-                        title="Topshirish tarixini va bosh qoldiqni ko'rish / o'zgartirish uchun bosing"
+                        title="Topshirish va harakat tarixini ko'rish uchun bosing"
                       >
                         <span className="text-xs font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200 uppercase tracking-wider">
                           {p.brand}
@@ -416,10 +416,6 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                                   </div>
                                 )
                               ) : null}
-                              <div className="text-[11px] text-neutral-500 mt-0.5">
-                                {p.intakeQuantity}{' '}
-                                {p.intakeUnitType === 'package' ? p.packageUnitName : p.pieceUnitName}
-                              </div>
                             </div>
                             <button
                               type="button"
@@ -444,10 +440,10 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                         type="button"
                         onClick={() => setSelectedProductForHistory(p)}
                         className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition cursor-pointer"
-                        title="Mahsulot topshirilish va dastlabki qoldiqni ko'rish / o'zgartirish"
+                        title="Mahsulot topshirilish va harakat tarixini ko'rish"
                       >
                         <History className="w-3.5 h-3.5" />
-                        <span>Bosh qoldiq va tarix</span>
+                        <span>Tarix va harakat</span>
                       </button>
                       <button
                         type="button"

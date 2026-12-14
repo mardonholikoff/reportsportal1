@@ -24,6 +24,7 @@ import {
   convertQuantityToPieces,
   buildWarehouseChronologyMap,
   resolveWarehouseProductIntakeDate,
+  isMatchingWarehouseProduct,
 } from '../utils/warehouseChronology';
 import { UsdConverterPanel } from './UsdConverterPanel';
 import { NakladnoyModal, NakladnoyData } from './NakladnoyModal';
@@ -133,6 +134,8 @@ export const ClientFormModal: React.FC<Props> = ({
   const [currentAdvance, setCurrentAdvance] = useState<number | ''>('');
   const [notes, setNotes] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [rowStockNotices, setRowStockNotices] = useState<Record<number, string>>({});
+  const [storageTick, setStorageTick] = useState(0);
 
   // Nakladnoy preview modal state
   const [nakladnoyData, setNakladnoyData] = useState<NakladnoyData | null>(null);
@@ -141,6 +144,13 @@ export const ClientFormModal: React.FC<Props> = ({
     description: string;
     onConfirm: () => void;
   } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return storageService.subscribe(() => {
+      setStorageTick((t) => t + 1);
+    });
+  }, [isOpen]);
 
   // Load warehouse products enriched with live chronological stock (matches warehouse tables)
   const warehouseProducts = useMemo<WarehouseProduct[]>(() => {
@@ -164,7 +174,79 @@ export const ClientFormModal: React.FC<Props> = ({
         totalVolume: liveVolume,
       };
     });
-  }, [isOpen]);
+  }, [isOpen, storageTick]);
+
+  const oldPiecesByWhId = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!editingClient) return map;
+    (editingClient.products || []).forEach((op) => {
+      const wh = op.warehouseId
+        ? warehouseProducts.find((w) => w.id === op.warehouseId)
+        : warehouseProducts.find((w) => isMatchingWarehouseProduct(w, op, warehouseProducts));
+      if (!wh) return;
+      const pcs = convertQuantityToPieces(wh, Number(op.quantity) || 0, op.unit);
+      if (pcs > 0) {
+        map.set(wh.id, (map.get(wh.id) || 0) + pcs);
+      }
+    });
+    return map;
+  }, [editingClient, warehouseProducts]);
+
+  const getBaseAvailablePiecesForWh = (whId: string): number => {
+    const wh = warehouseProducts.find((w) => w.id === whId);
+    if (!wh) return 0;
+    const oldPcs = oldPiecesByWhId.get(whId) || 0;
+    return Math.max(0, Math.round(((wh.totalPieces || 0) + oldPcs) * 100) / 100);
+  };
+
+  const getRowAvailablePieces = (
+    rowIdx: number,
+    whId: string,
+    rowsList: ProductItem[] = products
+  ): number => {
+    const wh = warehouseProducts.find((w) => w.id === whId);
+    if (!wh) return 0;
+    const baseAvail = getBaseAvailablePiecesForWh(whId);
+    const otherRowsPieces = rowsList.reduce((sum, other, oIdx) => {
+      if (oIdx === rowIdx) return sum;
+      const matchesWh =
+        other.warehouseId === whId ||
+        (!other.warehouseId &&
+          other.name &&
+          isMatchingWarehouseProduct(wh, other, warehouseProducts));
+      if (!matchesWh) return sum;
+      const qty = Number(other.quantity) || 0;
+      if (qty <= 0) return sum;
+      return sum + convertQuantityToPieces(wh, qty, other.unit);
+    }, 0);
+    return Math.max(0, Math.round((baseAvail - otherRowsPieces) * 100) / 100);
+  };
+
+  const getMaxQtyInUnit = (
+    wh: WarehouseProduct,
+    availPieces: number,
+    targetUnit?: string
+  ): number => {
+    const safeAvail = Math.max(0, availPieces);
+    const u = (targetUnit || '').toLowerCase().trim();
+    const pkgName = (wh.packageUnitName || '').toLowerCase().trim();
+    const baseUnit = (wh.baseUnit || '').toLowerCase().trim();
+    const piecesPerPkg = wh.piecesPerPackage && wh.piecesPerPackage > 1 ? wh.piecesPerPackage : 1;
+    const volPerPiece = wh.volumePerPiece && wh.volumePerPiece > 0 ? wh.volumePerPiece : 1;
+
+    if (pkgName && piecesPerPkg > 1 && u === pkgName) {
+      return Math.max(0, Math.floor((safeAvail / piecesPerPkg) * 100) / 100);
+    }
+    if (
+      baseUnit &&
+      volPerPiece > 1 &&
+      u === baseUnit &&
+      u !== (wh.pieceUnitName || '').toLowerCase().trim()
+    ) {
+      return Math.max(0, Math.floor(safeAvail * volPerPiece * 100) / 100);
+    }
+    return Math.max(0, Math.floor(safeAvail * 100) / 100);
+  };
 
   // Aktual jami (chegirmalardan oldin)
   const rawProductsBaseSum = useMemo(() => {
@@ -295,6 +377,7 @@ export const ClientFormModal: React.FC<Props> = ({
       setEntryMode('single');
     }
     setValidationError(null);
+    setRowStockNotices({});
   }, [editingClient, isOpen, isAdminUser, initialMode]);
 
   // Keep creditDebtAmount synced with totalProductsSum when user hasn't manually overridden it
@@ -372,13 +455,33 @@ export const ClientFormModal: React.FC<Props> = ({
         };
         return updated;
       });
+      setRowStockNotices((prev) => {
+        const next = { ...prev };
+        delete next[index];
+        return next;
+      });
       return;
     }
 
-    const defaultUnit = wh.packageUnitName || wh.pieceUnitName || 'dona';
-    const unitPrice = getWarehouseSellingPriceForUnit(wh, defaultUnit);
+    const availPieces = getRowAvailablePieces(index, wh.id);
+    if (availPieces <= 0) {
+      setRowStockNotices((prev) => ({
+        ...prev,
+        [index]: `"${wh.brand} - ${wh.name}" omborda qoldiq qolmagan (0 ${wh.pieceUnitName || 'dona'})!`,
+      }));
+      return;
+    }
 
-    const currentQty = products[index]?.quantity || 1;
+    const piecesPerPkg = wh.piecesPerPackage && wh.piecesPerPackage > 1 ? wh.piecesPerPackage : 1;
+    const defaultUnit =
+      wh.packageUnitName && piecesPerPkg > 1 && availPieces >= piecesPerPkg
+        ? wh.packageUnitName
+        : wh.pieceUnitName || 'dona';
+    const unitPrice = getWarehouseSellingPriceForUnit(wh, defaultUnit);
+    const maxQtyInUnit = getMaxQtyInUnit(wh, availPieces, defaultUnit);
+
+    const requestedQty = products[index]?.quantity || 1;
+    const currentQty = Math.min(requestedQty, maxQtyInUnit);
     const fullName = `${wh.brand} - ${wh.name} ${wh.mark1 ? `[${wh.mark1}]` : ''}`.trim();
     const baseTotal = Math.round(currentQty * unitPrice * 100) / 100;
 
@@ -398,19 +501,42 @@ export const ClientFormModal: React.FC<Props> = ({
       };
       return updated;
     });
+    if (requestedQty > maxQtyInUnit) {
+      setRowStockNotices((prev) => ({
+        ...prev,
+        [index]: `Omborda mavjud qoldiq: ${maxQtyInUnit} ${defaultUnit} — miqdor mavjud qoldiqqa moslandi.`,
+      }));
+    } else {
+      setRowStockNotices((prev) => {
+        const next = { ...prev };
+        delete next[index];
+        return next;
+      });
+    }
   };
 
-  // Handle unit change for a selected warehouse product (uses 5-blok minSellingPrice)
+  // Handle unit change for a selected warehouse product (uses 5-blok minSellingPrice & enforces stock)
   const handleUnitChange = (index: number, newUnit: string) => {
     const item = products[index];
-    const wh = warehouseProducts.find((w) => w.id === item.warehouseId);
+    const wh = item.warehouseId
+      ? warehouseProducts.find((w) => w.id === item.warehouseId)
+      : item.name
+        ? warehouseProducts.find((w) => isMatchingWarehouseProduct(w, item, warehouseProducts))
+        : undefined;
 
     let unitPrice = item.originalUnitPrice ?? item.unitPrice;
+    let qty = item.quantity || 1;
+    let clampedMsg: string | null = null;
     if (wh) {
       unitPrice = getWarehouseSellingPriceForUnit(wh, newUnit);
+      const availPieces = getRowAvailablePieces(index, wh.id);
+      const maxQtyInNewUnit = getMaxQtyInUnit(wh, availPieces, newUnit);
+      if (qty > maxQtyInNewUnit) {
+        qty = maxQtyInNewUnit;
+        clampedMsg = `Omborda ushbu birlikda ko'pi bilan ${maxQtyInNewUnit} ${newUnit} mavjud (${availPieces} ${wh.pieceUnitName || 'dona'})!`;
+      }
     }
 
-    const qty = item.quantity || 1;
     const baseTotal = qty * unitPrice;
     const discPct = item.discountPercent || 0;
     const discAmt = Math.round(((baseTotal * discPct) / 100) * 100) / 100;
@@ -421,6 +547,7 @@ export const ClientFormModal: React.FC<Props> = ({
       updated[index] = {
         ...updated[index],
         unit: newUnit,
+        quantity: qty,
         unitPrice,
         originalUnitPrice: unitPrice,
         discountAmount: discAmt,
@@ -428,6 +555,15 @@ export const ClientFormModal: React.FC<Props> = ({
       };
       return updated;
     });
+    if (clampedMsg) {
+      setRowStockNotices((prev) => ({ ...prev, [index]: clampedMsg! }));
+    } else {
+      setRowStockNotices((prev) => {
+        const next = { ...prev };
+        delete next[index];
+        return next;
+      });
+    }
   };
 
   const handleProductChange = (
@@ -435,6 +571,7 @@ export const ClientFormModal: React.FC<Props> = ({
     field: keyof ProductItem,
     value: string | number
   ) => {
+    let clampedNotice: string | null = null;
     setProducts((prev) => {
       const updated = [...prev];
       const sanitizedVal =
@@ -444,6 +581,23 @@ export const ClientFormModal: React.FC<Props> = ({
             ? sanitizeNonNegativeNumber(value, 0, { max: 1_000_000_000, decimals: 2 })
             : value;
       const item = { ...updated[index], [field]: sanitizedVal };
+
+      if (field === 'quantity') {
+        const wh = item.warehouseId
+          ? warehouseProducts.find((w) => w.id === item.warehouseId)
+          : item.name
+            ? warehouseProducts.find((w) => isMatchingWarehouseProduct(w, item, warehouseProducts))
+            : undefined;
+        if (wh) {
+          const availPieces = getRowAvailablePieces(index, wh.id, prev);
+          const maxQtyInUnit = getMaxQtyInUnit(wh, availPieces, item.unit);
+          if ((Number(item.quantity) || 0) > maxQtyInUnit) {
+            item.quantity = maxQtyInUnit;
+            clampedNotice = `Omborda faqat ${maxQtyInUnit} ${item.unit} (${availPieces} ${wh.pieceUnitName || 'dona'}) mavjud — undan ortiq sotib bo'lmaydi!`;
+          }
+        }
+      }
+
       const qty = sanitizeNonNegativeNumber(item.quantity, 0, { max: 1_000_000, decimals: 3 });
       const uPrice = sanitizeNonNegativeNumber(item.unitPrice, 0, { max: 1_000_000_000, decimals: 2 });
       item.originalUnitPrice = uPrice;
@@ -457,6 +611,18 @@ export const ClientFormModal: React.FC<Props> = ({
       updated[index] = item;
       return updated;
     });
+    if (field === 'quantity') {
+      if (clampedNotice) {
+        setRowStockNotices((prev) => ({ ...prev, [index]: clampedNotice! }));
+      } else {
+        setRowStockNotices((prev) => {
+          if (!prev[index]) return prev;
+          const next = { ...prev };
+          delete next[index];
+          return next;
+        });
+      }
+    }
   };
 
   // Bidirectional Discount Handler per product row: Foiz (%) -> Summa (USD)
@@ -696,8 +862,11 @@ export const ClientFormModal: React.FC<Props> = ({
     const oldPiecesByWhId = new Map<string, number>();
     if (editingClient) {
       (editingClient.products || []).forEach((op) => {
-        if (!op.warehouseId) return;
-        const wh = warehouseProducts.find((w) => w.id === op.warehouseId);
+        const wh = op.warehouseId
+          ? warehouseProducts.find((w) => w.id === op.warehouseId)
+          : op.name
+            ? warehouseProducts.find((w) => isMatchingWarehouseProduct(w, op, warehouseProducts))
+            : undefined;
         if (!wh) return;
         const pcs = convertQuantityToPieces(wh, Number(op.quantity) || 0, op.unit);
         oldPiecesByWhId.set(wh.id, (oldPiecesByWhId.get(wh.id) || 0) + pcs);
@@ -706,9 +875,16 @@ export const ClientFormModal: React.FC<Props> = ({
 
     const newPiecesByWhId = new Map<string, number>();
     for (const vp of validProducts) {
-      if (!vp.warehouseId) continue;
-      const wh = warehouseProducts.find((w) => w.id === vp.warehouseId);
+      const wh = vp.warehouseId
+        ? warehouseProducts.find((w) => w.id === vp.warehouseId)
+        : warehouseProducts.find((w) => isMatchingWarehouseProduct(w, vp, warehouseProducts));
       if (!wh) continue;
+      if ((Number(vp.quantity) || 0) <= 0) {
+        setValidationError(
+          `"${wh.brand} - ${wh.name}" uchun 0 dan katta miqdor kiriting!`
+        );
+        return;
+      }
       const intakeYmd = resolveWarehouseProductIntakeDate(wh);
       if (effectiveCreatedYmd && intakeYmd && effectiveCreatedYmd < intakeYmd) {
         setValidationError(
@@ -727,7 +903,7 @@ export const ClientFormModal: React.FC<Props> = ({
       const avail = Math.round(((wh.totalPieces || 0) + oldPcs) * 100) / 100;
       if (reqPcs > avail + 0.01) {
         setValidationError(
-          `"${wh.brand} - ${wh.name}" uchun omborda qoldiq yetarli emas (Talab: ${reqPcs} dona, Mavjud: ${avail} dona)!`
+          `"${wh.brand} - ${wh.name}" uchun omborda qoldiq yetarli emas (Talab: ${reqPcs} ${wh.pieceUnitName || 'dona'}, Mavjud: ${avail} ${wh.pieceUnitName || 'dona'})!`
         );
         return;
       }
@@ -834,6 +1010,25 @@ export const ClientFormModal: React.FC<Props> = ({
   const totalDiscountAll = Math.max(
     0,
     Math.round((rawProductsBaseSum - totalProductsSum) * 100) / 100
+  );
+
+  const hasStockOverLimit = Boolean(
+    editingClient &&
+      products.some((prod, idx) => {
+        const wh = prod.warehouseId
+          ? warehouseProducts.find((w) => w.id === prod.warehouseId)
+          : prod.name
+            ? warehouseProducts.find((w) =>
+                isMatchingWarehouseProduct(w, prod, warehouseProducts)
+              )
+            : undefined;
+        if (!wh) return false;
+        const qty = Number(prod.quantity) || 0;
+        if (qty <= 0) return false;
+        const availPcs = getRowAvailablePieces(idx, wh.id);
+        const reqPcs = convertQuantityToPieces(wh, qty, prod.unit);
+        return reqPcs > availPcs + 0.01;
+      })
   );
 
   return (
@@ -1303,9 +1498,28 @@ export const ClientFormModal: React.FC<Props> = ({
               {/* Products rows */}
               <div className="space-y-3">
                 {products.map((prod, idx) => {
-                  const selectedWh = warehouseProducts.find((w) => w.id === prod.warehouseId);
+                  const selectedWh = prod.warehouseId
+                    ? warehouseProducts.find((w) => w.id === prod.warehouseId)
+                    : prod.name
+                      ? warehouseProducts.find((w) =>
+                          isMatchingWarehouseProduct(w, prod, warehouseProducts)
+                        )
+                      : undefined;
                   const baseRowTotal =
                     (prod.quantity || 0) * (prod.originalUnitPrice ?? prod.unitPrice ?? 0);
+                  const rowAvailMap: Record<string, number> = {};
+                  warehouseProducts.forEach((w) => {
+                    rowAvailMap[w.id] = getRowAvailablePieces(idx, w.id);
+                  });
+                  const rowAvailPieces = selectedWh ? rowAvailMap[selectedWh.id] ?? 0 : 0;
+                  const maxQtyInUnit = selectedWh
+                    ? getMaxQtyInUnit(selectedWh, rowAvailPieces, prod.unit)
+                    : 1_000_000;
+                  const reqRowPieces = selectedWh
+                    ? convertQuantityToPieces(selectedWh, Number(prod.quantity) || 0, prod.unit)
+                    : 0;
+                  const isOverStock = Boolean(selectedWh && reqRowPieces > rowAvailPieces + 0.01);
+                  const rowNotice = rowStockNotices[idx];
 
                   return (
                     <div
@@ -1340,6 +1554,8 @@ export const ClientFormModal: React.FC<Props> = ({
                         <WarehouseProductSearchSelect
                           products={warehouseProducts}
                           selectedId={prod.warehouseId || ''}
+                          disallowOutOfStock={true}
+                          availablePiecesMap={rowAvailMap}
                           onSelect={(whId) => handleSelectWarehouseProduct(idx, whId)}
                           placeholder="Ombordagi mahsulotni qidiring (brend, nom, marka) yoki ro'yxatdan tanlang..."
                           allowClearManual={true}
@@ -1347,16 +1563,27 @@ export const ClientFormModal: React.FC<Props> = ({
                         {selectedWh && (
                           <div className="mt-1.5 p-2 rounded-lg bg-indigo-50/70 border border-indigo-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium">
                             <span className="text-neutral-700">
-                              Zaxirada:{' '}
-                              <strong className="text-neutral-900">
-                                {selectedWh.totalPieces} {selectedWh.pieceUnitName || 'dona'}
+                              Mavjud zaxira:{' '}
+                              <strong className={rowAvailPieces <= 0 ? 'text-rose-700' : 'text-neutral-900'}>
+                                {rowAvailPieces} {selectedWh.pieceUnitName || 'dona'}
                               </strong>
                               {selectedWh.packageUnitName
-                                ? ` (${Math.floor(selectedWh.totalPieces / (selectedWh.piecesPerPackage || 1))} ${selectedWh.packageUnitName})`
+                                ? ` (${Math.floor(rowAvailPieces / (selectedWh.piecesPerPackage || 1))} ${selectedWh.packageUnitName})`
                                 : ''}
                             </span>
                             <span className="text-indigo-900 font-bold font-mono">
                               Eng kam sotilish narxi: {getWarehouseSellingPriceForUnit(selectedWh, prod.unit)} USD (1 {prod.unit})
+                            </span>
+                          </div>
+                        )}
+                        {(rowNotice || isOverStock || (selectedWh && rowAvailPieces <= 0)) && (
+                          <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <span>
+                              {rowNotice ||
+                                (isOverStock
+                                  ? `So'ralgan miqdor mavjud qoldiqdan oshib ketdi! Ko'pi bilan ${maxQtyInUnit} ${prod.unit} (${rowAvailPieces} ${selectedWh?.pieceUnitName || 'dona'}) sotish mumkin.`
+                                  : `Ushbu mahsulotdan omborda mavjud qoldiq qolmagan (0 ${selectedWh?.pieceUnitName || 'dona'}).`)}
                             </span>
                           </div>
                         )}
@@ -1413,6 +1640,7 @@ export const ClientFormModal: React.FC<Props> = ({
                           <input
                             type="number"
                             min="0"
+                            max={selectedWh ? maxQtyInUnit : 1_000_000}
                             step="any"
                             placeholder="1"
                             value={prod.quantity || ''}
@@ -1426,7 +1654,11 @@ export const ClientFormModal: React.FC<Props> = ({
                                 })
                               )
                             }
-                            className="w-full px-3 py-2 bg-white rounded-xl border border-neutral-200 focus:border-rose-500 text-xs sm:text-sm text-neutral-900 font-mono tabular-nums outline-none h-[38px] font-semibold"
+                            className={`w-full px-3 py-2 bg-white rounded-xl border text-xs sm:text-sm text-neutral-900 font-mono tabular-nums outline-none h-[38px] font-semibold ${
+                              isOverStock
+                                ? 'border-rose-400 focus:border-rose-600'
+                                : 'border-neutral-200 focus:border-rose-500'
+                            }`}
                           />
                         </div>
 
@@ -1877,6 +2109,12 @@ export const ClientFormModal: React.FC<Props> = ({
             </div>
 
               {/* Form Actions */}
+              {hasStockOverLimit && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>Ombordagi mavjud qoldiqdan ortiq miqdor kiritilgan. Saqlash uchun miqdorni mavjud qoldiqqa moslang.</span>
+                </div>
+              )}
               <div className={`pt-3 border-t border-rose-100 flex flex-wrap items-center gap-3 ${editingClient ? 'justify-between' : 'justify-end'}`}>
                 {editingClient && (
                   <button
@@ -1899,7 +2137,8 @@ export const ClientFormModal: React.FC<Props> = ({
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white text-xs sm:text-sm font-bold shadow-sm transition min-h-[44px] flex items-center gap-1.5 cursor-pointer"
+                    disabled={hasStockOverLimit}
+                    className="px-5 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 active:bg-rose-900 disabled:bg-neutral-300 disabled:text-neutral-500 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-bold shadow-sm transition min-h-[44px] flex items-center gap-1.5 cursor-pointer"
                   >
                     <Check className="w-4 h-4 stroke-[2.5]" />
                     <span>{editingClient ? 'Saqlash' : "Mijozni qo'shish"}</span>

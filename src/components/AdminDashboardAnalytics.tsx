@@ -4865,6 +4865,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                       const snap = block1SnapshotDate && chron ? chron.getStockAtDate(block1SnapshotDate) : null;
                       const stockInfo = snap
                         ? { primary: snap.primaryFormatted, secondary: snap.secondaryFormatted }
+                        : chron
+                        ? chron.currentFormatted
                         : formatWarehouseStock(p);
 
                       return (
@@ -4874,7 +4876,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                           className={`cursor-pointer transition-colors ${
                             index % 2 === 1 ? 'bg-neutral-50/50 hover:bg-rose-50/40' : 'bg-white hover:bg-rose-50/40'
                           }`}
-                          title="Ushbu mahsulot bo'yicha dastlabki qoldiq o'zgarishlari va sotuv xronologiyasini ko'rish uchun bosing"
+                          title="Ushbu mahsulot bo'yicha qoldiq harakati va sotuv xronologiyasini ko'rish uchun bosing"
                         >
                           <td className="py-3 px-3 text-center font-mono text-neutral-400">{globalIndex + 1}</td>
                           <td className="py-3 px-3 font-bold text-neutral-900 hover:text-rose-800 underline decoration-rose-200 underline-offset-2">
