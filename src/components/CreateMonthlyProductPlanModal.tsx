@@ -22,6 +22,7 @@ import {
   Columns,
 } from 'lucide-react';
 import { StickyTableWrapper } from './StickyTableWrapper';
+import { sanitizeNonNegativeNumber } from '../utils/inputSanitizers';
 import { exportMonthlyProductPlanToExcel } from '../utils/exportMonthlyPlanExcel';
 import {
   MonthlyPlan,
@@ -93,8 +94,19 @@ const createEmptyColumn = (seq: number): ProductColumnDef => ({
 const getWarehouseDisplayName = (wp: WarehouseProduct): string =>
   wp.brand ? `${wp.brand} - ${wp.name}` : wp.name;
 
-const getWarehouseUnitPrice = (wp: WarehouseProduct): number =>
-  round2(Number(wp.price || wp.minSellingPrice || 0));
+const getWarehouseUnitPrice = (wp: WarehouseProduct): number => {
+  const hasPkg = Boolean(
+    wp.packageUnitName && wp.packageUnitName.trim() && (wp.piecesPerPackage || 1) > 1
+  );
+  const pkgCount = hasPkg ? Math.max(1, wp.piecesPerPackage || 1) : 1;
+  const useMin = wp.minSellingPrice !== undefined && wp.minSellingPrice > 0;
+  const rawPrice = useMin ? Number(wp.minSellingPrice) : Number(wp.price || 0);
+  const unitType = useMin
+    ? wp.minSellingPricingUnitType || wp.pricingUnitType
+    : wp.pricingUnitType;
+  const perPiece = unitType === 'package' && hasPkg ? rawPrice / pkgCount : rawPrice;
+  return round2(perPiece);
+};
 
 const getWarehouseUnit = (wp: WarehouseProduct): string =>
   wp.pieceUnitName || wp.baseUnit || 'dona';
@@ -466,15 +478,10 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
 
   const handleCellQuantityChange = (clientId: string, colId: string, rawVal: string) => {
     setError('');
-    let parsed: number | '' = '';
-    if (rawVal !== '') {
-      const num = parseFloat(rawVal);
-      if (Number.isFinite(num) && num >= 0) {
-        parsed = round2(num);
-      } else {
-        parsed = 0;
-      }
-    }
+    const parsed: number | '' =
+      rawVal === ''
+        ? ''
+        : sanitizeNonNegativeNumber(rawVal, 0, { max: 1_000_000, decimals: 2 });
     setCellQuantities((prev) => ({
       ...prev,
       [clientId]: {

@@ -8,6 +8,7 @@ import {
   Client,
 } from '../types';
 import { formatMoney, formatDate } from '../utils/format';
+import { sanitizeNonNegativeNumber } from '../utils/inputSanitizers';
 import { storageService } from '../services/storage';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import {
@@ -516,7 +517,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
     const rawParsed: number | '' =
       valStr === ''
         ? ''
-        : Math.max(0, Number.isNaN(parseFloat(valStr)) ? 0 : Math.round(parseFloat(valStr) * 100) / 100);
+        : sanitizeNonNegativeNumber(valStr, 0, { max: 1_000_000_000, decimals: 2 });
 
     const cur: ClientDraftRow = clientDrafts[client.id] || {
       selected: false,

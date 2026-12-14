@@ -12,7 +12,18 @@ import {
   getAgentDisplayName,
 } from '../utils/format';
 import { UZBEKISTAN_REGIONS, formatAddress, parseLegacyAddress } from '../utils/location';
+import {
+  sanitizePhoneInput,
+  sanitizeIntegerInputStr,
+  sanitizeNonNegativeNumber,
+  sanitizeFiniteNumber,
+  sanitizeTextSafe,
+} from '../utils/inputSanitizers';
 import { storageService } from '../services/storage';
+import {
+  convertQuantityToPieces,
+  resolveWarehouseProductIntakeDate,
+} from '../utils/warehouseChronology';
 import { UsdConverterPanel } from './UsdConverterPanel';
 import { NakladnoyModal, NakladnoyData } from './NakladnoyModal';
 import { ExcelClientImporter, ImportedClientPayload } from './ExcelClientImporter';
@@ -287,7 +298,7 @@ export const ClientFormModal: React.FC<Props> = ({
   const handlePhoneChange = (idx: number, val: string) => {
     setPhones((prev) => {
       const copy = [...prev];
-      copy[idx] = val;
+      copy[idx] = sanitizePhoneInput(val);
       return copy;
     });
   };
@@ -407,13 +418,19 @@ export const ClientFormModal: React.FC<Props> = ({
   ) => {
     setProducts((prev) => {
       const updated = [...prev];
-      const item = { ...updated[index], [field]: value };
-      const qty = Number(item.quantity) || 0;
-      const uPrice = Number(item.unitPrice) || 0;
+      const sanitizedVal =
+        field === 'quantity'
+          ? sanitizeNonNegativeNumber(value, 0, { max: 1_000_000, decimals: 3 })
+          : field === 'unitPrice'
+            ? sanitizeNonNegativeNumber(value, 0, { max: 1_000_000_000, decimals: 2 })
+            : value;
+      const item = { ...updated[index], [field]: sanitizedVal };
+      const qty = sanitizeNonNegativeNumber(item.quantity, 0, { max: 1_000_000, decimals: 3 });
+      const uPrice = sanitizeNonNegativeNumber(item.unitPrice, 0, { max: 1_000_000_000, decimals: 2 });
       item.originalUnitPrice = uPrice;
 
       const baseTotal = qty * uPrice;
-      const pct = Number(item.discountPercent) || 0;
+      const pct = sanitizeFiniteNumber(item.discountPercent, 0, { min: 0, max: 100, decimals: 2 });
       const discAmt = Math.round(((baseTotal * pct) / 100) * 100) / 100;
       item.discountAmount = discAmt;
       item.totalPrice = Math.max(0, Math.round((baseTotal - discAmt) * 100) / 100);
@@ -437,7 +454,7 @@ export const ClientFormModal: React.FC<Props> = ({
         item.discountAmount = 0;
         item.totalPrice = Math.round(baseTotal * 100) / 100;
       } else {
-        const pct = Math.max(0, Math.min(100, parseFloat(pctVal) || 0));
+        const pct = sanitizeFiniteNumber(pctVal, 0, { min: 0, max: 100, decimals: 2 });
         const discAmt = Math.round(((baseTotal * pct) / 100) * 100) / 100;
         item.discountPercent = pct;
         item.discountAmount = discAmt;
@@ -463,7 +480,7 @@ export const ClientFormModal: React.FC<Props> = ({
         item.discountPercent = 0;
         item.totalPrice = Math.round(baseTotal * 100) / 100;
       } else {
-        const amt = Math.max(0, Math.min(baseTotal, parseFloat(amtVal) || 0));
+        const amt = sanitizeFiniteNumber(amtVal, 0, { min: 0, max: baseTotal, decimals: 2 });
         const pct = baseTotal > 0 ? Math.round(((amt / baseTotal) * 100) * 100) / 100 : 0;
         item.discountAmount = amt;
         item.discountPercent = pct;
@@ -482,7 +499,7 @@ export const ClientFormModal: React.FC<Props> = ({
       setOrderDiscountAmount('');
       return;
     }
-    const pct = Math.max(0, Math.min(100, parseFloat(val) || 0));
+    const pct = sanitizeFiniteNumber(val, 0, { min: 0, max: 100, decimals: 2 });
     const amt = Math.round(((rowDiscountedSum * pct) / 100) * 100) / 100;
     setOrderDiscountPercent(pct);
     setOrderDiscountAmount(amt);
@@ -494,7 +511,7 @@ export const ClientFormModal: React.FC<Props> = ({
       setOrderDiscountPercent('');
       return;
     }
-    const amt = Math.max(0, Math.min(rowDiscountedSum, parseFloat(val) || 0));
+    const amt = sanitizeFiniteNumber(val, 0, { min: 0, max: rowDiscountedSum, decimals: 2 });
     const pct = rowDiscountedSum > 0 ? Math.round(((amt / rowDiscountedSum) * 100) * 100) / 100 : 0;
     setOrderDiscountAmount(amt);
     setOrderDiscountPercent(pct);
@@ -545,7 +562,10 @@ export const ClientFormModal: React.FC<Props> = ({
   }, [currentDebtAmount, editingClient, effectiveInitialDebt, effectiveProductDebt]);
 
   const handleInitialDebtAmountChange = (rawVal: string) => {
-    const nextVal = rawVal === '' ? '' : Math.max(0, parseFloat(rawVal) || 0);
+    const nextVal =
+      rawVal === ''
+        ? ''
+        : sanitizeNonNegativeNumber(rawVal, 0, { max: 1_000_000_000, decimals: 2 });
     const nextInit = typeof nextVal === 'number' ? nextVal : 0;
     const prevInit = typeof initialDebtAmount === 'number' ? initialDebtAmount : 0;
     setInitialDebtAmount(nextVal);
@@ -643,16 +663,88 @@ export const ClientFormModal: React.FC<Props> = ({
     const primaryPhoneStr = cleanPhones.join(', ');
     const fullAddress = formatAddress(region, district, landmark);
 
-    // Deduct delivered products from warehouse if new client
-    if (!editingClient && validProducts.length > 0) {
-      validProducts.forEach((vp) => {
-        if (vp.warehouseId) {
-          storageService.deductProductFromWarehouse(vp.warehouseId, vp.quantity, vp.unit);
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (initialDebtDate && initialDebtDate > todayStr) {
+      setValidationError(
+        `Kelajakdagi sanani (${initialDebtDate}) bazaga kiritilgan sana sifatida belgilab bo'lmaydi!`
+      );
+      return;
+    }
+
+    const existingCreatedYMD = editingClient?.createdAt ? editingClient.createdAt.slice(0, 10) : '';
+    const effectiveCreatedYmd = initialDebtDate || existingCreatedYMD || todayStr;
+
+    const oldPiecesByWhId = new Map<string, number>();
+    if (editingClient) {
+      (editingClient.products || []).forEach((op) => {
+        if (!op.warehouseId) return;
+        const wh = warehouseProducts.find((w) => w.id === op.warehouseId);
+        if (!wh) return;
+        const pcs = convertQuantityToPieces(wh, Number(op.quantity) || 0, op.unit);
+        oldPiecesByWhId.set(wh.id, (oldPiecesByWhId.get(wh.id) || 0) + pcs);
+      });
+    }
+
+    const newPiecesByWhId = new Map<string, number>();
+    for (const vp of validProducts) {
+      if (!vp.warehouseId) continue;
+      const wh = warehouseProducts.find((w) => w.id === vp.warehouseId);
+      if (!wh) continue;
+      const intakeYmd = resolveWarehouseProductIntakeDate(wh);
+      if (effectiveCreatedYmd && intakeYmd && effectiveCreatedYmd < intakeYmd) {
+        setValidationError(
+          `"${wh.brand} - ${wh.name}" omborga ${intakeYmd} sanasida kiritilgan — undan oldingi sanaga (${effectiveCreatedYmd}) mijozga biriktirib bo'lmaydi!`
+        );
+        return;
+      }
+      const pcs = convertQuantityToPieces(wh, Number(vp.quantity) || 0, vp.unit);
+      newPiecesByWhId.set(wh.id, (newPiecesByWhId.get(wh.id) || 0) + pcs);
+    }
+
+    for (const [whId, reqPcs] of newPiecesByWhId.entries()) {
+      const wh = warehouseProducts.find((w) => w.id === whId);
+      if (!wh) continue;
+      const oldPcs = oldPiecesByWhId.get(whId) || 0;
+      const avail = Math.round(((wh.totalPieces || 0) + oldPcs) * 100) / 100;
+      if (reqPcs > avail + 0.01) {
+        setValidationError(
+          `"${wh.brand} - ${wh.name}" uchun omborda qoldiq yetarli emas (Talab: ${reqPcs} dona, Mavjud: ${avail} dona)!`
+        );
+        return;
+      }
+    }
+
+    // Deduct or restore warehouse stock using piece delta
+    if (!editingClient) {
+      newPiecesByWhId.forEach((reqPcs, whId) => {
+        const wh = warehouseProducts.find((w) => w.id === whId);
+        if (wh && reqPcs > 0) {
+          storageService.deductProductFromWarehouse(whId, reqPcs, wh.pieceUnitName || 'dona');
+        }
+      });
+    } else {
+      const allWhIds = new Set<string>([
+        ...Array.from(oldPiecesByWhId.keys()),
+        ...Array.from(newPiecesByWhId.keys()),
+      ]);
+      allWhIds.forEach((whId) => {
+        const wh = warehouseProducts.find((w) => w.id === whId);
+        if (!wh) return;
+        const delta =
+          Math.round(((newPiecesByWhId.get(whId) || 0) - (oldPiecesByWhId.get(whId) || 0)) * 100) /
+          100;
+        if (delta > 0.01) {
+          storageService.deductProductFromWarehouse(whId, delta, wh.pieceUnitName || 'dona');
+        } else if (delta < -0.01) {
+          storageService.restoreProductToWarehouseStockOnly(
+            whId,
+            Math.abs(delta),
+            wh.pieceUnitName || 'dona'
+          );
         }
       });
     }
 
-    const existingCreatedYMD = editingClient?.createdAt ? editingClient.createdAt.slice(0, 10) : '';
     const createdIsoDate = initialDebtDate
       ? editingClient && initialDebtDate === existingCreatedYMD
         ? editingClient.createdAt
@@ -684,29 +776,33 @@ export const ClientFormModal: React.FC<Props> = ({
       }
     }
 
+    const netFinalBalance = Math.round((finalCurrentDebt - finalCurrentAdvance) * 100) / 100;
+    finalCurrentDebt = netFinalBalance >= 0 ? netFinalBalance : 0;
+    finalCurrentAdvance = netFinalBalance < 0 ? Math.abs(netFinalBalance) : 0;
+
     onSave({
-      name: resolvedName,
-      clientCode: clientCode.trim() || undefined,
-      contactName: contactName.trim() || undefined,
+      name: sanitizeTextSafe(resolvedName, 300),
+      clientCode: sanitizeTextSafe(clientCode.trim(), 64) || undefined,
+      contactName: sanitizeTextSafe(contactName.trim(), 200) || undefined,
       businessType: businessTypes.length > 0 ? businessTypes.join(', ') : undefined,
       employeesCount: employeesCount.trim() || undefined,
-      apprenticesInfo: apprenticesInfo.trim() || undefined,
-      mainOils: mainOils.trim() || undefined,
-      sparePartsInfo: sparePartsInfo.trim() || undefined,
+      apprenticesInfo: sanitizeTextSafe(apprenticesInfo.trim(), 400) || undefined,
+      mainOils: sanitizeTextSafe(mainOils.trim(), 400) || undefined,
+      sparePartsInfo: sanitizeTextSafe(sparePartsInfo.trim(), 400) || undefined,
       workStartDate: workStartDate || undefined,
-      dayOff: dayOff.trim() || undefined,
+      dayOff: sanitizeTextSafe(dayOff.trim(), 120) || undefined,
       phone: primaryPhoneStr,
       phones: cleanPhones,
-      region: region.trim(),
-      district: district.trim(),
-      landmark: landmark.trim(),
-      address: fullAddress,
+      region: sanitizeTextSafe(region.trim(), 120),
+      district: sanitizeTextSafe(district.trim(), 120),
+      landmark: sanitizeTextSafe(landmark.trim(), 300),
+      address: sanitizeTextSafe(fullAddress, 400),
       products: validProducts,
       initialDebt: finalInitialDebt,
       currentDebt: finalCurrentDebt,
       currentAdvance: finalCurrentAdvance,
       manualBalanceOverride: finalManualOverride,
-      notes: notes.trim(),
+      notes: sanitizeTextSafe(notes.trim(), 2000),
       createdBy: editingClient ? editingClient.createdBy : currentUserUsername,
       createdAt: createdIsoDate,
       assignedAgent: assignedAgent || (editingClient ? getClientAssignedAgent(editingClient) : 'agentc1'),
@@ -828,7 +924,7 @@ export const ClientFormModal: React.FC<Props> = ({
                     type="text"
                     placeholder="Masalan: K-105"
                     value={clientCode}
-                    onChange={(e) => setClientCode(e.target.value)}
+                    onChange={(e) => setClientCode(sanitizeTextSafe(e.target.value, 64))}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 focus:border-rose-500 focus:ring-2 focus:ring-rose-200 text-sm text-neutral-900 placeholder:text-neutral-400 outline-none transition font-mono"
                   />
                 </div>
@@ -841,7 +937,7 @@ export const ClientFormModal: React.FC<Props> = ({
                     type="text"
                     placeholder="Masalan: Avto Servis Baraka"
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => setName(sanitizeTextSafe(e.target.value, 300))}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 focus:border-rose-500 focus:ring-2 focus:ring-rose-200 text-sm text-neutral-900 placeholder:text-neutral-400 outline-none transition"
                   />
                 </div>
@@ -854,7 +950,7 @@ export const ClientFormModal: React.FC<Props> = ({
                     type="text"
                     placeholder="Masalan: Sardor"
                     value={contactName}
-                    onChange={(e) => setContactName(e.target.value)}
+                    onChange={(e) => setContactName(sanitizeTextSafe(e.target.value, 200))}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 focus:border-rose-500 focus:ring-2 focus:ring-rose-200 text-sm text-neutral-900 placeholder:text-neutral-400 outline-none transition"
                   />
                 </div>
@@ -1050,10 +1146,13 @@ export const ClientFormModal: React.FC<Props> = ({
                     </label>
                     <input
                       type="text"
-                      placeholder="Masalan: 4 ta"
+                      inputMode="numeric"
+                      placeholder="Masalan: 4"
                       value={employeesCount}
-                      onChange={(e) => setEmployeesCount(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 focus:border-rose-500 focus:ring-2 focus:ring-rose-200 text-xs sm:text-sm text-neutral-900 placeholder:text-neutral-400 outline-none transition"
+                      onChange={(e) =>
+                        setEmployeesCount(sanitizeIntegerInputStr(e.target.value, { max: 100_000 }))
+                      }
+                      className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 focus:border-rose-500 focus:ring-2 focus:ring-rose-200 text-xs sm:text-sm text-neutral-900 placeholder:text-neutral-400 outline-none transition font-mono"
                     />
                   </div>
 
@@ -1299,7 +1398,14 @@ export const ClientFormModal: React.FC<Props> = ({
                             placeholder="1"
                             value={prod.quantity || ''}
                             onChange={(e) =>
-                              handleProductChange(idx, 'quantity', parseFloat(e.target.value) || 0)
+                              handleProductChange(
+                                idx,
+                                'quantity',
+                                sanitizeNonNegativeNumber(e.target.value, 0, {
+                                  max: 1_000_000,
+                                  decimals: 3,
+                                })
+                              )
                             }
                             className="w-full px-3 py-2 bg-white rounded-xl border border-neutral-200 focus:border-rose-500 text-xs sm:text-sm text-neutral-900 font-mono tabular-nums outline-none h-[38px] font-semibold"
                           />
@@ -1316,7 +1422,14 @@ export const ClientFormModal: React.FC<Props> = ({
                             placeholder="0"
                             value={prod.unitPrice || ''}
                             onChange={(e) =>
-                              handleProductChange(idx, 'unitPrice', parseFloat(e.target.value) || 0)
+                              handleProductChange(
+                                idx,
+                                'unitPrice',
+                                sanitizeNonNegativeNumber(e.target.value, 0, {
+                                  max: 1_000_000_000,
+                                  decimals: 2,
+                                })
+                              )
                             }
                             className="w-full px-3 py-2 bg-white rounded-xl border border-neutral-200 focus:border-rose-500 text-xs sm:text-sm text-neutral-900 font-mono tabular-nums outline-none h-[38px]"
                           />
@@ -1487,7 +1600,12 @@ export const ClientFormModal: React.FC<Props> = ({
                             onChange={(e) => {
                               setHasManuallyEditedDebt(true);
                               setCreditDebtAmount(
-                                e.target.value === '' ? '' : parseFloat(e.target.value) || 0
+                                e.target.value === ''
+                                  ? ''
+                                  : sanitizeNonNegativeNumber(e.target.value, 0, {
+                                      max: 1_000_000_000,
+                                      decimals: 2,
+                                    })
                               );
                             }}
                             placeholder={totalProductsSum.toString()}
@@ -1550,6 +1668,7 @@ export const ClientFormModal: React.FC<Props> = ({
                     <input
                       type="date"
                       value={initialDebtDate}
+                      max={new Date().toISOString().slice(0, 10)}
                       onChange={(e) => setInitialDebtDate(e.target.value)}
                       className="w-full px-3 py-2 bg-white rounded-xl border border-amber-300 focus:border-amber-600 focus:ring-1 focus:ring-amber-300 text-xs font-bold text-neutral-900 font-mono outline-none"
                     />
@@ -1574,7 +1693,12 @@ export const ClientFormModal: React.FC<Props> = ({
                       onChange={(e) => {
                         setHasManuallyEditedCurrentBalance(true);
                         setCurrentDebtAmount(
-                          e.target.value === '' ? '' : parseFloat(e.target.value) || 0
+                          e.target.value === ''
+                            ? ''
+                            : sanitizeNonNegativeNumber(e.target.value, 0, {
+                                max: 1_000_000_000,
+                                decimals: 2,
+                              })
                         );
                       }}
                       className="w-full px-3 py-2 bg-white rounded-xl border border-rose-300 focus:border-rose-600 focus:ring-1 focus:ring-rose-300 text-sm font-extrabold text-neutral-900 font-mono tabular-nums outline-none"
@@ -1600,7 +1724,12 @@ export const ClientFormModal: React.FC<Props> = ({
                       onChange={(e) => {
                         setHasManuallyEditedCurrentBalance(true);
                         setCurrentAdvance(
-                          e.target.value === '' ? '' : parseFloat(e.target.value) || 0
+                          e.target.value === ''
+                            ? ''
+                            : sanitizeNonNegativeNumber(e.target.value, 0, {
+                                max: 1_000_000_000,
+                                decimals: 2,
+                              })
                         );
                       }}
                       className="w-full px-3 py-2 bg-white rounded-xl border border-emerald-200 focus:border-emerald-500 text-sm font-extrabold text-neutral-900 font-mono tabular-nums outline-none"
@@ -1722,7 +1851,7 @@ export const ClientFormModal: React.FC<Props> = ({
                   rows={2}
                   placeholder="To'lov muddati, konvertatsiya kursi yoki boshqa eslatmalar..."
                   value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
+                  onChange={(e) => setNotes(sanitizeTextSafe(e.target.value, 2000))}
                   className="w-full px-3 py-2 rounded-xl border border-neutral-200 focus:border-rose-500 text-sm text-neutral-900 outline-none"
                 />
               </div>

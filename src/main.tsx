@@ -1,7 +1,10 @@
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { installGlobalNumericInputGuards } from './utils/inputSanitizers';
 import './index.css';
+
+installGlobalNumericInputGuards();
 
 if (typeof window !== 'undefined' && 'caches' in window) {
   caches

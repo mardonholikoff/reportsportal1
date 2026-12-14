@@ -6,8 +6,19 @@ import {
   SystemLog,
   WarehouseStockChangeLog,
 } from '../types';
-import { getPlanDateKey, getClosedDateKey } from '../services/storage';
-import { getLocalSystemLogs } from '../services/firebase';
+import { getPlanDateKey, getClosedDateKey } from './planDates';
+
+function readLocalSystemLogsSafe(): SystemLog[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem('savdo_system_logs_v1');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 export interface ProductChronologyTimelineItem {
   id: string;
@@ -74,9 +85,29 @@ export interface WarehouseProductChronologyResult {
   initialAndEditLogs: WarehouseStockChangeLog[];
   timelineEvents: ProductChronologyTimelineItem[];
   getStockAtDate: (dateYmd: string) => ProductDateStockSnapshot;
+  chronologyAnomalies?: {
+    hasPreIntakeSales: boolean;
+    preIntakeSaleDates: string[];
+    hasNegativeStockEvents: boolean;
+    negativeEventDates: string[];
+  };
 }
 
 export type ProductChronologyResult = WarehouseProductChronologyResult;
+
+export function resolveWarehouseProductIntakeDate(
+  product: WarehouseProduct,
+  fallbackYmd?: string
+): string {
+  if (!product) return fallbackYmd || '';
+  const raw =
+    product.initialIntakeDate ||
+    product.intakeDate ||
+    (product.createdAt ? product.createdAt.slice(0, 10) : '');
+  const trimmed = String(raw || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
+  return fallbackYmd || '';
+}
 
 export function formatPiecesForWarehouseProduct(
   p: WarehouseProduct,
@@ -725,19 +756,17 @@ function assembleProductChronology(
     rawTimeline.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
   }
 
-  const earliestEventDate =
-    rawTimeline.length > 0 && rawTimeline[0].dateStr < initialDate
-      ? rawTimeline[0].dateStr
-      : initialDate;
+  const preIntakeSaleDatesSet = new Set<string>();
+  const negativeEventDatesSet = new Set<string>();
 
   const timelineWithBalances: ProductChronologyTimelineItem[] = [];
   let runningPieces = initialPieces;
 
-  // 1st item: Initial database creation (Bosh qoldiq)
+  // 1st item: Initial database creation (Bosh qoldiq) — anchored on actual initialDate so pre-intake anomalies are visible
   timelineWithBalances.push({
     id: initialIntakeLog.id,
     timestamp: initialIntakeLog.timestamp,
-    dateStr: earliestEventDate,
+    dateStr: initialDate,
     eventType: 'initial_intake',
     title:
       editLogsOnly.length > 0
@@ -759,8 +788,15 @@ function assembleProductChronology(
   });
 
   rawTimeline.forEach((item) => {
+    if (item.eventType === 'sale' && item.dateStr && initialDate && item.dateStr < initialDate) {
+      preIntakeSaleDatesSet.add(item.dateStr);
+    }
     const before = runningPieces;
-    const after = Math.max(0, Math.round((before + item.deltaPieces) * 100) / 100);
+    const rawAfter = Math.round((before + item.deltaPieces) * 100) / 100;
+    if (rawAfter < -0.01 && item.dateStr) {
+      negativeEventDatesSet.add(item.dateStr);
+    }
+    const after = Math.max(0, rawAfter);
     runningPieces = after;
 
     const afterFormatted = formatPiecesForWarehouseProduct(product, after);
@@ -863,6 +899,12 @@ function assembleProductChronology(
     initialAndEditLogs: allInitialAndEditLogs,
     timelineEvents: timelineEventsDesc,
     getStockAtDate,
+    chronologyAnomalies: {
+      hasPreIntakeSales: preIntakeSaleDatesSet.size > 0,
+      preIntakeSaleDates: Array.from(preIntakeSaleDatesSet).sort(),
+      hasNegativeStockEvents: negativeEventDatesSet.size > 0,
+      negativeEventDates: Array.from(negativeEventDatesSet).sort(),
+    },
   };
 }
 
@@ -1297,7 +1339,7 @@ export function buildWarehouseChronologyMap(
 
   // 5. Read & pre-filter edit systemLogs ONCE (not 297x!)
   const resolvedSystemLogs =
-    systemLogs && systemLogs.length > 0 ? systemLogs : getLocalSystemLogs();
+    systemLogs && systemLogs.length > 0 ? systemLogs : readLocalSystemLogsSafe();
   const editSystemLogs = resolvedSystemLogs.filter(
     (sl) =>
       sl &&
@@ -1558,7 +1600,7 @@ export function buildWarehouseProductChronology(
   });
 
   const resolvedSystemLogs =
-    systemLogs && systemLogs.length > 0 ? systemLogs : getLocalSystemLogs();
+    systemLogs && systemLogs.length > 0 ? systemLogs : readLocalSystemLogsSafe();
   const editSystemLogs = resolvedSystemLogs.filter(
     (sl) =>
       sl &&

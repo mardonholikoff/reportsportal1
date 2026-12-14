@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Client, DailyPlanItem, PlanActionType } from '../types';
 import { formatMoney, formatDateDMY } from '../utils/format';
 import { parseLegacyAddress } from '../utils/location';
+import { sanitizeNonNegativeNumber, sanitizeTextSafe } from '../utils/inputSanitizers';
 import {
   X,
   Search,
@@ -220,17 +221,26 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
     return count;
   }, [selectedRegion, selectedDistrict, debtFilter, advanceFilter, selectedProduct]);
 
-  // Allaqachon tanlangan sanadagi (planDate) rejada bor bo'lgan mijozlar ID lari (bir kun uchun 1 marta tanlash mumkin)
-  const alreadyPlannedClientIds = useMemo(() => {
+  // Allaqachon tanlangan sanadagi (planDate) rejada bor bo'lgan mijozlar ID lari va kim tuzgani (bir kun uchun 1 marta tanlash mumkin)
+  const { alreadyPlannedClientIds, alreadyPlannedInfoByClient } = useMemo(() => {
     const ids = new Set<string>();
+    const infoMap = new Map<string, { agentUsername?: string; isClosed: boolean }>();
     existingPlans.forEach((p) => {
       if (!p || !p.clientId) return;
       const pDate = p.planDate || (p.createdAt ? p.createdAt.slice(0, 10) : '');
       if (pDate === planDate) {
         ids.add(p.clientId);
+        const existingInfo = infoMap.get(p.clientId);
+        const isClosed = Boolean(p.isClosed || p.status === 'yopildi');
+        if (!existingInfo || (!existingInfo.isClosed && isClosed)) {
+          infoMap.set(p.clientId, {
+            agentUsername: p.agentUsername || p.createdBy,
+            isClosed,
+          });
+        }
       }
     });
-    return ids;
+    return { alreadyPlannedClientIds: ids, alreadyPlannedInfoByClient: infoMap };
   }, [existingPlans, planDate]);
 
   // Sana o'zgarganda, yangi sanada allaqachon rejada bor bo'lgan mijozlarni tanlanganlar ro'yxatidan chiqaramiz
@@ -313,7 +323,8 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
   };
 
   const handleUpdateAmount = (id: string, val: string) => {
-    const parsed = val === '' ? '' : Math.max(0, parseFloat(val) || 0);
+    const parsed =
+      val === '' ? '' : sanitizeNonNegativeNumber(val, 0, { max: 1_000_000_000, decimals: 2 });
     setSelectedClientsMap((prev) => ({
       ...prev,
       [id]: {
@@ -324,11 +335,12 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
   };
 
   const handleUpdateNote = (id: string, note: string) => {
+    const cleanNote = sanitizeTextSafe(note, 1000);
     setSelectedClientsMap((prev) => ({
       ...prev,
       [id]: {
         ...(prev[id] || { plannedAction: 'joyiga borildi', plannedAmount: '', planNote: '' }),
-        planNote: note,
+        planNote: cleanNote,
       },
     }));
   };
@@ -846,11 +858,16 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
                       <div className="min-w-0 flex-1">
                         <div className="font-bold text-xs sm:text-sm text-neutral-900 leading-snug break-words flex items-center gap-2 flex-wrap">
                           <span>{client.name}</span>
-                          {isAlreadyInPlan && (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                              Shu sanada rejada bor ({formatDateDMY(planDate)})
-                            </span>
-                          )}
+                          {isAlreadyInPlan && (() => {
+                            const pInfo = alreadyPlannedInfoByClient.get(client.id);
+                            return (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                Shu sanada rejada bor ({formatDateDMY(planDate)}
+                                {pInfo?.agentUsername ? ` • @${pInfo.agentUsername}` : ''}
+                                {pInfo ? (pInfo.isClosed ? ' • Yopilgan' : ' • Ochiq') : ''})
+                              </span>
+                            );
+                          })()}
                         </div>
                         {hasDistinctContactName && (
                           <div className="text-[11px] text-neutral-600 font-medium leading-snug break-words mt-0.5">

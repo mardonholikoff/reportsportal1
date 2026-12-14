@@ -21,6 +21,7 @@ import {
 import { WarehouseProduct } from '../types';
 import { storageService } from '../services/storage';
 import { buildWarehouseProductChronology } from '../utils/warehouseChronology';
+import { sanitizeDecimalInputStr, sanitizeIntegerInputStr } from '../utils/inputSanitizers';
 import {
   ExcelWarehouseImporter,
   ImportedWarehouseProductPayload,
@@ -282,9 +283,11 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
   const profitPerPiece = sellingPerPiece - costPerPiece;
   const marginPercent = costPerPiece > 0 ? ((sellingPerPiece - costPerPiece) / costPerPiece) * 100 : 0;
 
-  // Net sold pieces up to today for editingProduct so changing initial stock updates current stock relative to operations
-  const editingNetSoldPieces = useMemo(() => {
-    if (!editingProduct) return 0;
+  // Net sold, restocked, and earliest sale date for editingProduct so changing initial stock updates current stock accurately
+  const editingChronologySummary = useMemo(() => {
+    if (!editingProduct) {
+      return { netSoldPieces: 0, totalRestockedPieces: 0, earliestSaleDate: '' };
+    }
     try {
       const chron = buildWarehouseProductChronology(
         editingProduct,
@@ -293,11 +296,24 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
         undefined,
         storageService.getWarehouseProducts()
       );
-      return Math.max(0, (chron.totalSoldPieces || 0) - (chron.totalReturnedPieces || 0));
+      const earliestSale =
+        chron.timelineEvents
+          .filter((ev) => ev.eventType === 'sale' && ev.dateStr)
+          .map((ev) => ev.dateStr)
+          .sort()[0] || '';
+      return {
+        netSoldPieces: Math.max(0, (chron.totalSoldPieces || 0) - (chron.totalReturnedPieces || 0)),
+        totalRestockedPieces: Math.max(0, chron.totalRestockedPieces || 0),
+        earliestSaleDate: earliestSale,
+      };
     } catch {
-      return 0;
+      return { netSoldPieces: 0, totalRestockedPieces: 0, earliestSaleDate: '' };
     }
   }, [editingProduct]);
+
+  const editingNetSoldPieces = editingChronologySummary.netSoldPieces;
+  const editingTotalRestockedPieces = editingChronologySummary.totalRestockedPieces;
+  const editingEarliestSaleDate = editingChronologySummary.earliestSaleDate;
 
   // Total Pieces and Total Volume
   const calculatedIntakePieces = useMemo(() => {
@@ -315,10 +331,20 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
           return parsedCustom;
         }
       }
-      return Math.max(0, Math.round((calculatedIntakePieces - editingNetSoldPieces) * 100) / 100);
+      return Math.max(
+        0,
+        Math.round((calculatedIntakePieces + editingTotalRestockedPieces - editingNetSoldPieces) * 100) / 100
+      );
     }
     return calculatedIntakePieces;
-  }, [editingProduct, isRemainingManuallyEdited, customRemainingPieces, calculatedIntakePieces, editingNetSoldPieces]);
+  }, [
+    editingProduct,
+    isRemainingManuallyEdited,
+    customRemainingPieces,
+    calculatedIntakePieces,
+    editingTotalRestockedPieces,
+    editingNetSoldPieces,
+  ]);
 
   const calculatedTotalVolume = useMemo(() => {
     return calculatedTotalPieces * parsedVolumePerPiece;
@@ -398,6 +424,27 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
     }
     if (!isBlock5Valid) {
       setFormError('5-blokda eng kam sotilish narxini (USD) to‘g‘ri kiriting!');
+      return;
+    }
+    const effectiveIntakeDate = intakeDate || todayStr;
+    if (effectiveIntakeDate > todayStr) {
+      setFormError(`Kelajakdagi sanaga (${effectiveIntakeDate}) ombor kirimi qilib bo'lmaydi!`);
+      return;
+    }
+    if (editingProduct && editingEarliestSaleDate && effectiveIntakeDate > editingEarliestSaleDate) {
+      setFormError(
+        `Ushbu mahsulot bo'yicha ${editingEarliestSaleDate} sanasida sotuv mavjud — kirim sanasini (${effectiveIntakeDate}) sotuvdan keyingi sanaga o'zgartirib bo'lmaydi!`
+      );
+      return;
+    }
+    if (
+      editingProduct &&
+      !isRemainingManuallyEdited &&
+      calculatedIntakePieces + editingTotalRestockedPieces - editingNetSoldPieces < -0.01
+    ) {
+      setFormError(
+        `Bosh qoldiq (${calculatedIntakePieces} dona) + yangi kelganlar (${editingTotalRestockedPieces} dona) sotilgan miqdordan (${editingNetSoldPieces} dona) kam bo'lishi mumkin emas!`
+      );
       return;
     }
 
@@ -769,7 +816,11 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                     step="any"
                     min="0.001"
                     value={volumePerPiece}
-                    onChange={(e) => setVolumePerPiece(e.target.value)}
+                    onChange={(e) =>
+                      setVolumePerPiece(
+                        sanitizeDecimalInputStr(e.target.value, { max: 1_000_000, maxDecimals: 3 })
+                      )
+                    }
                     placeholder="Masalan: 5"
                     className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-neutral-900 text-xs focus:outline-rose-600 bg-white disabled:bg-neutral-100"
                   />
@@ -935,7 +986,11 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                         min="1"
                         step="1"
                         value={piecesPerPackage}
-                        onChange={(e) => setPiecesPerPackage(e.target.value)}
+                        onChange={(e) =>
+                          setPiecesPerPackage(
+                            sanitizeIntegerInputStr(e.target.value, { max: 100_000 })
+                          )
+                        }
                         placeholder="Masalan: 4 yoki 5 dona (bo'sh qoldirish mumkin)"
                         className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-neutral-900 text-xs focus:outline-rose-600 bg-white disabled:bg-neutral-100"
                       />
@@ -1106,7 +1161,11 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                       min="0"
                       step="any"
                       value={price}
-                      onChange={(e) => setPrice(e.target.value)}
+                      onChange={(e) =>
+                        setPrice(
+                          sanitizeDecimalInputStr(e.target.value, { max: 1_000_000_000, maxDecimals: 2 })
+                        )
+                      }
                       placeholder="Narxsiz kiritish uchun bo'sh qoldiring"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-neutral-900 text-xs sm:text-sm focus:outline-rose-600 bg-white font-mono font-bold"
                     />
@@ -1185,6 +1244,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                   type="date"
                   disabled={!isBlock4Unlocked}
                   value={intakeDate}
+                  max={todayStr}
                   onChange={(e) => setIntakeDate(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-neutral-900 text-xs sm:text-sm focus:outline-emerald-600 bg-white"
                 />
@@ -1209,7 +1269,10 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                     const nextPieces =
                       nextUnit === 'package' ? qtyNum * parsedPiecesPerPkg : qtyNum;
                     const remainingPieces = editingProduct
-                      ? Math.max(0, Math.round((nextPieces - editingNetSoldPieces) * 100) / 100)
+                      ? Math.max(
+                          0,
+                          Math.round((nextPieces + editingTotalRestockedPieces - editingNetSoldPieces) * 100) / 100
+                        )
                       : nextPieces;
                     setCustomRemainingPieces(String(remainingPieces));
                   }}
@@ -1236,7 +1299,10 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                   step="any"
                   value={intakeQuantity}
                   onChange={(e) => {
-                    const nextVal = e.target.value;
+                    const nextVal = sanitizeDecimalInputStr(e.target.value, {
+                      max: 1_000_000_000,
+                      maxDecimals: 2,
+                    });
                     setIntakeQuantity(nextVal);
                     setIsRemainingManuallyEdited(false);
                     const qtyNum = Math.max(0, parseFloat(nextVal) || 0);
@@ -1245,7 +1311,10 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                         ? qtyNum * parsedPiecesPerPkg
                         : qtyNum;
                     const remainingPieces = editingProduct
-                      ? Math.max(0, Math.round((nextPieces - editingNetSoldPieces) * 100) / 100)
+                      ? Math.max(
+                          0,
+                          Math.round((nextPieces + editingTotalRestockedPieces - editingNetSoldPieces) * 100) / 100
+                        )
                       : nextPieces;
                     setCustomRemainingPieces(String(remainingPieces));
                   }}
@@ -1277,7 +1346,12 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                           : String(calculatedIntakePieces)
                       }
                       onChange={(e) => {
-                        setCustomRemainingPieces(e.target.value);
+                        setCustomRemainingPieces(
+                          sanitizeDecimalInputStr(e.target.value, {
+                            max: 1_000_000_000,
+                            maxDecimals: 2,
+                          })
+                        );
                         setIsRemainingManuallyEdited(true);
                       }}
                       className="w-32 px-3 py-2 rounded-xl border border-amber-400 text-neutral-900 text-xs sm:text-sm font-mono font-bold bg-white focus:outline-amber-600"
@@ -1449,7 +1523,11 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                   step="any"
                   required
                   value={minSellingPrice}
-                  onChange={(e) => setMinSellingPrice(e.target.value)}
+                  onChange={(e) =>
+                    setMinSellingPrice(
+                      sanitizeDecimalInputStr(e.target.value, { max: 1_000_000_000, maxDecimals: 2 })
+                    )
+                  }
                   placeholder="Masalan: 35"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 text-neutral-900 text-xs sm:text-sm focus:outline-indigo-600 bg-white font-mono font-bold"
                 />

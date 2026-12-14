@@ -15,6 +15,7 @@ import {
   getClientAssignedAgentAtTime,
 } from '../utils/format';
 import { parseLegacyAddress } from '../utils/location';
+import { sanitizeDecimalInputStr, sanitizeIntegerInputStr } from '../utils/inputSanitizers';
 import { exportWarehouseToExcel } from '../utils/exportWarehouseExcel';
 import {
   exportClientsAnnualToExcel,
@@ -5224,7 +5225,11 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     step="any"
                     placeholder="Min"
                     value={minDebtFilter}
-                    onChange={(e) => setMinDebtFilter(e.target.value)}
+                    onChange={(e) =>
+                      setMinDebtFilter(
+                        sanitizeDecimalInputStr(e.target.value, { max: 1_000_000_000, maxDecimals: 2 })
+                      )
+                    }
                     className="w-16 text-xs font-mono outline-none bg-transparent text-neutral-900"
                   />
                   <span className="text-neutral-300">-</span>
@@ -5234,7 +5239,11 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     step="any"
                     placeholder="Max"
                     value={maxDebtFilter}
-                    onChange={(e) => setMaxDebtFilter(e.target.value)}
+                    onChange={(e) =>
+                      setMaxDebtFilter(
+                        sanitizeDecimalInputStr(e.target.value, { max: 1_000_000_000, maxDecimals: 2 })
+                      )
+                    }
                     className="w-16 text-xs font-mono outline-none bg-transparent text-neutral-900"
                   />
                 </div>
@@ -6398,18 +6407,24 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     <input
                       type="number"
                       min="1"
+                      step="1"
                       placeholder="Min"
                       value={minActionCount}
-                      onChange={(e) => setMinActionCount(e.target.value)}
+                      onChange={(e) =>
+                        setMinActionCount(sanitizeIntegerInputStr(e.target.value, { max: 100_000 }))
+                      }
                       className="w-12 text-xs font-mono outline-none bg-transparent text-neutral-900"
                     />
                     <span className="text-neutral-300">-</span>
                     <input
                       type="number"
                       min="1"
+                      step="1"
                       placeholder="Max"
                       value={maxActionCount}
-                      onChange={(e) => setMaxActionCount(e.target.value)}
+                      onChange={(e) =>
+                        setMaxActionCount(sanitizeIntegerInputStr(e.target.value, { max: 100_000 }))
+                      }
                       className="w-12 text-xs font-mono outline-none bg-transparent text-neutral-900"
                     />
                   </div>

@@ -30,6 +30,7 @@ import { WarehouseProduct, DailyPlanItem, Client, ProductItem, WarehouseStockCha
 import { storageService, getPlanDateKey, getClosedDateKey } from '../services/storage';
 import { syncWarehouseProductToFirestore, addSystemLog } from '../services/firebase';
 import { formatMoney, formatDateDMY, getAgentDisplayName } from '../utils/format';
+import { sanitizeDecimalInputStr, sanitizeTextSafe } from '../utils/inputSanitizers';
 import {
   buildWarehouseProductChronology,
   formatPiecesForWarehouseProduct,
@@ -163,6 +164,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
   const [editInitQtyStr, setEditInitQtyStr] = useState<string>('');
   const [editInitNote, setEditInitNote] = useState<string>('');
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
+  const [editInitError, setEditInitError] = useState<string | null>(null);
 
   const hasPackageForInit = Boolean(
     activeProduct &&
@@ -191,6 +193,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
     );
     setEditInitNote('');
     setSaveSuccessMsg(null);
+    setEditInitError(null);
   }, [isOpen, activeProduct?.id, chronology?.initialPieces, hasPackageForInit, piecesPerPkgForInit]);
 
   // Yangi keldi (omborga qo'shimcha kirim) holatlari (Faqat adminlar)
@@ -303,6 +306,23 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
       setEditRestockError("Sanani to'g'ri tanlang.");
       return;
     }
+    if (editRestockDate > todayYmd) {
+      setEditRestockError(`Kelajakdagi sanaga (${editRestockDate}) kirim saqlab bo'lmaydi.`);
+      return;
+    }
+    if (chronology.initialDate && editRestockDate < chronology.initialDate) {
+      setEditRestockError(
+        `Kirim sanasi mahsulot bazaga kiritilgan sanadan (${chronology.initialDate}) oldin bo'lishi mumkin emas.`
+      );
+      return;
+    }
+    const oldDelta = Math.max(0, Number(editingRestockLog.deltaPieces) || 0);
+    if (chronology.currentPieces + previewEditedRestockPieces - oldDelta < -0.01) {
+      setEditRestockError(
+        `Kirim miqdorini bunchalik kamaytirib bo'lmaydi — amaldagi joriy qoldiq manfiy (${Math.round((chronology.currentPieces + previewEditedRestockPieces - oldDelta) * 100) / 100} dona) bo'lib qoladi!`
+      );
+      return;
+    }
 
     const editorUsername = user?.username || 'adminc';
     const netSold = Math.round((chronology.totalSoldPieces - chronology.totalReturnedPieces) * 100) / 100;
@@ -389,6 +409,17 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
       setRestockErrorMsg("Kirim miqdorini 0 yoki undan katta son qilib kiriting.");
       return;
     }
+    const effRestockDate = restockDate || todayYmd;
+    if (effRestockDate > todayYmd) {
+      setRestockErrorMsg(`Kelajakdagi sanaga (${effRestockDate}) kirim qo'shib bo'lmaydi.`);
+      return;
+    }
+    if (chronology.initialDate && effRestockDate < chronology.initialDate) {
+      setRestockErrorMsg(
+        `Kirim sanasi mahsulot bazaga kiritilgan sanadan (${chronology.initialDate}) oldin bo'lishi mumkin emas.`
+      );
+      return;
+    }
     setRestockErrorMsg(null);
     const editorUsername = user?.username || 'adminc';
     const updated = storageService.addWarehouseProductRestock(
@@ -470,6 +501,14 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
 
   const handleSaveInitialStockChange = () => {
     if (!isAdmin || !activeProduct || !chronology) return;
+    if (previewNewInitialPieces + totalRestockedPieces - netSoldUpToTodayPieces < -0.01) {
+      setEditInitError(
+        `Bosh qoldiq (${previewNewInitialPieces} dona) + yangi kelganlar (${totalRestockedPieces} dona) amaldagi sof sotuvdan (${netSoldUpToTodayPieces} dona) kam bo'lishi mumkin emas!`
+      );
+      setSaveSuccessMsg(null);
+      return;
+    }
+    setEditInitError(null);
     const editorUsername = user?.username || 'adminc';
     const oldInitPieces = chronology.initialPieces;
     const updated = storageService.updateWarehouseInitialStock(
@@ -1301,7 +1340,12 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                               placeholder="0"
                               value={restockQtyStr}
                               onChange={(e) => {
-                                setRestockQtyStr(e.target.value);
+                                setRestockQtyStr(
+                                  sanitizeDecimalInputStr(e.target.value, {
+                                    max: 1_000_000_000,
+                                    maxDecimals: 2,
+                                  })
+                                );
                                 setRestockErrorMsg(null);
                                 setRestockSuccessMsg(null);
                               }}
@@ -1335,7 +1379,11 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                           <input
                             type="date"
                             value={restockDate}
-                            onChange={(e) => setRestockDate(e.target.value || todayYmd)}
+                            max={todayYmd}
+                            onChange={(e) => {
+                              setRestockDate(e.target.value || todayYmd);
+                              setRestockErrorMsg(null);
+                            }}
                             className="w-full h-9 px-2 rounded-xl border border-emerald-300 bg-white font-mono font-bold text-xs text-emerald-950 focus:outline-none focus:border-emerald-700"
                           />
                         </div>
@@ -1349,7 +1397,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                             type="text"
                             placeholder="Partiya / yetkazuvchi..."
                             value={restockNote}
-                            onChange={(e) => setRestockNote(e.target.value)}
+                            onChange={(e) => setRestockNote(sanitizeTextSafe(e.target.value, 500))}
                             className="w-full h-9 px-2.5 rounded-xl border border-emerald-300 bg-white text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-emerald-700"
                           />
                         </div>
@@ -1446,6 +1494,19 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                   </div>
                 )}
 
+                {isAdmin && editInitError && (
+                  <div className="p-2 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-bold flex items-center justify-between gap-2">
+                    <span>{editInitError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setEditInitError(null)}
+                      className="text-rose-700 hover:text-rose-950 px-1.5 py-0.5 text-xs font-bold cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+
                 {isAdmin && (
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 items-center">
                     {/* 1. Birlik tanlash (Agar korobka/qadoq bo'lsa) */}
@@ -1502,6 +1563,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                             const next = Math.max(0, (parseFloat(editInitQtyStr) || 0) - 1);
                             setEditInitQtyStr(String(next));
                             setSaveSuccessMsg(null);
+                            setEditInitError(null);
                           }}
                           className="w-8 h-8 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-900 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
                           title="Kamaytirish (-1)"
@@ -1514,8 +1576,14 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                           step="any"
                           value={editInitQtyStr}
                           onChange={(e) => {
-                            setEditInitQtyStr(e.target.value);
+                            setEditInitQtyStr(
+                              sanitizeDecimalInputStr(e.target.value, {
+                                max: 1_000_000_000,
+                                maxDecimals: 2,
+                              })
+                            );
                             setSaveSuccessMsg(null);
+                            setEditInitError(null);
                           }}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
@@ -2466,7 +2534,12 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                     step="any"
                     value={editRestockQtyStr}
                     onChange={(e) => {
-                      setEditRestockQtyStr(e.target.value);
+                      setEditRestockQtyStr(
+                        sanitizeDecimalInputStr(e.target.value, {
+                          max: 1_000_000_000,
+                          maxDecimals: 2,
+                        })
+                      );
                       setEditRestockError(null);
                     }}
                     className="w-full px-3 py-2 rounded-xl border border-neutral-300 font-mono font-bold text-sm text-neutral-900 focus:outline-emerald-600"
@@ -2481,6 +2554,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                   <input
                     type="date"
                     value={editRestockDate}
+                    max={todayYmd}
                     onChange={(e) => {
                       setEditRestockDate(e.target.value);
                       setEditRestockError(null);

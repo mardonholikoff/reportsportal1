@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Client, FinancialMethodType } from '../types';
 import { formatMoney } from '../utils/format';
+import { sanitizeDecimalInputStr, sanitizeNonNegativeNumber, sanitizeTextSafe } from '../utils/inputSanitizers';
 import { X, Calculator } from 'lucide-react';
 
 const PAYMENT_METHODS: { id: FinancialMethodType; label: string }[] = [
@@ -65,39 +66,29 @@ export const QuickPaymentModal: React.FC<Props> = ({
   }, [client, isOpen]);
 
   const numRate = useMemo(() => {
-    const r = parseFloat(exchangeRate);
-    return r > 0 ? r : 12800;
+    const r = sanitizeNonNegativeNumber(exchangeRate, 12800, { max: 1_000_000, decimals: 2 });
+    return r >= 1 ? r : 12800;
   }, [exchangeRate]);
 
   if (!isOpen || !client) return null;
 
   const currentDebt = client.currentDebt;
   const currentAdvance = client.currentAdvance;
-  const numAmount = typeof amount === 'number' ? amount : Number(amount) || 0;
-  const numAmountUzs = typeof amountUzs === 'number' ? amountUzs : Number(amountUzs) || 0;
+  const numAmount = sanitizeNonNegativeNumber(amount, 0, { max: 1_000_000_000, decimals: 2 });
+  const numAmountUzs = sanitizeNonNegativeNumber(amountUzs, 0, { max: 1_000_000_000_000, decimals: 2 });
 
-  let calculatedNewDebt = currentDebt;
-  let calculatedNewAdvance = currentAdvance;
-
-  if (mode === 'pay_debt') {
-    if (numAmount <= currentDebt) {
-      calculatedNewDebt = Math.round((currentDebt - numAmount) * 100) / 100;
-    } else {
-      calculatedNewDebt = 0;
-      calculatedNewAdvance = Math.round((currentAdvance + (numAmount - currentDebt)) * 100) / 100;
-    }
-  } else if (mode === 'add_debt') {
-    calculatedNewDebt = Math.round((currentDebt + numAmount) * 100) / 100;
-  } else if (mode === 'advance') {
-    calculatedNewAdvance = Math.round((currentAdvance + numAmount) * 100) / 100;
-  }
+  const baseNet = (Number(currentDebt) || 0) - (Number(currentAdvance) || 0);
+  const deltaNet = mode === 'add_debt' ? numAmount : -numAmount;
+  const nextNet = Math.round((baseNet + deltaNet) * 100) / 100;
+  const calculatedNewDebt = nextNet >= 0 ? nextNet : 0;
+  const calculatedNewAdvance = nextNet < 0 ? Math.abs(nextNet) : 0;
 
   const selectedMethodLabel =
     PAYMENT_METHODS.find((m) => m.id === paymentMethod)?.label || 'Naqd pul';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (numAmount <= 0) return;
+    if (!Number.isFinite(numAmount) || numAmount <= 0) return;
 
     const effectiveUzs =
       isUzsMode
@@ -301,9 +292,12 @@ export const QuickPaymentModal: React.FC<Props> = ({
                         setAmountUzs('');
                         setAmount('');
                       } else {
-                        const uzsVal = parseFloat(raw) || 0;
+                        const uzsVal = sanitizeNonNegativeNumber(raw, 0, {
+                          max: 1_000_000_000_000,
+                          decimals: 2,
+                        });
                         setAmountUzs(uzsVal);
-                        if (numRate > 0) {
+                        if (numRate >= 1) {
                           setAmount(Math.round((uzsVal / numRate) * 100) / 100);
                         }
                       }
@@ -321,12 +315,18 @@ export const QuickPaymentModal: React.FC<Props> = ({
                     step="any"
                     value={exchangeRate}
                     onChange={(e) => {
-                      const rawRate = e.target.value;
-                      setExchangeRate(rawRate);
-                      const parsed = parseFloat(rawRate);
-                      if (parsed > 0) {
+                      const cleanRateStr = sanitizeDecimalInputStr(e.target.value, {
+                        max: 1_000_000,
+                        maxDecimals: 2,
+                      });
+                      setExchangeRate(cleanRateStr);
+                      const parsed = sanitizeNonNegativeNumber(cleanRateStr, 0, {
+                        max: 1_000_000,
+                        decimals: 2,
+                      });
+                      if (parsed >= 1) {
                         try {
-                          localStorage.setItem('savdo_usd_uzs_rate_v1', rawRate);
+                          localStorage.setItem('savdo_usd_uzs_rate_v1', String(parsed));
                         } catch {
                           // ignore
                         }
@@ -360,9 +360,12 @@ export const QuickPaymentModal: React.FC<Props> = ({
                   setAmount('');
                   if (isUzsMode) setAmountUzs('');
                 } else {
-                  const usdVal = parseFloat(raw) || 0;
+                  const usdVal = sanitizeNonNegativeNumber(raw, 0, {
+                    max: 1_000_000_000,
+                    decimals: 2,
+                  });
                   setAmount(usdVal);
-                  if (isUzsMode && numRate > 0) {
+                  if (isUzsMode && numRate >= 1) {
                     setAmountUzs(Math.round(usdVal * numRate));
                   }
                 }
@@ -386,7 +389,7 @@ export const QuickPaymentModal: React.FC<Props> = ({
               type="text"
               placeholder="Masalan: Chek raqami yoki qo'shimcha ma'lumot"
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => setNote(sanitizeTextSafe(e.target.value, 500))}
               className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 focus:border-rose-500 text-xs text-neutral-900 outline-none"
             />
           </div>

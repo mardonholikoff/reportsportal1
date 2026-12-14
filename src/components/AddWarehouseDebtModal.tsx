@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Client, WarehouseProduct } from '../types';
 import { formatMoney } from '../utils/format';
+import { sanitizeNonNegativeNumber, sanitizeTextSafe } from '../utils/inputSanitizers';
 import { UsdConverterPanel } from './UsdConverterPanel';
 import { X, Warehouse, CheckCircle2, UserCheck } from 'lucide-react';
 
@@ -68,7 +69,10 @@ export const AddWarehouseDebtModal: React.FC<Props> = ({
   };
 
   const oldDebt = selectedClient?.currentDebt || 0;
-  const newDebt = Math.round((oldDebt + numAmount) * 100) / 100;
+  const oldAdvance = selectedClient?.currentAdvance || 0;
+  const netAfter = Math.round((oldDebt - oldAdvance + numAmount) * 100) / 100;
+  const newDebt = netAfter >= 0 ? netAfter : 0;
+  const newAdvance = netAfter < 0 ? Math.abs(netAfter) : 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
@@ -174,7 +178,11 @@ export const AddWarehouseDebtModal: React.FC<Props> = ({
                 value={amount}
                 onChange={(e) => {
                   const val = e.target.value;
-                  setAmount(val === '' ? '' : Math.max(0, parseFloat(val)));
+                  setAmount(
+                    val === ''
+                      ? ''
+                      : sanitizeNonNegativeNumber(val, 0, { max: 1_000_000_000, decimals: 2 })
+                  );
                 }}
                 placeholder="Masalan: 250"
                 className="w-full px-3.5 py-3 rounded-xl border border-neutral-300 text-neutral-900 text-base sm:text-lg font-bold font-mono focus:outline-rose-600 bg-white tabular-nums pr-16"
@@ -200,7 +208,7 @@ export const AddWarehouseDebtModal: React.FC<Props> = ({
             <input
               type="text"
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => setNote(sanitizeTextSafe(e.target.value, 1000))}
               placeholder="Masalan: Ombordan tovar berildi, nakladnoy №..., va h.k."
               className="w-full px-3 py-2 text-xs rounded-xl border border-neutral-300 text-neutral-900 focus:outline-rose-600 bg-white"
             />
@@ -213,13 +221,21 @@ export const AddWarehouseDebtModal: React.FC<Props> = ({
                 <span>Oldingi qarzdorlik:</span>
                 <span className="font-mono font-bold text-neutral-800">{formatMoney(oldDebt)}</span>
               </div>
+              {oldAdvance > 0 && (
+                <div className="flex items-center justify-between text-emerald-700">
+                  <span>Oldingi haqdorlik (avans):</span>
+                  <span className="font-mono font-bold">-{formatMoney(oldAdvance)}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between text-rose-700 font-bold">
                 <span>Ombordagi qarzdorlik qo'shilishi:</span>
                 <span className="font-mono">+{formatMoney(numAmount)}</span>
               </div>
               <div className="pt-2 border-t border-rose-200/80 flex items-center justify-between font-bold text-neutral-900 text-sm">
-                <span>Yangi qarzdorlik miqdori:</span>
-                <span className="font-mono text-rose-900">{formatMoney(newDebt)}</span>
+                <span>{newAdvance > 0 ? "Qoladigan haqdorlik (avans):" : "Yangi qarzdorlik miqdori:"}</span>
+                <span className={`font-mono ${newAdvance > 0 ? 'text-emerald-800' : 'text-rose-900'}`}>
+                  {formatMoney(newAdvance > 0 ? newAdvance : newDebt)}
+                </span>
               </div>
             </div>
           )}

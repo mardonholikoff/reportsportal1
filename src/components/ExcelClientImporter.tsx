@@ -3,6 +3,11 @@ import ExcelJS from 'exceljs';
 import { Client } from '../types';
 import { formatMoney } from '../utils/format';
 import { formatAddress, parseLegacyAddress } from '../utils/location';
+import {
+  parseStrictExcelNumeric,
+  sanitizePhoneInput,
+  sanitizeTextSafe,
+} from '../utils/inputSanitizers';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import {
   FileSpreadsheet,
@@ -155,15 +160,9 @@ function extractCellText(val: ExcelJS.CellValue): string {
   return String(val).trim();
 }
 
-// Parse number safely from Excel string (e.g. "$1,250.50", "1 200 USD", "-500")
+// Parse number strictly from Excel string (e.g. "$1,250.50", "1 200 USD"), rejecting corrupt mixed text/phone numbers
 function parseNumericValue(raw: string): number {
-  if (!raw) return 0;
-  const cleaned = raw
-    .replace(/,/g, '.')
-    .replace(/[^\d.-]/g, '')
-    .trim();
-  const num = parseFloat(cleaned);
-  return Number.isFinite(num) ? Math.max(0, Math.round(num * 100) / 100) : 0;
+  return parseStrictExcelNumeric(raw, { allowNegative: false, max: 1_000_000_000, decimals: 2 }) ?? 0;
 }
 
 export const ExcelClientImporter: React.FC<Props> = ({
@@ -487,21 +486,21 @@ export const ExcelClientImporter: React.FC<Props> = ({
     }
 
     return rawVectors.map((vec, idx) => {
-      const rawName = getVal(vec.values, 'name');
+      const rawName = sanitizeTextSafe(getVal(vec.values, 'name'), 300);
       const rawPhone1 = getVal(vec.values, 'phone');
       const rawPhone2 = getVal(vec.values, 'extraPhone');
 
       const phonesList = [
-        ...rawPhone1.split(/[;,/]+/).map((s) => s.trim()),
-        ...rawPhone2.split(/[;,/]+/).map((s) => s.trim()),
-      ].filter(Boolean);
+        ...rawPhone1.split(/[;,/]+/).map((s) => sanitizePhoneInput(s).trim()),
+        ...rawPhone2.split(/[;,/]+/).map((s) => sanitizePhoneInput(s).trim()),
+      ].filter((p) => /\d/.test(p));
       const uniquePhones = Array.from(new Set(phonesList));
       const phoneStr = uniquePhones.join(', ');
 
-      let region = getVal(vec.values, 'region');
-      let district = getVal(vec.values, 'district');
-      let landmark = getVal(vec.values, 'landmark');
-      const rawAddress = getVal(vec.values, 'address');
+      let region = sanitizeTextSafe(getVal(vec.values, 'region'), 120);
+      let district = sanitizeTextSafe(getVal(vec.values, 'district'), 120);
+      let landmark = sanitizeTextSafe(getVal(vec.values, 'landmark'), 300);
+      const rawAddress = sanitizeTextSafe(getVal(vec.values, 'address'), 400);
 
       if ((!region || !district) && rawAddress) {
         const parsedLoc = parseLegacyAddress(rawAddress);
@@ -515,7 +514,7 @@ export const ExcelClientImporter: React.FC<Props> = ({
 
       const currentDebt = parseNumericValue(getVal(vec.values, 'currentDebt'));
       const currentAdvance = parseNumericValue(getVal(vec.values, 'currentAdvance'));
-      const notes = getVal(vec.values, 'notes');
+      const notes = sanitizeTextSafe(getVal(vec.values, 'notes'), 2000);
 
       const isValid = rawName.length > 0;
 

@@ -11,7 +11,6 @@ import {
   User,
   ChevronDown,
   ChevronUp,
-  Lock,
   Users,
   Percent,
   Tag,
@@ -23,6 +22,8 @@ import {
   ShoppingBag,
   Eye,
   EyeOff,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { Client, DailyPlanItem, MonthlyPlan } from '../types';
 import { storageService } from '../services/storage';
@@ -72,6 +73,7 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
 }) => {
   const handleOpen = onOpenCreatePlan || onOpenModal || (() => {});
   const [isCardExpanded, setIsCardExpanded] = useState(false);
+  const [isMatrixFullscreen, setIsMatrixFullscreen] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showClientsBreakdown, setShowClientsBreakdown] = useState(true);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
@@ -87,6 +89,15 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
     setFilterStartDate(plan?.startDate || '');
     setFilterEndDate(plan?.endDate || '');
   }, [plan?.id, plan?.startDate, plan?.endDate]);
+
+  useEffect(() => {
+    if (!isMatrixFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsMatrixFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMatrixFullscreen]);
 
   const isCustomDateRange = Boolean(
     plan &&
@@ -300,6 +311,272 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
   };
   const clientResults = progress.clientPlanResults || [];
 
+  const renderMatrixTable = (isFullscreen: boolean) => (
+    <StickyTableWrapper
+      maxHeightClassName={isFullscreen ? 'max-h-[calc(94vh-175px)]' : 'max-h-[480px]'}
+    >
+      <table className="w-full text-left border-collapse">
+        <thead className="bg-slate-100 sticky top-0 z-20 border-b border-slate-300 text-[11px] font-extrabold text-slate-700">
+          <tr>
+            <th className="py-2.5 px-3 w-[145px] min-w-[145px] max-w-[145px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] uppercase align-top bg-slate-100 border-r border-slate-300 sticky left-0 z-30">
+              Mijozlar ro&apos;yxati
+            </th>
+            <th className="py-2.5 px-3 w-[160px] min-w-[160px] max-w-[160px] sm:w-[210px] sm:min-w-[210px] sm:max-w-[210px] bg-slate-200 text-slate-800 border-r-2 border-slate-300 uppercase align-top sticky left-[145px] sm:left-[195px] z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]">
+              Mijoz reja va bajarilishi
+            </th>
+            {productColumns.map((pc, pcIdx) => (
+              <th
+                key={pc.key}
+                className={`py-2.5 px-3 min-w-[165px] bg-indigo-50 text-indigo-950 align-top ${
+                  pcIdx > 0 ? 'border-l border-slate-300' : ''
+                }`}
+              >
+                <div className="flex items-start justify-between gap-1.5 leading-snug">
+                  <div className="flex items-start gap-1">
+                    <Tag className="w-3 h-3 text-indigo-500 shrink-0 mt-0.5" />
+                    <span className="break-words">{pc.productName}</span>
+                  </div>
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-black shrink-0 ${
+                      pc.percentage >= 100
+                        ? 'bg-emerald-600 text-white'
+                        : pc.percentage > 0
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {pc.percentage}%
+                  </span>
+                </div>
+                <div className="text-[10px] font-mono font-bold text-indigo-800 mt-1">
+                  Reja: {formatNum(pc.totalQty)} {pc.unit}
+                </div>
+                <div className="text-[10px] font-mono font-bold text-emerald-700">
+                  Berildi: {formatNum(pc.deliveredQty)} {pc.unit}
+                </div>
+                <div className="w-full h-1.5 bg-indigo-200/70 rounded-full overflow-hidden mt-1">
+                  <div
+                    className={`h-full rounded-full ${
+                      pc.percentage >= 100 ? 'bg-emerald-500' : 'bg-indigo-600'
+                    }`}
+                    style={{ width: `${Math.min(100, pc.percentage)}%` }}
+                  />
+                </div>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-200 text-xs">
+          {filteredClientResults.length === 0 ? (
+            <tr>
+              <td
+                colSpan={2 + productColumns.length}
+                className="py-6 text-center text-xs text-slate-500"
+              >
+                Tanlangan filtr bo&apos;yicha mijoz topilmadi.
+              </td>
+            </tr>
+          ) : (
+            filteredClientResults.map((cr) => {
+              const paymentMethodsEntries = Object.entries(cr.byPaymentMethod || {}).filter(
+                ([, amt]) => amt > 0
+              );
+
+              const prodQtyMap = new Map<string, { qty: number; usd: number; unit: string }>();
+              (cr.plannedProducts || []).forEach((pp) => {
+                const wId = (pp.warehouseId || '').trim();
+                const k = wId ? `wh:${wId}` : `name:${normProdName(pp.productName)}`;
+                const prev = prodQtyMap.get(k);
+                const q = Number(pp.quantity) || 0;
+                const u = Number(pp.totalPrice) || 0;
+                if (prev) {
+                  prev.qty = Math.round((prev.qty + q) * 100) / 100;
+                  prev.usd = Math.round((prev.usd + u) * 100) / 100;
+                } else {
+                  prodQtyMap.set(k, {
+                    qty: Math.round(q * 100) / 100,
+                    usd: Math.round(u * 100) / 100,
+                    unit: pp.unit || 'dona',
+                  });
+                }
+              });
+
+              const delivMap = cr.deliveredByProductKey || {};
+
+              return (
+                <tr key={cr.clientId} className="group hover:bg-slate-50 transition-colors align-top">
+                  <td className="py-2.5 px-3 w-[145px] min-w-[145px] max-w-[145px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] bg-white group-hover:bg-slate-50 border-r border-slate-200 sticky left-0 z-10">
+                    <div className="font-bold text-slate-800 break-words">{cr.clientName}</div>
+                    <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap mt-0.5 font-mono">
+                      {cr.clientCode && <span>Kod: {cr.clientCode}</span>}
+                      {cr.clientPhone && <span>• {cr.clientPhone}</span>}
+                    </div>
+                  </td>
+
+                  {/* Client Total Progress (Sticky Left Column 2) */}
+                  <td className="py-2.5 px-3 w-[160px] min-w-[160px] max-w-[160px] sm:w-[210px] sm:min-w-[210px] sm:max-w-[210px] bg-slate-100 group-hover:bg-slate-100 border-r-2 border-slate-300 sticky left-[145px] sm:left-[195px] z-10 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-slate-900 font-mono">
+                          Reja: {formatNum(cr.targetQuantity ?? 0)} dona
+                        </div>
+                        <div className="text-[11px] font-bold text-emerald-700 mt-0.5 font-mono">
+                          Berildi: {formatNum(cr.deliveredQuantity ?? 0)} dona
+                        </div>
+                        <div className="text-[10px] font-semibold text-slate-500 font-mono">
+                          {formatNum(cr.deliveredAmount)} / {formatNum(cr.targetAmount)} USD
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-black text-xs font-mono shrink-0 ${
+                          cr.percentage >= 100
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : cr.percentage > 0
+                              ? 'bg-indigo-100 text-indigo-800'
+                              : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        <Percent className="w-3 h-3" />
+                        {cr.percentage}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden mt-1.5">
+                      <div
+                        className={`h-full rounded-full ${
+                          cr.percentage >= 100 ? 'bg-emerald-500' : 'bg-indigo-600'
+                        }`}
+                        style={{ width: `${Math.min(100, cr.percentage)}%` }}
+                      />
+                    </div>
+                    {paymentMethodsEntries.length > 0 && (
+                      <div className="flex items-center gap-1 flex-wrap mt-1.5">
+                        {paymentMethodsEntries.map(([mKey, mVal]) => (
+                          <span
+                            key={mKey}
+                            className="inline-block px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800 font-bold text-[10px]"
+                          >
+                            {PAYMENT_METHOD_LABELS[mKey] || mKey}: {formatNum(mVal)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+
+                  {/* Per-product cells showing BOTH Reja AND Berildi */}
+                  {productColumns.map((pc, pcIdx) => {
+                    const plannedEntry = prodQtyMap.get(pc.key);
+                    const plannedQty = plannedEntry?.qty || 0;
+                    const deliveredInfo = delivMap[pc.key];
+                    const deliveredQty = deliveredInfo?.qty || 0;
+                    const cellPct =
+                      plannedQty > 0
+                        ? Math.min(100, Math.round(((deliveredQty / plannedQty) * 100) * 10) / 10)
+                        : 0;
+                    const unit = plannedEntry?.unit || pc.unit;
+
+                    return (
+                      <td
+                        key={pc.key}
+                        className={`py-2.5 px-3 text-right font-mono ${
+                          pcIdx > 0 ? 'border-l border-slate-200/80' : ''
+                        } ${
+                          plannedQty > 0
+                            ? deliveredQty >= plannedQty
+                              ? 'bg-emerald-50/60'
+                              : deliveredQty > 0
+                                ? 'bg-indigo-50/45'
+                                : 'bg-slate-50/40'
+                            : deliveredQty > 0
+                              ? 'bg-amber-50/45'
+                              : ''
+                        }`}
+                      >
+                        {plannedQty > 0 ? (
+                          <div className="space-y-0.5">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <span className="font-bold text-slate-700 text-[11px]">
+                                Reja: {formatNum(plannedQty)} {unit}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                                  cellPct >= 100
+                                    ? 'bg-emerald-600 text-white'
+                                    : cellPct > 0
+                                      ? 'bg-indigo-600 text-white'
+                                      : 'bg-slate-200 text-slate-600'
+                                }`}
+                              >
+                                {cellPct}%
+                              </span>
+                            </div>
+                            <div
+                              className={`text-[11px] font-extrabold ${
+                                deliveredQty > 0 ? 'text-emerald-700' : 'text-slate-400'
+                              }`}
+                            >
+                              Berildi: {formatNum(deliveredQty)} {unit}
+                            </div>
+                            <div className="w-full h-1 bg-slate-200/90 rounded-full overflow-hidden mt-1">
+                              <div
+                                className={`h-full rounded-full ${
+                                  cellPct >= 100 ? 'bg-emerald-500' : 'bg-indigo-500'
+                                }`}
+                                style={{ width: `${Math.min(100, cellPct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ) : deliveredQty > 0 ? (
+                          <div className="space-y-0.5">
+                            <div className="text-[11px] font-extrabold text-emerald-700">
+                              Berildi: {formatNum(deliveredQty)} {unit}
+                            </div>
+                            <div className="text-[9.5px] font-sans font-semibold text-amber-700">
+                              Rejada 0
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-300 font-semibold">—</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+        <tfoot className="bg-indigo-50 border-t-2 border-indigo-200 text-xs font-extrabold">
+          <tr>
+            <td className="py-2.5 px-3 w-[145px] min-w-[145px] max-w-[145px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] text-indigo-950 bg-indigo-50 border-r border-indigo-200 sticky left-0 z-20">
+              JAMI ({clientResults.length} ta mijoz)
+            </td>
+            <td className="py-2.5 px-3 w-[160px] min-w-[160px] max-w-[160px] sm:w-[210px] sm:min-w-[210px] sm:max-w-[210px] bg-indigo-50 border-r-2 border-indigo-200 text-indigo-950 font-mono sticky left-[145px] sm:left-[195px] z-20 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]">
+              <div>Reja: {formatNum(mainStat.targetQuantity ?? 0)} dona</div>
+              <div className="text-emerald-700">
+                Berildi: {formatNum(mainStat.deliveredQuantity ?? 0)} dona ({mainStat.percentage}%)
+              </div>
+            </td>
+            {productColumns.map((pc, pcIdx) => (
+              <td
+                key={pc.key}
+                className={`py-2.5 px-3 text-right font-mono text-indigo-950 ${
+                  pcIdx > 0 ? 'border-l border-indigo-200' : ''
+                }`}
+              >
+                <div>
+                  Reja: {formatNum(pc.totalQty)} {pc.unit}
+                </div>
+                <div className="text-emerald-700">
+                  Berildi: {formatNum(pc.deliveredQty)} {pc.unit} ({pc.percentage}%)
+                </div>
+              </td>
+            ))}
+          </tr>
+        </tfoot>
+      </table>
+    </StickyTableWrapper>
+  );
+
   return (
     <div className="bg-white border border-indigo-200/90 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
       {/* Top Row: Title, Summary & Expand/Edit Actions */}
@@ -330,11 +607,6 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900 group-hover:text-indigo-700 transition-colors">
                 1 Oylik Mahsulot Berish Rejasi Indikatori
               </h3>
-              {(agentLabel || plan.agentUsername) && (
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                  Agent: {getAgentDisplayName(agentLabel || plan.agentUsername)}
-                </span>
-              )}
               {isCardExpanded && (
                 <>
                   <span
@@ -353,12 +625,6 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                   </span>
                 </>
               )}
-              {!progress.isExpired && canEdit && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-violet-50 text-violet-800 border border-violet-200">
-                  <Lock className="w-3 h-3" />
-                  Faol reja
-                </span>
-              )}
             </div>
             <div className="flex items-center gap-3 text-xs text-slate-500 mt-1 flex-wrap">
               <span className="inline-flex items-center gap-1 font-medium font-mono">
@@ -373,12 +639,6 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                 <Clock className="w-3.5 h-3.5" />
                 {progress.isExpired ? 'Muddat tugagan' : `${progress.daysLeft} kun qoldi`}
               </span>
-              {clientResults.length > 0 && (
-                <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
-                  <Users className="w-3.5 h-3.5" />
-                  Rejadagi mijozlar: {clientResults.length} ta
-                </span>
-              )}
             </div>
           </div>
         </div>
@@ -786,6 +1046,15 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                   </div>
                   <button
                     type="button"
+                    onClick={() => setIsMatrixFullscreen(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold shadow-2xs cursor-pointer transition"
+                    title="Jadvalni katta oynada ochish"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span>Kengaytirish</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setShowClientsBreakdown((prev) => !prev)}
                     className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
                   >
@@ -804,272 +1073,7 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
 
               {showClientsBreakdown && (
                 <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs">
-                  <StickyTableWrapper maxHeightClassName="max-h-[480px]">
-                    <table className="w-full text-left border-collapse">
-                      <thead className="bg-slate-100 sticky top-0 z-20 border-b border-slate-300 text-[11px] font-extrabold text-slate-700">
-                        <tr>
-                          <th className="py-2.5 px-3 min-w-[190px] w-48 uppercase align-top">
-                            Mijozlar ro&apos;yxati
-                          </th>
-                          <th className="py-2.5 px-3 min-w-[205px] w-52 bg-slate-200/80 text-slate-800 border-l border-slate-300 uppercase align-top">
-                            Mijoz reja va bajarilishi
-                          </th>
-                          {productColumns.map((pc) => (
-                            <th
-                              key={pc.key}
-                              className="py-2.5 px-3 min-w-[165px] bg-indigo-50 text-indigo-950 border-l border-slate-300 align-top"
-                            >
-                              <div className="flex items-start justify-between gap-1.5 leading-snug">
-                                <div className="flex items-start gap-1">
-                                  <Tag className="w-3 h-3 text-indigo-500 shrink-0 mt-0.5" />
-                                  <span className="break-words">{pc.productName}</span>
-                                </div>
-                                <span
-                                  className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-black shrink-0 ${
-                                    pc.percentage >= 100
-                                      ? 'bg-emerald-600 text-white'
-                                      : pc.percentage > 0
-                                        ? 'bg-indigo-600 text-white'
-                                        : 'bg-slate-200 text-slate-600'
-                                  }`}
-                                >
-                                  {pc.percentage}%
-                                </span>
-                              </div>
-                              <div className="text-[10px] font-mono font-bold text-indigo-800 mt-1">
-                                Reja: {formatNum(pc.totalQty)} {pc.unit}
-                              </div>
-                              <div className="text-[10px] font-mono font-bold text-emerald-700">
-                                Berildi: {formatNum(pc.deliveredQty)} {pc.unit}
-                              </div>
-                              <div className="w-full h-1.5 bg-indigo-200/70 rounded-full overflow-hidden mt-1">
-                                <div
-                                  className={`h-full rounded-full ${
-                                    pc.percentage >= 100 ? 'bg-emerald-500' : 'bg-indigo-600'
-                                  }`}
-                                  style={{ width: `${Math.min(100, pc.percentage)}%` }}
-                                />
-                              </div>
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200 text-xs">
-                        {filteredClientResults.length === 0 ? (
-                          <tr>
-                            <td
-                              colSpan={2 + productColumns.length}
-                              className="py-6 text-center text-xs text-slate-500"
-                            >
-                              Tanlangan filtr bo&apos;yicha mijoz topilmadi.
-                            </td>
-                          </tr>
-                        ) : (
-                          filteredClientResults.map((cr) => {
-                            const paymentMethodsEntries = Object.entries(
-                              cr.byPaymentMethod || {}
-                            ).filter(([, amt]) => amt > 0);
-
-                            const prodQtyMap = new Map<
-                              string,
-                              { qty: number; usd: number; unit: string }
-                            >();
-                            (cr.plannedProducts || []).forEach((pp) => {
-                              const wId = (pp.warehouseId || '').trim();
-                              const k = wId ? `wh:${wId}` : `name:${normProdName(pp.productName)}`;
-                              const prev = prodQtyMap.get(k);
-                              const q = Number(pp.quantity) || 0;
-                              const u = Number(pp.totalPrice) || 0;
-                              if (prev) {
-                                prev.qty = Math.round((prev.qty + q) * 100) / 100;
-                                prev.usd = Math.round((prev.usd + u) * 100) / 100;
-                              } else {
-                                prodQtyMap.set(k, {
-                                  qty: Math.round(q * 100) / 100,
-                                  usd: Math.round(u * 100) / 100,
-                                  unit: pp.unit || 'dona',
-                                });
-                              }
-                            });
-
-                            const delivMap = cr.deliveredByProductKey || {};
-
-                            return (
-                              <tr
-                                key={cr.clientId}
-                                className="hover:bg-slate-50/90 transition-colors align-top"
-                              >
-                                <td className="py-2.5 px-3">
-                                  <div className="font-bold text-slate-800">{cr.clientName}</div>
-                                  <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap mt-0.5 font-mono">
-                                    {cr.clientCode && <span>Kod: {cr.clientCode}</span>}
-                                    {cr.clientPhone && <span>• {cr.clientPhone}</span>}
-                                  </div>
-                                </td>
-
-                                {/* Client Total Progress */}
-                                <td className="py-2.5 px-3 bg-slate-100/75 border-l border-slate-200">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div>
-                                      <div className="font-extrabold text-slate-900 font-mono">
-                                        Reja: {formatNum(cr.targetQuantity ?? 0)} dona
-                                      </div>
-                                      <div className="text-[11px] font-bold text-emerald-700 mt-0.5 font-mono">
-                                        Berildi: {formatNum(cr.deliveredQuantity ?? 0)} dona
-                                      </div>
-                                      <div className="text-[10px] font-semibold text-slate-500 font-mono">
-                                        {formatNum(cr.deliveredAmount)} / {formatNum(cr.targetAmount)} USD
-                                      </div>
-                                    </div>
-                                    <span
-                                      className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-black text-xs font-mono ${
-                                        cr.percentage >= 100
-                                          ? 'bg-emerald-100 text-emerald-800'
-                                          : cr.percentage > 0
-                                            ? 'bg-indigo-100 text-indigo-800'
-                                            : 'bg-slate-200 text-slate-600'
-                                      }`}
-                                    >
-                                      <Percent className="w-3 h-3" />
-                                      {cr.percentage}%
-                                    </span>
-                                  </div>
-                                  <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden mt-1.5">
-                                    <div
-                                      className={`h-full rounded-full ${
-                                        cr.percentage >= 100 ? 'bg-emerald-500' : 'bg-indigo-600'
-                                      }`}
-                                      style={{ width: `${Math.min(100, cr.percentage)}%` }}
-                                    />
-                                  </div>
-                                  {paymentMethodsEntries.length > 0 && (
-                                    <div className="flex items-center gap-1 flex-wrap mt-1.5">
-                                      {paymentMethodsEntries.map(([mKey, mVal]) => (
-                                        <span
-                                          key={mKey}
-                                          className="inline-block px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800 font-bold text-[10px]"
-                                        >
-                                          {PAYMENT_METHOD_LABELS[mKey] || mKey}: {formatNum(mVal)}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-                                </td>
-
-                                {/* Per-product cells showing BOTH Reja AND Berildi */}
-                                {productColumns.map((pc) => {
-                                  const plannedEntry = prodQtyMap.get(pc.key);
-                                  const plannedQty = plannedEntry?.qty || 0;
-                                  const deliveredInfo = delivMap[pc.key];
-                                  const deliveredQty = deliveredInfo?.qty || 0;
-                                  const cellPct =
-                                    plannedQty > 0
-                                      ? Math.min(
-                                          100,
-                                          Math.round(((deliveredQty / plannedQty) * 100) * 10) / 10
-                                        )
-                                      : 0;
-                                  const unit = plannedEntry?.unit || pc.unit;
-
-                                  return (
-                                    <td
-                                      key={pc.key}
-                                      className={`py-2.5 px-3 border-l border-slate-200/80 text-right font-mono ${
-                                        plannedQty > 0
-                                          ? deliveredQty >= plannedQty
-                                            ? 'bg-emerald-50/60'
-                                            : deliveredQty > 0
-                                              ? 'bg-indigo-50/45'
-                                              : 'bg-slate-50/40'
-                                          : deliveredQty > 0
-                                            ? 'bg-amber-50/45'
-                                            : ''
-                                      }`}
-                                    >
-                                      {plannedQty > 0 ? (
-                                        <div className="space-y-0.5">
-                                          <div className="flex items-center justify-end gap-1.5">
-                                            <span className="font-bold text-slate-700 text-[11px]">
-                                              Reja: {formatNum(plannedQty)} {unit}
-                                            </span>
-                                            <span
-                                              className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
-                                                cellPct >= 100
-                                                  ? 'bg-emerald-600 text-white'
-                                                  : cellPct > 0
-                                                    ? 'bg-indigo-600 text-white'
-                                                    : 'bg-slate-200 text-slate-600'
-                                              }`}
-                                            >
-                                              {cellPct}%
-                                            </span>
-                                          </div>
-                                          <div
-                                            className={`text-[11px] font-extrabold ${
-                                              deliveredQty > 0
-                                                ? 'text-emerald-700'
-                                                : 'text-slate-400'
-                                            }`}
-                                          >
-                                            Berildi: {formatNum(deliveredQty)} {unit}
-                                          </div>
-                                          <div className="w-full h-1 bg-slate-200/90 rounded-full overflow-hidden mt-1">
-                                            <div
-                                              className={`h-full rounded-full ${
-                                                cellPct >= 100 ? 'bg-emerald-500' : 'bg-indigo-500'
-                                              }`}
-                                              style={{ width: `${Math.min(100, cellPct)}%` }}
-                                            />
-                                          </div>
-                                        </div>
-                                      ) : deliveredQty > 0 ? (
-                                        <div className="space-y-0.5">
-                                          <div className="text-[11px] font-extrabold text-emerald-700">
-                                            Berildi: {formatNum(deliveredQty)} {unit}
-                                          </div>
-                                          <div className="text-[9.5px] font-sans font-semibold text-amber-700">
-                                            Rejada 0
-                                          </div>
-                                        </div>
-                                      ) : (
-                                        <span className="text-slate-300 font-semibold">—</span>
-                                      )}
-                                    </td>
-                                  );
-                                })}
-                              </tr>
-                            );
-                          })
-                        )}
-                      </tbody>
-                      <tfoot className="bg-indigo-50 border-t-2 border-indigo-200 text-xs font-extrabold">
-                        <tr>
-                          <td className="py-2.5 px-3 text-indigo-950">
-                            JAMI ({clientResults.length} ta mijoz)
-                          </td>
-                          <td className="py-2.5 px-3 border-l border-indigo-200 text-indigo-950 font-mono">
-                            <div>Reja: {formatNum(mainStat.targetQuantity ?? 0)} dona</div>
-                            <div className="text-emerald-700">
-                              Berildi: {formatNum(mainStat.deliveredQuantity ?? 0)} dona ({mainStat.percentage}%)
-                            </div>
-                          </td>
-                          {productColumns.map((pc) => (
-                            <td
-                              key={pc.key}
-                              className="py-2.5 px-3 border-l border-indigo-200 text-right font-mono text-indigo-950"
-                            >
-                              <div>
-                                Reja: {formatNum(pc.totalQty)} {pc.unit}
-                              </div>
-                              <div className="text-emerald-700">
-                                Berildi: {formatNum(pc.deliveredQty)} {pc.unit} ({pc.percentage}%)
-                              </div>
-                            </td>
-                          ))}
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </StickyTableWrapper>
+                  {renderMatrixTable(false)}
                 </div>
               )}
             </div>
@@ -1226,6 +1230,119 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
               <strong className="text-amber-900">Eslatma:</strong> {plan.notes}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Kengaytirilgan (Katta) Mahsulot Matritsa Jadvali Oynasi */}
+      {isMatrixFullscreen && clientResults.length > 0 && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-4 bg-black/65 backdrop-blur-xs animate-in fade-in duration-150"
+          onClick={() => setIsMatrixFullscreen(false)}
+        >
+          <div
+            className="w-[98vw] max-w-[98vw] h-[94vh] max-h-[94vh] bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-indigo-200 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 sm:px-6 py-3.5 bg-gradient-to-r from-indigo-700 via-violet-700 to-purple-800 text-white flex items-center justify-between gap-3 shrink-0 flex-wrap">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Package className="w-5 h-5 text-indigo-200 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold truncate">
+                    Mijozlar va mahsulotlar jadvali ({filteredClientResults.length} / {clientResults.length} ta mijoz, {productColumns.length} xil mahsulot)
+                  </h3>
+                  <p className="text-[11px] text-indigo-100/90 font-mono">
+                    {progress.filterStartDate} — {progress.filterEndDate} • Umumiy bajarilish: {progress.overallPercentage}%
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  disabled={isExportingExcel}
+                  className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>{isExportingExcel ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}</span>
+                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMatrixFullscreen(false);
+                      handleOpen();
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold border border-white/25 transition cursor-pointer"
+                  >
+                    Rejani tahrirlash
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsMatrixFullscreen(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-indigo-900 hover:bg-indigo-50 text-xs font-bold shadow-xs transition cursor-pointer"
+                >
+                  <Minimize2 className="w-4 h-4" />
+                  <span>Kichraytirish</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-bold w-fit">
+                <button
+                  type="button"
+                  onClick={() => setMatrixFilter('all')}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                    matrixFilter === 'all'
+                      ? 'bg-white text-indigo-800 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Barchasi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMatrixFilter('delivered')}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                    matrixFilter === 'delivered'
+                      ? 'bg-white text-emerald-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Mahsulot olganlar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMatrixFilter('pending')}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                    matrixFilter === 'pending'
+                      ? 'bg-white text-amber-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Olmaganlar
+                </button>
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={matrixSearch}
+                  onChange={(e) => setMatrixSearch(e.target.value)}
+                  placeholder="Mijoz qidirish..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="p-3 sm:p-4 flex-1 min-h-0 flex flex-col bg-slate-50/50">
+              <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs flex-1 min-h-0 flex flex-col">
+                {renderMatrixTable(true)}
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

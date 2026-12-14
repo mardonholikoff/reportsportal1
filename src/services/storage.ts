@@ -39,6 +39,20 @@ import {
   getAgentDisplayName,
   normalizeAssignableAgent,
 } from '../utils/format';
+import {
+  convertQuantityToPieces,
+  isMatchingWarehouseProduct,
+  buildWarehouseProductChronology,
+  resolveWarehouseProductIntakeDate,
+} from '../utils/warehouseChronology';
+import { getPlanDateKey, getClosedDateKey } from '../utils/planDates';
+import {
+  sanitizeClientRecord,
+  sanitizeWarehouseProductRecord,
+  sanitizeDailyPlanRecord,
+  sanitizeMonthlyPlanRecord,
+} from '../utils/inputSanitizers';
+export { getPlanDateKey, getClosedDateKey };
 
 const STORAGE_KEY = 'savdo_clients_data_v1';
 const SYNC_QUEUE_KEY = 'savdo_sync_queue_v1';
@@ -137,54 +151,6 @@ export function resolvePlanEditContext(
     return { wasClosed: false, editContext: 'reopened_after_close' };
   }
   return { wasClosed: false, editContext: 'open_plan' };
-}
-
-export function getPlanDateKey(p: DailyPlanItem | null | undefined): string {
-  if (!p) return '';
-  if (p.isClosed || p.status === 'yopildi') {
-    const closedKey = getClosedDateKey(p);
-    if (closedKey) return closedKey;
-  }
-  const lastClosed = String((p as any).lastClosedDateKey || '').trim();
-  if (lastClosed && /^\d{4}-\d{2}-\d{2}/.test(lastClosed)) {
-    return lastClosed.slice(0, 10);
-  }
-  if (p.planDate && /^\d{4}-\d{2}-\d{2}/.test(p.planDate.trim())) {
-    return p.planDate.trim().slice(0, 10);
-  }
-  if (p.createdAt) {
-    const d = new Date(p.createdAt);
-    if (!isNaN(d.getTime())) {
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
-    }
-    return p.createdAt.slice(0, 10);
-  }
-  return '';
-}
-
-export function getClosedDateKey(p: DailyPlanItem | null | undefined): string {
-  if (!p) return '';
-  const rawStr = (
-    (p as any).closedDisplayDate ||
-    (p as any).lastClosedDateKey ||
-    p.closedAt ||
-    ''
-  ).trim();
-  if (!rawStr) return '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(rawStr)) {
-    return rawStr;
-  }
-  const d = new Date(rawStr);
-  if (!isNaN(d.getTime())) {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  }
-  return rawStr.slice(0, 10);
 }
 
 export function getPlanSoldProductsData(plan: DailyPlanItem | null | undefined): {
@@ -531,9 +497,9 @@ class StorageService {
   public saveClients(clients: Client[]): void {
     if (typeof window === 'undefined') return;
     const deletedIds = getDeletedClientIds();
-    const clean = clients.filter(
-      (c) => c && c.id && !deletedIds.has(c.id) && !isLegacyWipedRecord(c.id)
-    );
+    const clean = clients
+      .filter((c) => c && c.id && !deletedIds.has(c.id) && !isLegacyWipedRecord(c.id))
+      .map((c) => sanitizeClientRecord(c));
     this.clientsCache = clean;
     this.rebuildClientsMap(clean);
     this.plansCache = null; // Invalidate plans cache in case activeClientIds changed
@@ -1071,15 +1037,19 @@ class StorageService {
     const client = this.getClients().find((c) => c.id === id);
     if (!client) return null;
 
+    const net = Math.round(((Number(newDebt) || 0) - (Number(newAdvance) || 0)) * 100) / 100;
+    const safeDebt = net >= 0 ? net : 0;
+    const safeAdvance = net < 0 ? Math.abs(net) : 0;
+
     let updatedNotes = client.notes || '';
     if (noteAddition) {
       const timeStr = new Date().toLocaleDateString('uz-UZ');
       updatedNotes = updatedNotes ? `${updatedNotes} | [${timeStr}]: ${noteAddition}` : `[${timeStr}]: ${noteAddition}`;
     }
 
-    const currentLogs = client.logs || [];
+    const currentLogs = [...(client.logs || [])];
     const defaultChanged = Math.abs(
-      (client.currentDebt || 0) - newDebt + ((newAdvance || 0) - (client.currentAdvance || 0))
+      (client.currentDebt || 0) - safeDebt + (safeAdvance - (client.currentAdvance || 0))
     );
     currentLogs.unshift({
       id: 'log_' + Date.now() + '_pay',
@@ -1088,11 +1058,11 @@ class StorageService {
       timestamp: new Date().toISOString(),
       type: 'payment',
       title: "Hisob-kitob yangilandi",
-      details: `${author} tomonidan o'zgartirildi: ${noteAddition || ''}. Yangi qarz: ${newDebt} USD, Yangi avans: ${newAdvance} USD.`,
+      details: `${author} tomonidan o'zgartirildi: ${noteAddition || ''}. Yangi qarz: ${safeDebt} USD, Yangi avans: ${safeAdvance} USD.`,
       amountChanged:
         conversionMeta?.usdAmount && conversionMeta.usdAmount > 0
           ? conversionMeta.usdAmount
-          : defaultChanged || Math.abs((client.currentDebt || 0) - newDebt),
+          : defaultChanged || Math.abs((client.currentDebt || 0) - safeDebt),
       amountUzs: conversionMeta?.amountUzs,
       exchangeRate: conversionMeta?.exchangeRate,
       purpose: conversionMeta?.purpose || 'payment',
@@ -1100,8 +1070,8 @@ class StorageService {
     });
 
     return this.updateClient(id, {
-      currentDebt: Math.max(0, newDebt),
-      currentAdvance: Math.max(0, newAdvance),
+      currentDebt: safeDebt,
+      currentAdvance: safeAdvance,
       notes: updatedNotes,
       logs: currentLogs,
     });
@@ -1775,16 +1745,18 @@ class StorageService {
     if (typeof window === 'undefined') return;
     const deletedIds = getDeletedClientIds();
     const deletedPlanIds = getDeletedPlanIds();
-    const activeWithin7Days = plans.filter(
-      (p) =>
-        p &&
-        p.clientId &&
-        !deletedIds.has(p.clientId) &&
-        !deletedPlanIds.has(p.id) &&
-        !isLegacyWipedRecord(p.id) &&
-        !isLegacyWipedRecord(p.clientId) &&
-        !isClosedPlanExpired7Days(p)
-    );
+    const activeWithin7Days = plans
+      .filter(
+        (p) =>
+          p &&
+          p.clientId &&
+          !deletedIds.has(p.clientId) &&
+          !deletedPlanIds.has(p.id) &&
+          !isLegacyWipedRecord(p.id) &&
+          !isLegacyWipedRecord(p.clientId) &&
+          !isClosedPlanExpired7Days(p)
+      )
+      .map((p) => sanitizeDailyPlanRecord(p));
     const { mergedPlans } = this.recoverClosedPlansFromClientLogs(activeWithin7Days);
     const { uniquePlans } = this.deduplicatePlansByClient(mergedPlans);
     this.plansCache = uniquePlans;
@@ -1866,20 +1838,35 @@ class StorageService {
       if (existingIdx !== -1) {
         const current = existingPlans[existingIdx];
         if (!current.isClosed && current.status !== 'yopildi') {
-          const nextNote = note?.trim() || current.planNote || undefined;
+          const originalAuthor = current.createdBy || current.agentUsername;
+          const isSameAuthor = originalAuthor === agentUsername;
+          const resolvedPlannedAction = isSameAuthor
+            ? plannedAction
+            : current.plannedAction || plannedAction;
+          const resolvedPlannedAmount = isSameAuthor
+            ? plannedAmount
+            : current.plannedAmount ?? plannedAmount;
+          const incomingNote = note?.trim() || '';
+          const existingNote = (current.planNote || '').trim();
+          const nextNote = isSameAuthor
+            ? incomingNote || existingNote || undefined
+            : incomingNote && existingNote && !existingNote.includes(incomingNote)
+            ? `${existingNote} | ${agentUsername}: ${incomingNote}`
+            : existingNote || incomingNote || undefined;
+
           const changes: DailyPlanChangeDetail[] = [];
-          if ((current.plannedAction || '') !== (plannedAction || '')) {
+          if ((current.plannedAction || '') !== (resolvedPlannedAction || '')) {
             changes.push({
               field: 'Rejalashtirilgan amal',
               before: current.plannedAction || '-',
-              after: plannedAction || '-',
+              after: resolvedPlannedAction || '-',
             });
           }
-          if ((current.plannedAmount || 0) !== (plannedAmount || 0)) {
+          if ((current.plannedAmount || 0) !== (resolvedPlannedAmount || 0)) {
             changes.push({
               field: 'Rejalashtirilgan summa',
               before: current.plannedAmount ? `${current.plannedAmount} USD` : '-',
-              after: plannedAmount ? `${plannedAmount} USD` : '-',
+              after: resolvedPlannedAmount ? `${resolvedPlannedAmount} USD` : '-',
             });
           }
           if ((current.planNote || '') !== (nextNote || '')) {
@@ -1889,10 +1876,9 @@ class StorageService {
               after: nextNote || '-',
             });
           }
-          const originalAuthor = current.createdBy || current.agentUsername;
           const { wasClosed: curWasClosed, editContext: curEditContext } = resolvePlanEditContext(current);
           const nextChangeHistory = [...(current.changeHistory || [])];
-          if (changes.length > 0 || originalAuthor !== agentUsername) {
+          if (changes.length > 0 || !isSameAuthor) {
             nextChangeHistory.unshift({
               id: 'chg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
               timestamp: nowStr,
@@ -1918,10 +1904,10 @@ class StorageService {
           const updatedItem: DailyPlanItem = {
             ...current,
             createdBy: originalAuthor,
-            plannedAction,
-            plannedAmount,
+            plannedAction: resolvedPlannedAction,
+            plannedAmount: resolvedPlannedAmount,
             planNote: nextNote,
-            createdAt: customDate ? targetCreatedAt : current.createdAt,
+            createdAt: isSameAuthor && customDate ? targetCreatedAt : current.createdAt,
             planDate: targetPlanDate || current.planDate,
             changeHistory: nextChangeHistory.length > 0 ? nextChangeHistory : current.changeHistory,
           };
@@ -2005,6 +1991,117 @@ class StorageService {
     return true;
   }
 
+  private validatePlanDeliveryAndDate(
+    plan: DailyPlanItem,
+    allPlans: DailyPlanItem[],
+    productsDelivered: ProductItem[],
+    oldProducts: ProductItem[],
+    effectiveDateKey: string,
+    explicitTargetDate: string,
+    hasDateShift: boolean
+  ): { valid: boolean; error?: string } {
+    const todayKey = toLocalDateKey(new Date());
+    if (explicitTargetDate && todayKey && explicitTargetDate > todayKey) {
+      return {
+        valid: false,
+        error: `Kelajakdagi sanaga (${explicitTargetDate}) hisobot yoki amal saqlab bo'lmaydi!`,
+      };
+    }
+
+    if (hasDateShift && explicitTargetDate) {
+      const collision = allPlans.find(
+        (p) =>
+          p.id !== plan.id &&
+          p.clientId === plan.clientId &&
+          (p.isClosed || p.status === 'yopildi') &&
+          (getClosedDateKey(p) === explicitTargetDate || getPlanDateKey(p) === explicitTargetDate)
+      );
+      if (collision) {
+        return {
+          valid: false,
+          error: `Bu mijoz uchun ${explicitTargetDate} sanasida allaqachon yopilgan reja mavjud!`,
+        };
+      }
+    }
+
+    const validProds = (productsDelivered || []).filter(
+      (p) => p.name && p.name.trim() !== '' && (p.quantity || 0) > 0
+    );
+    if (validProds.length === 0) {
+      return { valid: true };
+    }
+
+    const warehouseProducts = this.getWarehouseProducts();
+    const whMap = new Map(warehouseProducts.map((w) => [w.id, w]));
+
+    const reqPiecesByWhId = new Map<string, number>();
+    validProds.forEach((vp) => {
+      if (!vp.warehouseId) return;
+      const wh = whMap.get(vp.warehouseId);
+      if (!wh) return;
+      const pcs = convertQuantityToPieces(wh, Number(vp.quantity) || 0, vp.unit);
+      reqPiecesByWhId.set(vp.warehouseId, (reqPiecesByWhId.get(vp.warehouseId) || 0) + pcs);
+    });
+
+    const oldPiecesByWhId = new Map<string, number>();
+    (oldProducts || []).forEach((op) => {
+      if (!op.warehouseId || (op.quantity || 0) <= 0) return;
+      const wh = whMap.get(op.warehouseId);
+      if (!wh) return;
+      const pcs = convertQuantityToPieces(wh, Number(op.quantity) || 0, op.unit);
+      oldPiecesByWhId.set(op.warehouseId, (oldPiecesByWhId.get(op.warehouseId) || 0) + pcs);
+    });
+
+    const allClients = this.getClients();
+    const oldPlanEffDate = getClosedDateKey(plan) || getPlanDateKey(plan);
+
+    for (const [whId, reqPieces] of reqPiecesByWhId.entries()) {
+      const wh = whMap.get(whId);
+      if (!wh) continue;
+
+      const whIntakeDate = resolveWarehouseProductIntakeDate(wh);
+      if (effectiveDateKey && whIntakeDate && effectiveDateKey < whIntakeDate) {
+        return {
+          valid: false,
+          error: `"${wh.brand} - ${wh.name}" mahsulotini ${effectiveDateKey} sanasida sotib bo'lmaydi, chunki omborga ${whIntakeDate} sanasida kiritilgan!`,
+        };
+      }
+
+      const oldPieces = oldPiecesByWhId.get(whId) || 0;
+      const availNow = Math.round(((wh.totalPieces || 0) + oldPieces) * 100) / 100;
+      if (reqPieces > availNow + 0.01) {
+        return {
+          valid: false,
+          error: `"${wh.brand} - ${wh.name}" uchun omborda yetarli qoldiq yo'q (Mavjud: ${availNow} ${wh.pieceUnitName || 'dona'}, so'ralmoqda: ${Math.round(reqPieces * 100) / 100})!`,
+        };
+      }
+
+      if (effectiveDateKey) {
+        const chron = buildWarehouseProductChronology(
+          wh,
+          allPlans,
+          allClients,
+          undefined,
+          warehouseProducts
+        );
+        const snap = chron.getStockAtDate(effectiveDateKey);
+        const oldContrib = oldPlanEffDate && oldPlanEffDate <= effectiveDateKey ? oldPieces : 0;
+        const availAtDate = Math.min(
+          availNow,
+          Math.round((snap.piecesAtDate + oldContrib) * 100) / 100
+        );
+        if (reqPieces > availAtDate + 0.01) {
+          return {
+            valid: false,
+            error: `"${wh.brand} - ${wh.name}" mahsulotidan ${effectiveDateKey} sanasiga ko'ra omborda atigi ${availAtDate} ${wh.pieceUnitName || 'dona'} mavjud (so'ralmoqda: ${Math.round(reqPieces * 100) / 100})!`,
+          };
+        }
+      }
+    }
+
+    return { valid: true };
+  }
+
   // Agent tomonidan rejadagi mijoz bo'yicha amalni bajarish (Hisobot topshirish)
   public executeDailyPlanItem(
     planItemId: string,
@@ -2035,10 +2132,10 @@ class StorageService {
     },
     targetDate?: string,
     deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
-  ): { success: boolean; client?: Client } {
+  ): { success: boolean; error?: string; client?: Client } {
     const plans = this.getDailyPlans();
     const planIndex = plans.findIndex((p) => p.id === planItemId);
-    if (planIndex === -1) return { success: false };
+    if (planIndex === -1) return { success: false, error: 'Reja topilmadi!' };
 
     const plan = plans[planIndex];
     const prevActionDone = plan.actionDone;
@@ -2104,6 +2201,19 @@ class StorageService {
             date: hasDateShift || !(p as any).date ? effectiveTimestamp : (p as any).date,
           }))
       : undefined;
+
+    const validation = this.validatePlanDeliveryAndDate(
+      plan,
+      plans,
+      stampedDeliveredProducts || [],
+      oldProducts,
+      effectiveDateKey,
+      explicitTargetDate,
+      hasDateShift
+    );
+    if (!validation.valid) {
+      return { success: false, error: validation.error };
+    }
 
     // 1. Update plan item (record which agent executed the action)
     const effectiveFinancialAction =
@@ -2472,14 +2582,27 @@ class StorageService {
       const finDebtDelta = Math.round((oldFinAmount - newFinAmt) * 100) / 100;
       currentNetDebt = Math.round((currentNetDebt + finDebtDelta) * 100) / 100;
 
-      let paymentLogIdx = clientLogs.findIndex((l) => {
-        if (l.type !== 'payment' || (!l.id.endsWith('_fin') && l.purpose !== 'payment')) return false;
-        const lDate = toLocalDateKey(l.timestamp);
-        return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
-      });
+      let paymentLogIdx = clientLogs.findIndex(
+        (l) =>
+          l.type === 'payment' &&
+          (l.id.endsWith('_fin') || l.purpose === 'payment') &&
+          (l as any).planId === plan.id
+      );
+      if (paymentLogIdx === -1) {
+        paymentLogIdx = clientLogs.findIndex((l) => {
+          if (l.type !== 'payment' || (!l.id.endsWith('_fin') && l.purpose !== 'payment')) return false;
+          if ((l as any).planId && (l as any).planId !== plan.id) return false;
+          const lDate = toLocalDateKey(l.timestamp);
+          return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
+        });
+      }
       if (paymentLogIdx === -1 && oldFinAmount > 0) {
         paymentLogIdx = clientLogs.findIndex(
-          (l) => l.type === 'payment' && (l.id.endsWith('_fin') || l.purpose === 'payment')
+          (l) =>
+            l.type === 'payment' &&
+            (l.id.endsWith('_fin') || l.purpose === 'payment') &&
+            !(l as any).planId &&
+            Math.abs((Number(l.amountChanged) || 0) - oldFinAmount) < 0.05
         );
       }
 
@@ -2504,7 +2627,8 @@ class StorageService {
             exchangeRate: report.financialAction.exchangeRate,
             purpose: 'payment',
             paymentMethodLabel: report.financialAction.methodLabel,
-          };
+            planId: plan.id,
+          } as any;
         } else {
           clientLogs.unshift({
             id: 'log_' + Date.now() + '_fin',
@@ -2519,7 +2643,8 @@ class StorageService {
             exchangeRate: report.financialAction.exchangeRate,
             purpose: 'payment',
             paymentMethodLabel: report.financialAction.methodLabel,
-          });
+            planId: plan.id,
+          } as any);
         }
       } else if (paymentLogIdx !== -1) {
         clientLogs.splice(paymentLogIdx, 1);
@@ -2620,21 +2745,33 @@ class StorageService {
       const prodDebtDelta = Math.round((newNetDebtEffect - oldNetDebtEffect) * 100) / 100;
       currentNetDebt = Math.round((currentNetDebt + prodDebtDelta) * 100) / 100;
 
-      let prodLogIdx = clientLogs.findIndex((l) => {
-        if (
-          l.type !== 'product_added' ||
-          (!l.id.endsWith('_prod') && !l.id.endsWith('_prod_edit') && l.purpose !== 'product')
-        ) {
-          return false;
-        }
-        const lDate = toLocalDateKey(l.timestamp);
-        return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
-      });
+      let prodLogIdx = clientLogs.findIndex(
+        (l) =>
+          l.type === 'product_added' &&
+          (l.id.endsWith('_prod') || l.id.endsWith('_prod_edit') || l.purpose === 'product') &&
+          (l as any).planId === plan.id
+      );
+      if (prodLogIdx === -1) {
+        prodLogIdx = clientLogs.findIndex((l) => {
+          if (
+            l.type !== 'product_added' ||
+            (!l.id.endsWith('_prod') && !l.id.endsWith('_prod_edit') && l.purpose !== 'product')
+          ) {
+            return false;
+          }
+          if ((l as any).planId && (l as any).planId !== plan.id) return false;
+          const lDate = toLocalDateKey(l.timestamp);
+          return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
+        });
+      }
       if (prodLogIdx === -1 && oldProducts.length > 0) {
+        const oldExpectedDebtAdded = Math.max(0, Math.round(oldNetDebtEffect * 100) / 100);
         prodLogIdx = clientLogs.findIndex(
           (l) =>
             l.type === 'product_added' &&
-            (l.id.endsWith('_prod') || l.id.endsWith('_prod_edit') || l.purpose === 'product')
+            (l.id.endsWith('_prod') || l.id.endsWith('_prod_edit') || l.purpose === 'product') &&
+            !(l as any).planId &&
+            Math.abs((Number(l.amountChanged) || 0) - oldExpectedDebtAdded) < 0.05
         );
       }
 
@@ -2666,7 +2803,8 @@ class StorageService {
             exchangeRate: deliveryPay?.exchangeRate,
             purpose: 'product',
             paymentMethodLabel: deliveryPay?.paymentLabel,
-          };
+            planId: plan.id,
+          } as any;
         } else {
           clientLogs.unshift({
             id: 'log_' + Date.now() + '_prod',
@@ -2681,10 +2819,54 @@ class StorageService {
             exchangeRate: deliveryPay?.exchangeRate,
             purpose: 'product',
             paymentMethodLabel: deliveryPay?.paymentLabel,
-          });
+            planId: plan.id,
+          } as any);
         }
       } else if (prodLogIdx !== -1) {
         clientLogs.splice(prodLogIdx, 1);
+      }
+
+      // Mahsulot to'lovidan ortiqcha qismni (avansni) _prod_overpay logi sifatida saqlash
+      const overpaidAmt =
+        validProds.length > 0
+          ? Math.max(0, Math.round((paidAmt - totalDeliveredValue) * 100) / 100)
+          : 0;
+      let overpayLogIdx = clientLogs.findIndex(
+        (l) =>
+          l.type === 'payment' &&
+          String(l.id || '').endsWith('_prod_overpay') &&
+          (l as any).planId === plan.id
+      );
+      if (overpayLogIdx === -1) {
+        overpayLogIdx = clientLogs.findIndex((l) => {
+          if (l.type !== 'payment' || !String(l.id || '').endsWith('_prod_overpay')) return false;
+          if ((l as any).planId && (l as any).planId !== plan.id) return false;
+          const lDate = toLocalDateKey(l.timestamp);
+          return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
+        });
+      }
+      if (overpaidAmt > 0) {
+        const fmtOver = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(overpaidAmt);
+        const overLogData: any = {
+          id: overpayLogIdx !== -1 ? clientLogs[overpayLogIdx].id : 'log_' + Date.now() + '_prod_overpay',
+          clientId: client.id,
+          author,
+          timestamp: effectiveTimestamp,
+          type: 'payment',
+          title: "Mahsulot to'lovidan ortiqcha avans",
+          details: `${author} tomonidan mahsulot uchun ortiqcha to'lov (avans): +${fmtOver} USD (${deliveryPay?.paymentLabel || payType})`,
+          amountChanged: overpaidAmt,
+          purpose: 'payment',
+          paymentMethodLabel: deliveryPay?.paymentLabel,
+          planId: plan.id,
+        };
+        if (overpayLogIdx !== -1) {
+          clientLogs[overpayLogIdx] = { ...clientLogs[overpayLogIdx], ...overLogData };
+        } else {
+          clientLogs.unshift(overLogData);
+        }
+      } else if (overpayLogIdx !== -1) {
+        clientLogs.splice(overpayLogIdx, 1);
       }
 
       if (oldProducts.length > 0 && (validProds.length === 0 || prodDebtDelta !== 0)) {
@@ -2810,10 +2992,10 @@ class StorageService {
     },
     targetDate?: string,
     deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
-  ): { success: boolean; plan?: DailyPlanItem; client?: Client } {
+  ): { success: boolean; error?: string; plan?: DailyPlanItem; client?: Client } {
     const plans = this.getDailyPlans();
     const planIndex = plans.findIndex((p) => p.id === planItemId);
-    if (planIndex === -1) return { success: false };
+    if (planIndex === -1) return { success: false, error: 'Reja topilmadi!' };
 
     const plan = plans[planIndex];
     const { wasClosed: prodWasClosed, editContext: prodEditContext } = resolvePlanEditContext(plan);
@@ -2858,7 +3040,22 @@ class StorageService {
         ...p,
         date: hasDateShift || !(p as any).date ? effectiveTimestamp : (p as any).date,
       }));
-    if (newProducts.length === 0 && oldProducts.length === 0) return { success: false };
+    if (newProducts.length === 0 && oldProducts.length === 0) {
+      return { success: false, error: 'Mahsulot tanlanmagan!' };
+    }
+
+    const validation = this.validatePlanDeliveryAndDate(
+      plan,
+      plans,
+      newProducts,
+      oldProducts,
+      effectiveDateKey,
+      explicitTargetDate,
+      hasDateShift
+    );
+    if (!validation.valid) {
+      return { success: false, error: validation.error };
+    }
 
     // 1. Oldingi sotilgan mahsulotlar miqdorini ombor zaxirasiga qaytarib qo'yamiz
     oldProducts.forEach((op) => {
@@ -3131,16 +3328,30 @@ class StorageService {
     const planDatePrefix = effectiveDateKey || (plan.planDate || plan.createdAt || '').slice(0, 10);
 
     // Mavjud mahsulot topshirish (_prod) logini topib yangilaymiz (ikkilanib hisoblanmasligi uchun)
-    let prodLogIdx = clientLogs.findIndex((l) => {
-      if (l.type !== 'product_added' || (!l.id.endsWith('_prod') && l.purpose !== 'product')) {
-        return false;
-      }
-      const lDate = toLocalDateKey(l.timestamp);
-      return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
-    });
+    let prodLogIdx = clientLogs.findIndex(
+      (l) =>
+        l.type === 'product_added' &&
+        (l.id.endsWith('_prod') || l.purpose === 'product') &&
+        (l as any).planId === plan.id
+    );
     if (prodLogIdx === -1) {
+      prodLogIdx = clientLogs.findIndex((l) => {
+        if (l.type !== 'product_added' || (!l.id.endsWith('_prod') && l.purpose !== 'product')) {
+          return false;
+        }
+        if ((l as any).planId && (l as any).planId !== plan.id) return false;
+        const lDate = toLocalDateKey(l.timestamp);
+        return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
+      });
+    }
+    if (prodLogIdx === -1 && oldProducts.length > 0) {
+      const oldExpectedDebtAdded = Math.max(0, Math.round(oldNetDebtEffect * 100) / 100);
       prodLogIdx = clientLogs.findIndex(
-        (l) => l.type === 'product_added' && (l.id.endsWith('_prod') || l.purpose === 'product')
+        (l) =>
+          l.type === 'product_added' &&
+          (l.id.endsWith('_prod') || l.purpose === 'product') &&
+          !(l as any).planId &&
+          Math.abs((Number(l.amountChanged) || 0) - oldExpectedDebtAdded) < 0.05
       );
     }
 
@@ -3164,7 +3375,8 @@ class StorageService {
           exchangeRate: newDeliveryPayment.exchangeRate,
           purpose: 'product',
           paymentMethodLabel: newDeliveryPayment.paymentLabel,
-        };
+          planId: plan.id,
+        } as any;
       } else {
         clientLogs.unshift({
           id: 'log_' + Date.now() + '_prod',
@@ -3179,10 +3391,59 @@ class StorageService {
           exchangeRate: newDeliveryPayment.exchangeRate,
           purpose: 'product',
           paymentMethodLabel: newDeliveryPayment.paymentLabel,
-        });
+          planId: plan.id,
+        } as any);
       }
     } else if (prodLogIdx !== -1) {
       clientLogs.splice(prodLogIdx, 1);
+    }
+
+    // Ortiqcha to'lov (avans) logini upsert yoki tozalash
+    const overpaidAmtEdit =
+      newProducts.length > 0
+        ? Math.max(0, Math.round((newPaidAmt - newTotalValue) * 100) / 100)
+        : 0;
+    let overpayEditIdx = clientLogs.findIndex(
+      (l) =>
+        l.type === 'payment' &&
+        String(l.id || '').endsWith('_prod_overpay') &&
+        (l as any).planId === plan.id
+    );
+    if (overpayEditIdx === -1) {
+      overpayEditIdx = clientLogs.findIndex((l) => {
+        if (l.type !== 'payment' || !String(l.id || '').endsWith('_prod_overpay')) return false;
+        if ((l as any).planId && (l as any).planId !== plan.id) return false;
+        const lDate = toLocalDateKey(l.timestamp);
+        return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
+      });
+    }
+    if (overpaidAmtEdit > 0) {
+      const fmtOverEdit = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(
+        overpaidAmtEdit
+      );
+      const overEditData: any = {
+        id:
+          overpayEditIdx !== -1
+            ? clientLogs[overpayEditIdx].id
+            : 'log_' + Date.now() + '_prod_overpay',
+        clientId: client.id,
+        author,
+        timestamp: effectiveTimestamp,
+        type: 'payment',
+        title: "Mahsulot to'lovidan ortiqcha avans",
+        details: `${author} tomonidan mahsulot uchun ortiqcha to'lov (avans): +${fmtOverEdit} USD (${newDeliveryPayment.paymentLabel || newPayType})`,
+        amountChanged: overpaidAmtEdit,
+        purpose: 'payment',
+        paymentMethodLabel: newDeliveryPayment.paymentLabel,
+        planId: plan.id,
+      };
+      if (overpayEditIdx !== -1) {
+        clientLogs[overpayEditIdx] = { ...clientLogs[overpayEditIdx], ...overEditData };
+      } else {
+        clientLogs.unshift(overEditData);
+      }
+    } else if (overpayEditIdx !== -1) {
+      clientLogs.splice(overpayEditIdx, 1);
     }
 
     // Tahrirlanganlik haqida audit logi (type: 'visit_action' bo'lgani uchun mahsulot/qarz summasiga 2 marta qo'shilmaydi)
@@ -3218,10 +3479,10 @@ class StorageService {
     },
     targetDate?: string,
     deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
-  ): { success: boolean; plan?: DailyPlanItem; client?: Client } {
+  ): { success: boolean; error?: string; plan?: DailyPlanItem; client?: Client } {
     const plans = this.getDailyPlans();
     const planIndex = plans.findIndex((p) => p.id === planItemId);
-    if (planIndex === -1) return { success: false };
+    if (planIndex === -1) return { success: false, error: 'Reja topilmadi!' };
 
     const plan = { ...plans[planIndex] };
     const { wasClosed: finWasClosed, editContext: finEditContext } = resolvePlanEditContext(plan);
@@ -3255,6 +3516,19 @@ class StorageService {
         (!oldDateKeys.has(explicitTargetDate) ||
           Array.from(oldDateKeys).some((k) => k !== explicitTargetDate))
     );
+
+    const finDateCheck = this.validatePlanDeliveryAndDate(
+      plan,
+      plans,
+      [],
+      [],
+      effectiveDateKey,
+      explicitTargetDate,
+      hasDateShift
+    );
+    if (!finDateCheck.valid) {
+      return { success: false, error: finDateCheck.error };
+    }
 
     // 1. Oldingi moliyaviy to'lov summasini aniqlaymiz
     const existingFin = getPlanFinancialActionData(plan);
@@ -3409,14 +3683,27 @@ class StorageService {
     const planDatePrefix = effectiveDateKey || (plan.planDate || plan.createdAt || '').slice(0, 10);
 
     // Mavjud to'lov logini topib yangilaymiz (ikkilanib hisoblanmasligi uchun)
-    let paymentLogIdx = clientLogs.findIndex((l) => {
-      if (l.type !== 'payment' || (!l.id.endsWith('_fin') && l.purpose !== 'payment')) return false;
-      const lDate = toLocalDateKey(l.timestamp);
-      return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
-    });
+    let paymentLogIdx = clientLogs.findIndex(
+      (l) =>
+        l.type === 'payment' &&
+        (l.id.endsWith('_fin') || l.purpose === 'payment') &&
+        (l as any).planId === plan.id
+    );
     if (paymentLogIdx === -1) {
+      paymentLogIdx = clientLogs.findIndex((l) => {
+        if (l.type !== 'payment' || (!l.id.endsWith('_fin') && l.purpose !== 'payment')) return false;
+        if ((l as any).planId && (l as any).planId !== plan.id) return false;
+        const lDate = toLocalDateKey(l.timestamp);
+        return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
+      });
+    }
+    if (paymentLogIdx === -1 && oldTotalAmount > 0) {
       paymentLogIdx = clientLogs.findIndex(
-        (l) => l.type === 'payment' && (l.id.endsWith('_fin') || l.purpose === 'payment')
+        (l) =>
+          l.type === 'payment' &&
+          (l.id.endsWith('_fin') || l.purpose === 'payment') &&
+          !(l as any).planId &&
+          Math.abs((Number(l.amountChanged) || 0) - oldTotalAmount) < 0.05
       );
     }
 
@@ -3444,7 +3731,8 @@ class StorageService {
           exchangeRate: updatedFinAction.exchangeRate,
           purpose: 'payment',
           paymentMethodLabel: updatedFinAction.methodLabel,
-        };
+          planId: plan.id,
+        } as any;
       } else {
         clientLogs.unshift({
           id: 'log_' + Date.now() + '_fin',
@@ -3459,7 +3747,8 @@ class StorageService {
           exchangeRate: updatedFinAction.exchangeRate,
           purpose: 'payment',
           paymentMethodLabel: updatedFinAction.methodLabel,
-        });
+          planId: plan.id,
+        } as any);
       }
     } else if (paymentLogIdx !== -1) {
       clientLogs.splice(paymentLogIdx, 1);
@@ -3543,6 +3832,24 @@ class StorageService {
     const hasValidClosedDateKey = Boolean(closedDateKey && /^\d{4}-\d{2}-\d{2}$/.test(closedDateKey));
     const isDateChanged =
       hasValidClosedDateKey && Array.from(oldPlanDates).some((d) => d !== closedDateKey);
+
+    const todayLocalKey = toLocalDateKey(now);
+    if (hasValidClosedDateKey && todayLocalKey && closedDateKey > todayLocalKey) {
+      return false;
+    }
+    if (isDateChanged && hasValidClosedDateKey) {
+      const hasClosedCollision = plans.some(
+        (p) =>
+          p.id !== planItemId &&
+          p.clientId === targetClientId &&
+          (p.isClosed || p.status === 'yopildi') &&
+          (getClosedDateKey(p) === closedDateKey || getPlanDateKey(p) === closedDateKey)
+      );
+      if (hasClosedCollision) {
+        return false;
+      }
+    }
+
     unmarkPlanAsDeleted(`plan_rec_${targetClientId}_${targetPlanDateKey}`);
     if (closedDateKey) {
       unmarkPlanAsDeleted(`plan_rec_${targetClientId}_${closedDateKey}`);
@@ -4207,9 +4514,9 @@ class StorageService {
   public saveWarehouseProducts(items: WarehouseProduct[]): void {
     try {
       const deletedIds = getDeletedWarehouseIds();
-      const cleanItems = items.filter(
-        (p) => p && p.id && !deletedIds.has(p.id) && !isLegacyWipedRecord(p.id)
-      );
+      const cleanItems = items
+        .filter((p) => p && p.id && !deletedIds.has(p.id) && !isLegacyWipedRecord(p.id))
+        .map((p) => sanitizeWarehouseProductRecord(p));
       localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(cleanItems));
       this.warehouseCache = null;
       this.notify();
@@ -4862,14 +5169,12 @@ class StorageService {
     const found = warehouse.find((w) => w.id === warehouseId);
     if (!found) return;
 
-    const isPkg = unit === found.packageUnitName;
-    const piecesToDeduct = isPkg
-      ? quantity * (found.piecesPerPackage || 1)
-      : quantity;
+    const piecesToDeduct = convertQuantityToPieces(found, Number(quantity) || 0, unit);
     const volToDeduct = piecesToDeduct * (found.volumePerPiece || 0);
 
-    found.totalPieces = Math.max(0, found.totalPieces - piecesToDeduct);
-    found.totalVolume = Math.max(0, found.totalVolume - volToDeduct);
+    found.totalPieces = Math.max(0, Math.round((found.totalPieces - piecesToDeduct) * 100) / 100);
+    found.totalVolume = Math.max(0, Math.round((found.totalVolume - volToDeduct) * 100) / 100);
+    (found as any).updatedAt = new Date().toISOString();
     this.saveWarehouseProducts(warehouse);
   }
 
@@ -4882,24 +5187,22 @@ class StorageService {
     const warehouse = this.getWarehouseProducts();
     let found = warehouseId ? warehouse.find((w) => w.id === warehouseId) : undefined;
     if (!found && productName) {
-      const itemNorm = productName.toLowerCase().trim();
-      found = warehouse.find(
-        (w) =>
-          itemNorm.includes(w.name.toLowerCase()) ||
-          w.name.toLowerCase().includes(itemNorm) ||
-          itemNorm.includes(w.brand.toLowerCase())
+      found = warehouse.find((w) =>
+        isMatchingWarehouseProduct(
+          w,
+          { id: '', name: productName, unit, quantity, unitPrice: 0, totalPrice: 0, warehouseId },
+          warehouse
+        )
       );
     }
     if (!found) return;
 
-    const isPkg = unit === found.packageUnitName;
-    const piecesToAdd = isPkg
-      ? quantity * (found.piecesPerPackage || 1)
-      : quantity;
+    const piecesToAdd = convertQuantityToPieces(found, Number(quantity) || 0, unit);
     const volToAdd = piecesToAdd * (found.volumePerPiece || 0);
 
-    found.totalPieces = Math.max(0, (found.totalPieces || 0) + piecesToAdd);
-    found.totalVolume = Math.max(0, (found.totalVolume || 0) + volToAdd);
+    found.totalPieces = Math.max(0, Math.round(((found.totalPieces || 0) + piecesToAdd) * 100) / 100);
+    found.totalVolume = Math.max(0, Math.round(((found.totalVolume || 0) + volToAdd) * 100) / 100);
+    (found as any).updatedAt = new Date().toISOString();
     this.saveWarehouseProducts(warehouse);
   }
 
@@ -4915,31 +5218,35 @@ class StorageService {
     author: string
   ): void {
     const warehouse = this.getWarehouseProducts();
-    const itemNorm = item.name.toLowerCase().trim();
 
-    // Try finding warehouse product by warehouseId or matching name
-    let found = warehouse.find((w) => w.id === item.warehouseId);
+    // Try finding warehouse product by warehouseId or strict product matcher
+    let found = item.warehouseId ? warehouse.find((w) => w.id === item.warehouseId) : undefined;
     if (!found) {
-      found = warehouse.find(
-        (w) =>
-          itemNorm.includes(w.name.toLowerCase()) ||
-          w.name.toLowerCase().includes(itemNorm) ||
-          itemNorm.includes(w.brand.toLowerCase())
+      found = warehouse.find((w) =>
+        isMatchingWarehouseProduct(
+          w,
+          {
+            id: item.productId || '',
+            name: item.name || '',
+            unit: item.unit,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice || 0,
+            totalPrice: 0,
+            warehouseId: item.warehouseId,
+          },
+          warehouse
+        )
       );
     }
 
+    const nowIso = new Date().toISOString();
     if (found) {
-      const isPkg = item.unit === found.packageUnitName;
-      const piecesToAdd = isPkg
-        ? item.quantity * (found.piecesPerPackage || 1)
-        : item.quantity;
+      const piecesToAdd = convertQuantityToPieces(found, Number(item.quantity) || 0, item.unit);
       const volToAdd = piecesToAdd * (found.volumePerPiece || 0);
 
-      found.totalPieces += piecesToAdd;
-      found.totalVolume += volToAdd;
-      found.intakeQuantity += isPkg
-        ? item.quantity
-        : Math.ceil(piecesToAdd / (found.piecesPerPackage || 1));
+      found.totalPieces = Math.max(0, Math.round(((found.totalPieces || 0) + piecesToAdd) * 100) / 100);
+      found.totalVolume = Math.max(0, Math.round(((found.totalVolume || 0) + volToAdd) * 100) / 100);
+      (found as any).updatedAt = nowIso;
       found.notes = `${found.notes ? found.notes + '; ' : ''}+${item.quantity} ${item.unit} qaytarildi (${author})`;
     } else {
       // Create new warehouse stock entry for the returned item
@@ -4957,7 +5264,7 @@ class StorageService {
         pricingUnitType: 'piece',
         currency: 'USD',
         price: item.unitPrice || 0,
-        intakeDate: new Date().toISOString().slice(0, 10),
+        intakeDate: nowIso.slice(0, 10),
         intakeUnitType: 'piece',
         intakeQuantity: item.quantity,
         totalSum: Math.round((item.unitPrice || 0) * item.quantity),
@@ -4966,9 +5273,10 @@ class StorageService {
         minSellingPricingUnitType: 'piece',
         minSellingPrice: item.unitPrice || 0,
         createdBy: author,
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
         notes: `${author} tomonidan mijozdan qaytarib olindi`,
-      };
+      } as any;
       warehouse.unshift(newWh);
     }
 
@@ -5123,7 +5431,9 @@ class StorageService {
   public saveMonthlyPlans(plans: MonthlyPlan[]): void {
     const deletedIds = getDeletedPlanIds();
     const sanitized = Array.isArray(plans)
-      ? plans.filter((p) => this.isValidMonthlyPlanObject(p) && !deletedIds.has(p.id))
+      ? plans
+          .filter((p) => this.isValidMonthlyPlanObject(p) && !deletedIds.has(p.id))
+          .map((p) => sanitizeMonthlyPlanRecord(p))
       : [];
     this.monthlyPlansCache = sanitized;
     const serialized = JSON.stringify(sanitized);
@@ -5783,12 +6093,23 @@ class StorageService {
       }
     });
 
-    // 2. Track direct product additions on planned clients not originating from executeDailyPlanItem (_prod suffix)
+    // 2. Track direct product additions on planned clients not originating from executeDailyPlanItem (_prod suffix),
+    // excluding returns (_ret), warehouse debts (_whdebt), product edits (_prod_edit), and overpay (_prod_overpay)
     clients.forEach((client) => {
       if (!client.id || deletedIds.has(client.id) || !Array.isArray(client.logs)) return;
       if (restrictToPlannedClients && !plannedClientIdSet.has(client.id)) return;
       client.logs.forEach((log) => {
-        if (log.type === 'product_added' && !String(log.id || '').endsWith('_prod')) {
+        const logId = String(log.id || '');
+        const titleLower = String(log.title || '').toLowerCase();
+        const isExcludedSpecialLog =
+          logId.endsWith('_prod') ||
+          logId.endsWith('_ret') ||
+          logId.endsWith('_whdebt') ||
+          logId.endsWith('_prod_edit') ||
+          logId.endsWith('_prod_overpay') ||
+          titleLower.includes('qaytarildi') ||
+          titleLower.includes("qarzdorlik qo'shildi");
+        if (log.type === 'product_added' && !isExcludedSpecialLog) {
           const logTime = new Date(log.timestamp);
           if (Number.isFinite(logTime.getTime()) && logTime >= startDateObj && logTime <= endDateObj) {
             const val = Number(log.amountChanged) || 0;
@@ -6002,6 +6323,106 @@ class StorageService {
         paymentMethod: dl.paymentMethod,
       });
       deliveredClientsDetailMap.set(dl.clientId, existingClient);
+    });
+
+    // 3b. Subtract product returns occurring in [startDateObj, endDateObj] so net delivered counts match reality
+    const returnedLineItems: Array<{
+      clientId: string;
+      warehouseId: string;
+      productName: string;
+      quantity: number;
+      totalPrice: number;
+    }> = [];
+    dailyPlans.forEach((dp) => {
+      if (!dp.clientId || deletedIds.has(dp.clientId)) return;
+      if (restrictToPlannedClients && !plannedClientIdSet.has(dp.clientId)) return;
+      const collectReturns = (rets: any[], fallbackTs?: string) => {
+        rets.forEach((r) => {
+          const rQty = Math.max(0, Number(r?.quantity) || 0);
+          if (rQty <= 0) return;
+          const rTime = new Date(r.returnedAt || fallbackTs || dp.completedAt || dp.createdAt);
+          if (!Number.isFinite(rTime.getTime()) || rTime < startDateObj || rTime > endDateObj) return;
+          const rPrice = Math.max(0, Number(r.totalPrice) || rQty * (Number(r.unitPrice) || 0));
+          returnedLineItems.push({
+            clientId: dp.clientId,
+            warehouseId: (r.warehouseId || '').trim(),
+            productName: (r.name || '').trim(),
+            quantity: rQty,
+            totalPrice: Math.round(rPrice * 100) / 100,
+          });
+        });
+      };
+      if (dp.actionsHistory && dp.actionsHistory.length > 0) {
+        dp.actionsHistory.forEach((act) => {
+          if (Array.isArray(act.productsReturned) && act.productsReturned.length > 0) {
+            collectReturns(act.productsReturned, act.timestamp);
+          }
+        });
+      } else if (Array.isArray(dp.productsReturned) && dp.productsReturned.length > 0) {
+        collectReturns(dp.productsReturned, dp.completedAt);
+      }
+    });
+
+    returnedLineItems.forEach((rl) => {
+      totalDeliveredOverall = Math.max(0, Math.round((totalDeliveredOverall - rl.totalPrice) * 100) / 100);
+      totalDeliveredQtyOverall = Math.max(0, Math.round((totalDeliveredQtyOverall - rl.quantity) * 100) / 100);
+
+      const curClientProg = perClientDeliveredMap.get(rl.clientId);
+      if (curClientProg) {
+        curClientProg.totalDelivered = Math.max(
+          0,
+          Math.round((curClientProg.totalDelivered - rl.totalPrice) * 100) / 100
+        );
+        curClientProg.totalDeliveredQty = Math.max(
+          0,
+          Math.round((curClientProg.totalDeliveredQty - rl.quantity) * 100) / 100
+        );
+      }
+
+      const detailClient = deliveredClientsDetailMap.get(rl.clientId);
+      if (detailClient) {
+        detailClient.totalDeliveredQty = Math.max(
+          0,
+          Math.round((detailClient.totalDeliveredQty - rl.quantity) * 100) / 100
+        );
+        detailClient.totalDeliveredAmount = Math.max(
+          0,
+          Math.round((detailClient.totalDeliveredAmount - rl.totalPrice) * 100) / 100
+        );
+      }
+
+      const rlNorm = normProdName(rl.productName);
+      let matchedPlanned = rl.warehouseId
+        ? plannedEntries.find((pe) => pe.warehouseId && pe.warehouseId === rl.warehouseId)
+        : undefined;
+      if (!matchedPlanned && rlNorm) {
+        matchedPlanned = plannedEntries.find(
+          (pe) =>
+            pe.nameNorm === rlNorm ||
+            (pe.nameNorm.length >= 4 && rlNorm.includes(pe.nameNorm)) ||
+            (rlNorm.length >= 4 && pe.nameNorm.includes(rlNorm))
+        );
+      }
+      if (matchedPlanned) {
+        matchedPlanned.deliveredQty = Math.max(
+          0,
+          Math.round((matchedPlanned.deliveredQty - rl.quantity) * 100) / 100
+        );
+        matchedPlanned.deliveredAmount = Math.max(
+          0,
+          Math.round((matchedPlanned.deliveredAmount - rl.totalPrice) * 100) / 100
+        );
+        const cProdMap = perClientDeliveredByProdKey.get(rl.clientId);
+        if (cProdMap && cProdMap[matchedPlanned.key]) {
+          cProdMap[matchedPlanned.key] = {
+            qty: Math.max(0, Math.round((cProdMap[matchedPlanned.key].qty - rl.quantity) * 100) / 100),
+            amount: Math.max(
+              0,
+              Math.round((cProdMap[matchedPlanned.key].amount - rl.totalPrice) * 100) / 100
+            ),
+          };
+        }
+      }
     });
 
     // 4. Build per-client plan progress strictly based on planned products when defined
@@ -6411,23 +6832,32 @@ class StorageService {
 
     clients.forEach((client) => {
       if (!client.id || deletedIds.has(client.id)) return;
-      // Track dailyPlan payment signatures (dateYmd|amount) so mirrored client.logs entries never double-count
-      const planPaymentSigCounts = new Map<string, number>();
-      const registerPlanSig = (dt: Date, amt: number) => {
+      // Track dailyPlan payment signatures with timestamps & recovered-plan flags so mirrored logs never double-count
+      // while legitimate separate same-day QuickPayments of identical amounts are preserved
+      const recoveredSigCounts = new Map<string, number>();
+      const planPaymentTimestamps = new Map<string, number[]>();
+      const registerPlanSig = (dt: Date, amt: number, isRecoveredPlan: boolean) => {
         const ymd = this.safeIsoDateFromMs(dt.getTime(), safeStartYmd);
         const key = `${ymd}|${Math.round(amt * 100)}`;
-        planPaymentSigCounts.set(key, (planPaymentSigCounts.get(key) || 0) + 1);
+        if (isRecoveredPlan) {
+          recoveredSigCounts.set(key, (recoveredSigCounts.get(key) || 0) + 1);
+        } else {
+          const arr = planPaymentTimestamps.get(key) || [];
+          arr.push(dt.getTime());
+          planPaymentTimestamps.set(key, arr);
+        }
       };
 
       const clientDailyPlans = plansByClient.get(client.id) || [];
       clientDailyPlans.forEach((dp) => {
+        const isRecovered = String(dp.id || '').startsWith('plan_rec_');
         if (dp.actionsHistory && dp.actionsHistory.length > 0) {
           dp.actionsHistory.forEach((act) => {
             const actTime = new Date(act.timestamp || dp.completedAt || dp.createdAt);
             if (!Number.isFinite(actTime.getTime())) return;
             if (actTime < startDateObj || actTime > endDateObj) return;
             if (act.financialAction && act.financialAction.amount > 0) {
-              registerPlanSig(actTime, act.financialAction.amount);
+              registerPlanSig(actTime, act.financialAction.amount, isRecovered);
               recordPeriodPayment(
                 client.id,
                 act.financialAction.amount,
@@ -6441,7 +6871,7 @@ class StorageService {
                 (act.deliveryPayment.paidAmount || 0) - (act.deliveryPayment.totalAmount || 0)
               );
               if (overpaid > 0) {
-                registerPlanSig(actTime, overpaid);
+                registerPlanSig(actTime, overpaid, isRecovered);
                 recordPeriodPayment(
                   client.id,
                   overpaid,
@@ -6456,7 +6886,7 @@ class StorageService {
           if (!Number.isFinite(compTime.getTime())) return;
           if (compTime < startDateObj || compTime > endDateObj) return;
           if (dp.financialAction && dp.financialAction.amount > 0) {
-            registerPlanSig(compTime, dp.financialAction.amount);
+            registerPlanSig(compTime, dp.financialAction.amount, isRecovered);
             recordPeriodPayment(
               client.id,
               dp.financialAction.amount,
@@ -6470,7 +6900,7 @@ class StorageService {
               (dp.deliveryPayment.paidAmount || 0) - (dp.deliveryPayment.totalAmount || 0)
             );
             if (overpaid > 0) {
-              registerPlanSig(compTime, overpaid);
+              registerPlanSig(compTime, overpaid, isRecovered);
               recordPeriodPayment(
                 client.id,
                 overpaid,
@@ -6501,16 +6931,25 @@ class StorageService {
             l.amountChanged > 0 &&
             !logId.endsWith('_fin') &&
             !logId.endsWith('_fin_edit') &&
+            !logId.endsWith('_prod_overpay') &&
             !titleLower.startsWith('moliyaviy amaliyot') &&
             !isDebtAddition
           ) {
-            // Skip if this exact date + amount was already recorded from a dailyPlan (e.g. recovered or overwritten _pay log)
             const ymd = this.safeIsoDateFromMs(logTime.getTime(), safeStartYmd);
             const sigKey = `${ymd}|${Math.round(l.amountChanged * 100)}`;
-            const matchedCount = planPaymentSigCounts.get(sigKey) || 0;
-            if (matchedCount > 0) {
-              planPaymentSigCounts.set(sigKey, matchedCount - 1);
+            const recCount = recoveredSigCounts.get(sigKey) || 0;
+            if (recCount > 0) {
+              recoveredSigCounts.set(sigKey, recCount - 1);
               return;
+            }
+            const tsList = planPaymentTimestamps.get(sigKey);
+            if (tsList && tsList.length > 0) {
+              const logMs = logTime.getTime();
+              const closeIdx = tsList.findIndex((ts) => Math.abs(logMs - ts) <= 15000);
+              if (closeIdx !== -1) {
+                tsList.splice(closeIdx, 1);
+                return;
+              }
             }
 
             const logMethod = text.includes('naqd')

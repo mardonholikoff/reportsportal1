@@ -1,30 +1,36 @@
 export function formatMoney(amount: number | undefined | null): string {
-  if (amount === undefined || amount === null || isNaN(amount)) return '0 USD';
-  const rounded = Math.round(amount * 100) / 100;
+  const num = typeof amount === 'number' ? amount : Number(amount);
+  if (amount === undefined || amount === null || !Number.isFinite(num)) return '0 USD';
+  const clamped = Math.abs(num) > 1_000_000_000_000 ? 0 : num;
+  const rounded = Math.round(clamped * 100) / 100;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
   return (
     new Intl.NumberFormat('en-US', {
-      minimumFractionDigits: rounded % 1 === 0 ? 0 : 2,
+      minimumFractionDigits: normalized % 1 === 0 ? 0 : 2,
       maximumFractionDigits: 2,
-    }).format(rounded) + ' USD'
+    }).format(normalized) + ' USD'
   );
 }
 
 export function formatNumber(val: number | undefined | null): string {
-  if (val === undefined || val === null || isNaN(val)) return '0';
-  return new Intl.NumberFormat('uz-UZ').format(val);
+  const num = typeof val === 'number' ? val : Number(val);
+  if (val === undefined || val === null || !Number.isFinite(num)) return '0';
+  const clamped = Math.abs(num) > 1_000_000_000_000 ? 0 : num;
+  return new Intl.NumberFormat('uz-UZ').format(Object.is(clamped, -0) ? 0 : clamped);
 }
 
 export function formatDateDMY(isoString?: string | null): string {
-  if (!isoString) return '—';
+  if (!isoString || typeof isoString !== 'string') return '—';
   try {
     const trimmed = isoString.trim();
+    if (!trimmed) return '—';
     // Handle YYYY-MM-DD directly to avoid timezone shift
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
       const [y, m, d] = trimmed.split('-');
       return `${d}/${m}/${y}`;
     }
     const d = new Date(trimmed);
-    if (isNaN(d.getTime())) return isoString;
+    if (isNaN(d.getTime())) return trimmed;
     const day = String(d.getDate()).padStart(2, '0');
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const year = d.getFullYear();
@@ -35,15 +41,16 @@ export function formatDateDMY(isoString?: string | null): string {
 }
 
 export function formatDate(isoString: string): string {
-  if (!isoString) return '—';
+  if (!isoString || typeof isoString !== 'string') return '—';
   try {
     const trimmed = isoString.trim();
+    if (!trimmed) return '—';
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
       const [y, m, d] = trimmed.split('-');
       return `${d}/${m}/${y}`;
     }
     const d = new Date(trimmed);
-    if (isNaN(d.getTime())) return isoString;
+    if (isNaN(d.getTime())) return trimmed;
     const day = String(d.getDate()).padStart(2, '0');
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const year = d.getFullYear();

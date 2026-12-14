@@ -123,6 +123,7 @@ import {
   AlertTriangle,
   Eye,
   EyeOff,
+  UserCog,
 } from 'lucide-react';
 
 export default function App() {
@@ -144,6 +145,18 @@ export default function App() {
     'reja' | 'eslatmalar' | 'mijozlar' | 'ombor' | 'amallar' | 'oylik_reja'
   >('reja');
 
+  // Admin active navigation tab
+  const [adminActiveTab, setAdminActiveTab] = useState<
+    | 'oylik_reja'
+    | 'mijozlar'
+    | 'tahlil'
+    | 'rejalar'
+    | 'eslatmalar'
+    | 'taqqoslash'
+    | 'loglar'
+    | 'profillar'
+  >('oylik_reja');
+
   // System audit logs state (adminc1 va adminlar nazorati)
   const [systemLogs, setSystemLogs] = useState<SystemLog[]>(() => getLocalSystemLogs());
   const [managedProfiles, setManagedProfiles] = useState<ManagedUserProfile[]>(() =>
@@ -161,18 +174,11 @@ export default function App() {
   );
 
   // Expandable sections state
-  const [isAdminMonthlyPlansOpen, setIsAdminMonthlyPlansOpen] = useState(false);
+  const [isAdminMonthlyCreateOpen, setIsAdminMonthlyCreateOpen] = useState(false);
   const [isAdminMonthlyIndicatorOpen, setIsAdminMonthlyIndicatorOpen] = useState(true);
   const [isDebtIndicatorOpen, setIsDebtIndicatorOpen] = useState(false);
   const [isProductIndicatorOpen, setIsProductIndicatorOpen] = useState(false);
-  const [isTableOpen, setIsTableOpen] = useState(false);
   const [isAgentWarehouseOpen, setIsAgentWarehouseOpen] = useState(false);
-  const [isDashboardOpen, setIsDashboardOpen] = useState(false);
-  const [isAdminPlansOpen, setIsAdminPlansOpen] = useState(false);
-  const [isAdminRemindersOpen, setIsAdminRemindersOpen] = useState(false);
-  const [isAdminComparisonOpen, setIsAdminComparisonOpen] = useState(false);
-  const [isAdminLogsOpen, setIsAdminLogsOpen] = useState(false);
-  const [isAdminProfilesOpen, setIsAdminProfilesOpen] = useState(false);
 
   // Modals state
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -220,7 +226,9 @@ export default function App() {
   const [agentMonthlyPlanPermission, setAgentMonthlyPlanPermission] =
     useState<AgentMonthlyPlanPermission>(() => storageService.getAgentMonthlyPlanPermission());
   const [isCreateMonthlyPlanOpen, setIsCreateMonthlyPlanOpen] = useState(false);
+  const [isCreateNewMonthlyDebtMode, setIsCreateNewMonthlyDebtMode] = useState(false);
   const [isCreateMonthlyProductPlanOpen, setIsCreateMonthlyProductPlanOpen] = useState(false);
+  const [isCreateNewMonthlyProductMode, setIsCreateNewMonthlyProductMode] = useState(false);
 
   // Add warehouse debt modal state
   const [isAddWarehouseDebtOpen, setIsAddWarehouseDebtOpen] = useState(false);
@@ -367,7 +375,9 @@ export default function App() {
     if (!canManageMonthlyPlans) return;
     const currentUsername = user?.username || 'adminc';
     const isEditingActive = Boolean(
-      activeMonthlyPlan && activeMonthlyPlan.status === 'active'
+      !isCreateNewMonthlyDebtMode &&
+        activeMonthlyPlan &&
+        activeMonthlyPlan.status === 'active'
     );
 
     if (isEditingActive && activeMonthlyPlan) {
@@ -457,7 +467,9 @@ export default function App() {
     if (!canManageMonthlyPlans) return;
     const currentUsername = user?.username || 'adminc';
     const isEditingActive = Boolean(
-      activeMonthlyProductPlan && activeMonthlyProductPlan.status === 'active'
+      !isCreateNewMonthlyProductMode &&
+        activeMonthlyProductPlan &&
+        activeMonthlyProductPlan.status === 'active'
     );
 
     if (isEditingActive && activeMonthlyProductPlan) {
@@ -1129,12 +1141,21 @@ export default function App() {
               }
               const lwHist = Array.isArray(lw.stockHistory) ? lw.stockHistory : [];
               const rwHist = Array.isArray(rw.stockHistory) ? rw.stockHistory : [];
-              const mergedHist =
+              const histMap = new Map<string, (typeof lwHist)[number]>();
+              const primaryFirst =
                 rwUpdatedTime > lwUpdatedTime || rwEditCount > lwEditCount
-                  ? rwHist
-                  : lwHist.length >= rwHist.length
-                  ? lwHist
-                  : rwHist;
+                  ? [...lwHist, ...rwHist]
+                  : [...rwHist, ...lwHist];
+              primaryFirst.forEach((h) => {
+                if (!h) return;
+                const key =
+                  h.id ||
+                  `${h.changeType || 'edit'}_${h.dateStr || ''}_${h.timestamp || ''}_${h.deltaPieces ?? ''}`;
+                histMap.set(key, h);
+              });
+              const mergedHist = Array.from(histMap.values()).sort((a, b) =>
+                String(b.timestamp || b.dateStr || '').localeCompare(String(a.timestamp || a.dateStr || ''))
+              );
               whMap.set(rw.id, {
                 ...rw,
                 initialIntakeDate: rw.initialIntakeDate || lw.initialIntakeDate,
@@ -1494,6 +1515,9 @@ export default function App() {
         setSelectedClient((prev) => (prev && prev.id === updated.id ? updated : prev));
         syncClientToFirestore(updated);
       }
+      const updatedWhAfterEdit = storageService.getWarehouseProducts();
+      setWarehouseProducts(updatedWhAfterEdit);
+      syncWarehouseProductsBulkToFirestore(updatedWhAfterEdit);
       addSystemLog({
         userId: currentUsername,
         userRole: user?.role || 'admin',
@@ -1511,6 +1535,9 @@ export default function App() {
       }
       const saved = storageService.addClient(data, currentUsername);
       syncClientToFirestore(saved);
+      const updatedWhAfterAdd = storageService.getWarehouseProducts();
+      setWarehouseProducts(updatedWhAfterAdd);
+      syncWarehouseProductsBulkToFirestore(updatedWhAfterAdd);
       addSystemLog({
         userId: currentUsername,
         userRole: user?.role || 'admin',
@@ -2014,6 +2041,8 @@ export default function App() {
       const updatedWh = storageService.getWarehouseProducts();
       setWarehouseProducts(updatedWh);
       syncWarehouseProductsBulkToFirestore(updatedWh);
+    } else if (result.error) {
+      showToast(result.error);
     }
   };
 
@@ -2140,6 +2169,8 @@ export default function App() {
       const updatedWh = storageService.getWarehouseProducts();
       setWarehouseProducts(updatedWh);
       syncWarehouseProductsBulkToFirestore(updatedWh);
+    } else if (result.error) {
+      showToast(result.error);
     }
   };
 
@@ -2237,6 +2268,8 @@ export default function App() {
 
       setDailyPlans([...storageService.getActive24hPlans()]);
       setClients([...storageService.getClients()]);
+    } else if (result.error) {
+      showToast(result.error);
     }
   };
 
@@ -2281,6 +2314,10 @@ export default function App() {
       closeDate,
       deviceMeta
     );
+    if (!success) {
+      showToast("Sana noto'g'ri (kelajak sana) yoki shu sanada allaqachon yopilgan reja mavjud!");
+      return;
+    }
     if (success) {
       const freshPlans = storageService.getDailyPlans();
       const updatedPlan = freshPlans.find((p) => p.id === planItemId);
@@ -2931,7 +2968,10 @@ export default function App() {
                     <div className="pt-2.5 border-t border-emerald-100 flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
-                        onClick={() => setIsCreateMonthlyPlanOpen(true)}
+                        onClick={() => {
+                          setIsCreateNewMonthlyDebtMode(!activeMonthlyPlan);
+                          setIsCreateMonthlyPlanOpen(true);
+                        }}
                         className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
                       >
                         <Target className="w-4 h-4" />
@@ -2943,7 +2983,10 @@ export default function App() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setIsCreateMonthlyProductPlanOpen(true)}
+                        onClick={() => {
+                          setIsCreateNewMonthlyProductMode(!activeMonthlyProductPlan);
+                          setIsCreateMonthlyProductPlanOpen(true);
+                        }}
                         className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
                       >
                         <Plus className="w-4 h-4" />
@@ -2974,7 +3017,10 @@ export default function App() {
                       <div className="flex items-center justify-center gap-2 flex-wrap pt-1">
                         <button
                           type="button"
-                          onClick={() => setIsCreateMonthlyPlanOpen(true)}
+                          onClick={() => {
+                            setIsCreateNewMonthlyDebtMode(true);
+                            setIsCreateMonthlyPlanOpen(true);
+                          }}
                           className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer"
                         >
                           <Target className="w-4 h-4" />
@@ -2982,7 +3028,10 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setIsCreateMonthlyProductPlanOpen(true)}
+                          onClick={() => {
+                            setIsCreateNewMonthlyProductMode(true);
+                            setIsCreateMonthlyProductPlanOpen(true);
+                          }}
                           className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer"
                         >
                           <Plus className="w-4 h-4" />
@@ -3324,7 +3373,10 @@ export default function App() {
                         currentUsername={user.username}
                         onOpenCreatePlan={
                           agentMonthlyPlanPermission.enabled
-                            ? () => setIsCreateMonthlyPlanOpen(true)
+                            ? () => {
+                                setIsCreateNewMonthlyDebtMode(false);
+                                setIsCreateMonthlyPlanOpen(true);
+                              }
                             : undefined
                         }
                       />
@@ -3340,7 +3392,10 @@ export default function App() {
                         currentUsername={user.username}
                         onOpenCreatePlan={
                           agentMonthlyPlanPermission.enabled
-                            ? () => setIsCreateMonthlyProductPlanOpen(true)
+                            ? () => {
+                                setIsCreateNewMonthlyProductMode(false);
+                                setIsCreateMonthlyProductPlanOpen(true);
+                              }
                             : undefined
                         }
                       />
@@ -3353,233 +3408,881 @@ export default function App() {
         )}
 
         {/* ========================================================= */}
-        {/* ADMIN VIEW: 1 OYLIK QARZ UNDIRISH VA MAHSULOT BERISH REJALARI */}
+        {/* ADMIN VIEW: CHAPDAN O'NGGA GORIZONTAL TABLAR VA KONTENT   */}
         {/* ========================================================= */}
-        {isAdmin && (
-          <section className="bg-white rounded-3xl border border-amber-200 shadow-xs overflow-hidden transition-all duration-200">
-            <div
-              onClick={() => setIsAdminMonthlyPlansOpen(!isAdminMonthlyPlansOpen)}
-              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-amber-50/40 transition select-none"
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-amber-600 text-white font-bold font-display flex items-center justify-center text-base shadow-xs shrink-0">
-                  <Target className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                    1 oylik reja tuzish
-                  </h2>
-                </div>
-              </div>
+        {isAdmin && (() => {
+          const effectiveAdminTab =
+            user.username !== 'adminc1' &&
+            (adminActiveTab === 'loglar' || adminActiveTab === 'profillar')
+              ? 'oylik_reja'
+              : adminActiveTab;
+          const activeMonthlyCount =
+            (activeMonthlyPlan ? 1 : 0) + (activeMonthlyProductPlan ? 1 : 0);
+          const openDailyPlansCount = dailyPlans.filter(
+            (p) => !p.isClosed && p.status !== 'yopildi'
+          ).length;
+          const activeProfilesCount = managedProfiles.filter(
+            (p) => p.status !== 'deleted'
+          ).length;
 
-              <div className="flex items-center gap-2 shrink-0">
+          return (
+            <div className="space-y-4">
+              {/* Top Horizontal Segmented Tabs (Left to Right) */}
+              <div className="bg-white rounded-2xl p-1.5 border border-rose-100 shadow-xs flex items-center gap-1 sm:gap-1.5 overflow-x-auto">
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsAdminMonthlyPlansOpen(!isAdminMonthlyPlansOpen);
-                  }}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
-                    isAdminMonthlyPlansOpen
-                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
-                      : 'bg-amber-600 text-white hover:bg-amber-700 shadow-xs'
+                  onClick={() => setAdminActiveTab('oylik_reja')}
+                  className={`flex-1 min-w-fit px-3 py-2 sm:py-2.5 rounded-xl font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    effectiveAdminTab === 'oylik_reja'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-neutral-700 hover:bg-amber-50/70'
                   }`}
+                  title="1 oylik reja va jonli indikatorlar"
                 >
-                  {isAdminMonthlyPlansOpen ? (
-                    <>
-                      <ChevronUp className="w-4 h-4" />
-                      <span>Yopish</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="w-4 h-4" />
-                      <span>Ochish</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {isAdminMonthlyPlansOpen && (
-              <div className="p-5 sm:p-6 pt-0 border-t border-amber-100 animate-in fade-in duration-150 space-y-4">
-                {/* Admin Toggle: Agentlarga 1 oylik qarzdorlik va mahsulot rejasi tuzish ruxsatini ochish / o'chirish */}
-                <div
-                  className={`mt-4 p-3.5 sm:p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
-                    agentMonthlyPlanPermission.enabled
-                      ? 'bg-emerald-50/80 border-emerald-200'
-                      : 'bg-neutral-50 border-neutral-200'
-                  }`}
-                >
-                  <div className="flex items-start sm:items-center gap-3">
-                    <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        agentMonthlyPlanPermission.enabled
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-neutral-200 text-neutral-600'
+                  <Target className="w-4 h-4 shrink-0" />
+                  <span className="text-xs sm:text-[13px]">1 oylik reja</span>
+                  {activeMonthlyCount > 0 && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                        effectiveAdminTab === 'oylik_reja'
+                          ? 'bg-white text-amber-800'
+                          : 'bg-amber-100 text-amber-900'
                       }`}
                     >
-                      {agentMonthlyPlanPermission.enabled ? (
-                        <Unlock className="w-4 h-4" />
-                      ) : (
-                        <Lock className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div>
-                      <div className="text-xs sm:text-sm font-extrabold text-neutral-900">
-                        Agentlarga 1 oylik qarz va mahsulot rejasi tuzish ruxsati
-                      </div>
-                      <p className="text-[11px] sm:text-xs text-neutral-600 mt-0.5">
-                        {agentMonthlyPlanPermission.enabled
-                          ? "Hozir OCHIQ — agentlar ham 1 oylik qarz undirish va mahsulot berish rejasini tuza oladi va tahrirlay oladi."
-                          : "Hozir YOPIQ — agentlar faqat indikatorlarni ko'ra oladi, reja tuza olmaydi."}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleToggleAgentMonthlyPlanPermission}
-                    className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[40px] shrink-0 cursor-pointer ${
-                      agentMonthlyPlanPermission.enabled
-                        ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white'
-                        : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white'
-                    }`}
-                  >
-                    {agentMonthlyPlanPermission.enabled ? (
-                      <>
-                        <Lock className="w-4 h-4" />
-                        <span>Agentlardan o&apos;chirish</span>
-                      </>
-                    ) : (
-                      <>
-                        <Unlock className="w-4 h-4" />
-                        <span>Agentga ochish</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <div className="flex items-center gap-2 flex-wrap text-xs text-neutral-600">
-                    {activeMonthlyPlan && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 font-semibold">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-amber-700" />
-                        <span>Qarz rejasi faol ({activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate})</span>
-                        <button
-                          type="button"
-                          onClick={() => setMonthlyPlanToDelete(activeMonthlyPlan)}
-                          className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white text-[10.5px] font-bold transition cursor-pointer"
-                          title="1 oylik qarz undirish rejasini bazadan butunlay o'chirish"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>O&apos;chirish</span>
-                        </button>
-                      </span>
-                    )}
-                    {activeMonthlyProductPlan && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 font-semibold">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-indigo-700" />
-                        <span>Mahsulot rejasi faol ({activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate})</span>
-                        <button
-                          type="button"
-                          onClick={() => setMonthlyPlanToDelete(activeMonthlyProductPlan)}
-                          className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white text-[10.5px] font-bold transition cursor-pointer"
-                          title="1 oylik mahsulot berish rejasini bazadan butunlay o'chirish"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>O&apos;chirish</span>
-                        </button>
-                      </span>
-                    )}
-                    {!activeMonthlyPlan && !activeMonthlyProductPlan && (
-                      <span className="text-neutral-500">
-                        Reja tuzilgandan so&apos;ng &laquo;Agentlar eslatmalari&raquo; bo&apos;limi ostida jonli indikator avtomatik paydo bo&apos;ladi.
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => setIsCreateMonthlyPlanOpen(true)}
-                      className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
-                    >
-                      <Target className="w-4 h-4" />
-                      <span>1 oylik qarz rejasi tuzish</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsCreateMonthlyProductPlanOpen(true)}
-                      className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>1 oylik mahsulot rejasi tuzish</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* ========================================================= */}
-        {/* ADMIN VIEW: ACCORDION SECTIONS (1. MIJOZLAR RO'YXATI, 2. TAHLILIY JADVALLAR, 3. REJALAR) */}
-        {/* ========================================================= */}
-        {isAdmin && (
-          <section className="bg-white rounded-3xl border border-rose-100 shadow-xs overflow-hidden transition-all duration-200">
-            {/* Header Bar */}
-            <div
-              onClick={() => setIsTableOpen(!isTableOpen)}
-              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-rose-50/30 transition select-none"
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-2xl bg-rose-700 text-white font-bold font-display flex items-center justify-center text-base shadow-xs shrink-0">
-                  1
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                      Mijozlar ro&apos;yxati va mahsulotlar berilishi
-                    </h2>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsTableOpen(!isTableOpen);
-                  }}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
-                    isTableOpen
-                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
-                      : 'bg-rose-700 text-white hover:bg-rose-800 shadow-xs'
-                  }`}
-                >
-                  {isTableOpen ? (
-                    <>
-                      <ChevronUp className="w-4 h-4" />
-                      <span>Yopish</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="w-4 h-4" />
-                      <span>Ochish</span>
-                    </>
+                      {activeMonthlyCount}
+                    </span>
                   )}
                 </button>
-              </div>
-            </div>
 
-            {/* Expanded Content: Stats Cards + Full Table */}
-            {isTableOpen && (
-              <div className="p-5 sm:p-6 pt-0 border-t border-rose-100/70 space-y-5 animate-in fade-in duration-150">
-                <div className="pt-4">
+                <button
+                  type="button"
+                  onClick={() => setAdminActiveTab('mijozlar')}
+                  className={`flex-1 min-w-fit px-3 py-2 sm:py-2.5 rounded-xl font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    effectiveAdminTab === 'mijozlar'
+                      ? 'bg-rose-700 text-white shadow-xs'
+                      : 'text-neutral-700 hover:bg-rose-50/60'
+                  }`}
+                  title="Mijozlar ro'yxati va mahsulotlar berilishi"
+                >
+                  <Users className="w-4 h-4 shrink-0" />
+                  <span className="text-xs sm:text-[13px]">Mijozlar ro&apos;yxati</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                      effectiveAdminTab === 'mijozlar'
+                        ? 'bg-white text-rose-800'
+                        : 'bg-rose-100 text-rose-800'
+                    }`}
+                  >
+                    {clients.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAdminActiveTab('tahlil')}
+                  className={`flex-1 min-w-fit px-3 py-2 sm:py-2.5 rounded-xl font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    effectiveAdminTab === 'tahlil'
+                      ? 'bg-rose-700 text-white shadow-xs'
+                      : 'text-neutral-700 hover:bg-rose-50/60'
+                  }`}
+                  title="Tahliliy jadvallar"
+                >
+                  <BarChart3 className="w-4 h-4 shrink-0" />
+                  <span className="text-xs sm:text-[13px]">Tahliliy jadvallar</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAdminActiveTab('rejalar')}
+                  className={`flex-1 min-w-fit px-3 py-2 sm:py-2.5 rounded-xl font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    effectiveAdminTab === 'rejalar'
+                      ? 'bg-rose-700 text-white shadow-xs'
+                      : 'text-neutral-700 hover:bg-rose-50/60'
+                  }`}
+                  title="Agentlar rejasi va hisobotlari"
+                >
+                  <CalendarCheck className="w-4 h-4 shrink-0" />
+                  <span className="text-xs sm:text-[13px]">Agentlar rejasi</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                      effectiveAdminTab === 'rejalar'
+                        ? 'bg-white text-rose-800'
+                        : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    {openDailyPlansCount}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAdminActiveTab('eslatmalar')}
+                  className={`flex-1 min-w-fit px-3 py-2 sm:py-2.5 rounded-xl font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    effectiveAdminTab === 'eslatmalar'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-neutral-700 hover:bg-amber-50/70'
+                  }`}
+                  title="Agentlar eslatmalari va kalendar"
+                >
+                  <BellRing className="w-4 h-4 shrink-0" />
+                  <span className="text-xs sm:text-[13px]">Eslatmalar</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                      effectiveAdminTab === 'eslatmalar'
+                        ? 'bg-white text-amber-800'
+                        : pendingRemindersCount > 0
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-neutral-100 text-neutral-700'
+                    }`}
+                  >
+                    {pendingRemindersCount}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAdminActiveTab('taqqoslash')}
+                  className={`flex-1 min-w-fit px-3 py-2 sm:py-2.5 rounded-xl font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    effectiveAdminTab === 'taqqoslash'
+                      ? 'bg-neutral-900 text-white shadow-xs'
+                      : 'text-neutral-700 hover:bg-neutral-100'
+                  }`}
+                  title="Excel va baza taqqoslash"
+                >
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  <span className="text-xs sm:text-[13px]">Taqqoslash</span>
+                </button>
+
+                {user.username === 'adminc1' && (
+                  <button
+                    type="button"
+                    onClick={() => setAdminActiveTab('loglar')}
+                    className={`flex-1 min-w-fit px-3 py-2 sm:py-2.5 rounded-xl font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      effectiveAdminTab === 'loglar'
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'text-neutral-700 hover:bg-slate-100'
+                    }`}
+                    title="Tizim amallari va audit loglari"
+                  >
+                    <ShieldAlert className="w-4 h-4 shrink-0" />
+                    <span className="text-xs sm:text-[13px]">Audit loglar</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                        effectiveAdminTab === 'loglar'
+                          ? 'bg-white text-slate-900'
+                          : 'bg-slate-100 text-slate-800'
+                      }`}
+                    >
+                      {systemLogs.length}
+                    </span>
+                  </button>
+                )}
+
+                {user.username === 'adminc1' && (
+                  <button
+                    type="button"
+                    onClick={() => setAdminActiveTab('profillar')}
+                    className={`flex-1 min-w-fit px-3 py-2 sm:py-2.5 rounded-xl font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      effectiveAdminTab === 'profillar'
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'text-neutral-700 hover:bg-slate-100'
+                    }`}
+                    title="Foydalanuvchilar va profillar boshqaruvi"
+                  >
+                    <UserCog className="w-4 h-4 shrink-0" />
+                    <span className="text-xs sm:text-[13px]">Profillar</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                        effectiveAdminTab === 'profillar'
+                          ? 'bg-white text-slate-900'
+                          : 'bg-slate-100 text-slate-800'
+                      }`}
+                    >
+                      {activeProfilesCount}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* Tab 1: 1 oylik reja tuzish + Jonli indikatorlar */}
+              {effectiveAdminTab === 'oylik_reja' && (
+                <div className="space-y-4 animate-in fade-in duration-150">
+                  <section className="bg-white rounded-3xl border border-amber-200 shadow-xs overflow-hidden transition-all duration-200">
+                    <div
+                      onClick={() => setIsAdminMonthlyCreateOpen((prev) => !prev)}
+                      className={`p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-amber-50/40 transition select-none bg-gradient-to-r from-amber-50/50 via-white to-white ${
+                        isAdminMonthlyCreateOpen ? 'border-b border-amber-100' : ''
+                      }`}
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-10 h-10 rounded-2xl bg-amber-600 text-white font-bold font-display flex items-center justify-center text-base shadow-xs shrink-0">
+                          <Target className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                            1 oylik reja tuzish
+                          </h2>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsAdminMonthlyCreateOpen((prev) => !prev);
+                        }}
+                        className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] shrink-0 cursor-pointer ${
+                          isAdminMonthlyCreateOpen
+                            ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
+                            : 'bg-amber-600 text-white hover:bg-amber-700 shadow-xs'
+                        }`}
+                      >
+                        {isAdminMonthlyCreateOpen ? (
+                          <>
+                            <ChevronUp className="w-4 h-4" />
+                            <span>Yopish</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="w-4 h-4" />
+                            <span>Ochish</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {isAdminMonthlyCreateOpen && (
+                      <div className="p-5 sm:p-6 space-y-4 animate-in fade-in duration-150">
+                        {/* Admin Toggle: Agentlarga 1 oylik qarzdorlik va mahsulot rejasi tuzish ruxsatini ochish / o'chirish */}
+                        <div
+                          className={`p-3.5 sm:p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                            agentMonthlyPlanPermission.enabled
+                              ? 'bg-emerald-50/80 border-emerald-200'
+                              : 'bg-neutral-50 border-neutral-200'
+                          }`}
+                        >
+                          <div className="flex items-start sm:items-center gap-3">
+                            <div
+                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                                agentMonthlyPlanPermission.enabled
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-neutral-200 text-neutral-600'
+                              }`}
+                            >
+                              {agentMonthlyPlanPermission.enabled ? (
+                                <Unlock className="w-4 h-4" />
+                              ) : (
+                                <Lock className="w-4 h-4" />
+                              )}
+                            </div>
+                            <div>
+                              <div className="text-xs sm:text-sm font-extrabold text-neutral-900">
+                                Agentlarga 1 oylik qarz va mahsulot rejasi tuzish ruxsati
+                              </div>
+                              <p className="text-[11px] sm:text-xs text-neutral-600 mt-0.5">
+                                {agentMonthlyPlanPermission.enabled
+                                  ? "Hozir OCHIQ — agentlar ham 1 oylik qarz undirish va mahsulot berish rejasini tuza oladi va tahrirlay oladi."
+                                  : "Hozir YOPIQ — agentlar faqat indikatorlarni ko'ra oladi, reja tuza olmaydi."}
+                              </p>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={handleToggleAgentMonthlyPlanPermission}
+                            className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[40px] shrink-0 cursor-pointer ${
+                              agentMonthlyPlanPermission.enabled
+                                ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white'
+                                : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white'
+                            }`}
+                          >
+                            {agentMonthlyPlanPermission.enabled ? (
+                              <>
+                                <Lock className="w-4 h-4" />
+                                <span>Agentlardan o&apos;chirish</span>
+                              </>
+                            ) : (
+                              <>
+                                <Unlock className="w-4 h-4" />
+                                <span>Agentga ochish</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap text-xs text-neutral-600">
+                            {activeMonthlyPlan && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 font-semibold">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-amber-700" />
+                                <span>Qarz rejasi faol ({activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate})</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setMonthlyPlanToDelete(activeMonthlyPlan)}
+                                  className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white text-[10.5px] font-bold transition cursor-pointer"
+                                  title="1 oylik qarz undirish rejasini bazadan butunlay o'chirish"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>O&apos;chirish</span>
+                                </button>
+                              </span>
+                            )}
+                            {activeMonthlyProductPlan && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 font-semibold">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-indigo-700" />
+                                <span>Mahsulot rejasi faol ({activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate})</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setMonthlyPlanToDelete(activeMonthlyProductPlan)}
+                                  className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white text-[10.5px] font-bold transition cursor-pointer"
+                                  title="1 oylik mahsulot berish rejasini bazadan butunlay o'chirish"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>O&apos;chirish</span>
+                                </button>
+                              </span>
+                            )}
+                            {!activeMonthlyPlan && !activeMonthlyProductPlan && (
+                              <span className="text-neutral-500">
+                                Reja tuzilgandan so&apos;ng jonli bajarilish indikatori shu yerda avtomatik paydo bo&apos;ladi.
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsCreateNewMonthlyDebtMode(true);
+                                setIsCreateMonthlyPlanOpen(true);
+                              }}
+                              className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
+                            >
+                              <Target className="w-4 h-4" />
+                              <span>1 oylik qarz rejasi tuzish</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsCreateNewMonthlyProductMode(true);
+                                setIsCreateMonthlyProductPlanOpen(true);
+                              }}
+                              className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
+                            >
+                              <Plus className="w-4 h-4" />
+                              <span>1 oylik mahsulot rejasi tuzish</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+
+                  {/* 1 OYLIK REJALAR JONLI INDIKATORI */}
+                  {(activeMonthlyPlan || activeMonthlyProductPlan) && (
+                    <section className="bg-white rounded-3xl border border-emerald-200 shadow-xs overflow-hidden transition-all duration-200">
+                      <div
+                        onClick={() => setIsAdminMonthlyIndicatorOpen(!isAdminMonthlyIndicatorOpen)}
+                        className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-emerald-50/35 transition select-none"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white font-bold flex items-center justify-center shadow-xs shrink-0">
+                            <TrendingUp className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                                1 oylik rejalar bajarilish indikatori
+                              </h2>
+                              {adminMonthlyIndicator.debt && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setIsAdminMonthlyIndicatorOpen(true);
+                                    setIsDebtIndicatorOpen((prev) => !prev);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 text-[11px] font-bold font-mono text-rose-900 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded-md border border-rose-200 transition cursor-pointer"
+                                  title={
+                                    isDebtIndicatorOpen
+                                      ? "Qarz undirish indikatorini yashirish"
+                                      : "Qarz undirish indikatorini ko'rish"
+                                  }
+                                >
+                                  {isDebtIndicatorOpen ? (
+                                    <EyeOff className="w-3 h-3 text-rose-700" />
+                                  ) : (
+                                    <Eye className="w-3 h-3 text-rose-700" />
+                                  )}
+                                  <span>
+                                    Qarz:{' '}
+                                    {isDebtIndicatorOpen
+                                      ? `${adminMonthlyIndicator.debt.overallPercentage}%`
+                                      : "Ko'rish"}
+                                  </span>
+                                </button>
+                              )}
+                              {adminMonthlyIndicator.product && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setIsAdminMonthlyIndicatorOpen(true);
+                                    setIsProductIndicatorOpen((prev) => !prev);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 text-[11px] font-bold font-mono text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-md border border-indigo-200 transition cursor-pointer"
+                                  title={
+                                    isProductIndicatorOpen
+                                      ? "Mahsulot berish indikatorini yashirish"
+                                      : "Mahsulot berish indikatorini ko'rish"
+                                  }
+                                >
+                                  {isProductIndicatorOpen ? (
+                                    <EyeOff className="w-3 h-3 text-indigo-700" />
+                                  ) : (
+                                    <Eye className="w-3 h-3 text-indigo-700" />
+                                  )}
+                                  <span>
+                                    Mahsulot:{' '}
+                                    {isProductIndicatorOpen
+                                      ? `${adminMonthlyIndicator.product.overallPercentage}%`
+                                      : "Ko'rish"}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setIsAdminMonthlyIndicatorOpen(!isAdminMonthlyIndicatorOpen);
+                            }}
+                            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
+                              isAdminMonthlyIndicatorOpen
+                                ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
+                                : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs'
+                            }`}
+                          >
+                            {isAdminMonthlyIndicatorOpen ? (
+                              <>
+                                <ChevronUp className="w-4 h-4" />
+                                <span>Yopish</span>
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown className="w-4 h-4" />
+                                <span>Ochish</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {isAdminMonthlyIndicatorOpen && (
+                        <div className="p-5 sm:p-6 pt-0 border-t border-emerald-100 space-y-4 animate-in fade-in duration-150">
+                          <div
+                            className={`pt-4 grid grid-cols-1 ${
+                              adminMonthlyIndicator.debt && adminMonthlyIndicator.product
+                                ? 'lg:grid-cols-2'
+                                : ''
+                            } gap-3`}
+                          >
+                            {activeMonthlyPlan && adminMonthlyIndicator.debt && (() => {
+                              const stat = adminMonthlyIndicator.debt.targetResults[0] || {
+                                targetAmount: 0,
+                                collectedAmount: 0,
+                                remainingAmount: 0,
+                                percentage: 0,
+                              };
+                              const pct = Math.min(100, Math.max(0, adminMonthlyIndicator.debt.overallPercentage));
+                              return (
+                                <div className="p-4 rounded-2xl bg-gradient-to-br from-rose-50/80 via-white to-amber-50/50 border border-rose-200/90 space-y-2.5">
+                                  <div
+                                    onClick={() => setIsDebtIndicatorOpen((prev) => !prev)}
+                                    className="flex items-center justify-between gap-2 cursor-pointer select-none"
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="w-8 h-8 rounded-xl bg-rose-700 text-white flex items-center justify-center shrink-0">
+                                        <Target className="w-4 h-4" />
+                                      </span>
+                                      <div className="min-w-0">
+                                        <div className="text-xs sm:text-sm font-extrabold text-neutral-900 truncate">
+                                          Qarz undirish indikatori
+                                        </div>
+                                        <div className="text-[10.5px] text-neutral-500 font-mono">
+                                          {activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate} (
+                                          {adminMonthlyIndicator.debt.isExpired
+                                            ? 'Yakunlangan davr'
+                                            : `${adminMonthlyIndicator.debt.daysLeft} kun qoldi`}
+                                          )
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      {isDebtIndicatorOpen && (
+                                        <span className="text-xl sm:text-2xl font-black font-mono text-rose-800">
+                                          {adminMonthlyIndicator.debt.overallPercentage}%
+                                        </span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setIsDebtIndicatorOpen((prev) => !prev);
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                          isDebtIndicatorOpen
+                                            ? 'bg-white hover:bg-rose-50 text-rose-800 border-rose-200'
+                                            : 'bg-rose-700 hover:bg-rose-800 text-white border-rose-700 shadow-2xs'
+                                        }`}
+                                        title={
+                                          isDebtIndicatorOpen
+                                            ? "Qarz undirish indikatorini yashirish"
+                                            : "Qarz undirish indikatorini ochib ko'rish"
+                                        }
+                                      >
+                                        {isDebtIndicatorOpen ? (
+                                          <>
+                                            <EyeOff className="w-3.5 h-3.5" />
+                                            <span>Yopish</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Eye className="w-3.5 h-3.5" />
+                                            <span>Ochish</span>
+                                          </>
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setMonthlyPlanToDelete(activeMonthlyPlan);
+                                        }}
+                                        className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white transition cursor-pointer"
+                                        title="1 oylik qarz undirish rejasini bazadan butunlay o'chirish"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {isDebtIndicatorOpen && (
+                                    <div className="space-y-2.5 pt-1 animate-in fade-in duration-150">
+                                      <div className="w-full h-3 rounded-full bg-rose-100 overflow-hidden border border-rose-200/70">
+                                        <div
+                                          className={`h-full rounded-full transition-all duration-500 ${
+                                            pct >= 100
+                                              ? 'bg-emerald-600'
+                                              : pct >= 60
+                                                ? 'bg-amber-500'
+                                                : 'bg-rose-600'
+                                          }`}
+                                          style={{ width: `${pct}%` }}
+                                        />
+                                      </div>
+
+                                      <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                                        <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                          <span className="text-[10px] font-sans text-neutral-500 block">Undirildi</span>
+                                          <strong className="text-emerald-700 font-extrabold">
+                                            {formatMoney(stat.collectedAmount)}
+                                          </strong>
+                                        </div>
+                                        <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                          <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
+                                          <strong className="text-neutral-900 font-extrabold">
+                                            {formatMoney(stat.targetAmount)}
+                                          </strong>
+                                        </div>
+                                        <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
+                                          <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
+                                          <strong className="text-rose-700 font-extrabold">
+                                            {formatMoney(stat.remainingAmount)}
+                                          </strong>
+                                        </div>
+                                      </div>
+
+                                      {adminMonthlyIndicator.debt.decadeResults && (
+                                        <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                                          {adminMonthlyIndicator.debt.decadeResults.map((dec) => (
+                                            <div
+                                              key={dec.decadeNumber}
+                                              className="px-2 py-1 rounded-lg bg-white/80 border border-neutral-200/80 text-[10px] flex items-center justify-between gap-1"
+                                            >
+                                              <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
+                                              <span className="font-mono font-extrabold text-rose-800">{dec.percentage}%</span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
+
+                            {activeMonthlyProductPlan && adminMonthlyIndicator.product && (() => {
+                              const prodProgress = adminMonthlyIndicator.product;
+                              const stat = prodProgress.targetResults[0] || {
+                                targetAmount: 0,
+                                deliveredAmount: 0,
+                                remainingAmount: 0,
+                                targetQuantity: 0,
+                                deliveredQuantity: 0,
+                                remainingQuantity: 0,
+                                percentage: 0,
+                              };
+                              const pct = Math.min(100, Math.max(0, prodProgress.overallPercentage));
+                              const matchStats = prodProgress.plannedMatchStats;
+                              const plannedList = prodProgress.plannedProductsMatchSummary || [];
+                              const unplannedList = prodProgress.unplannedDeliveredProducts || [];
+                              return (
+                                <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/80 via-white to-violet-50/50 border border-indigo-200/90 space-y-2.5">
+                                  <div
+                                    onClick={() => setIsProductIndicatorOpen((prev) => !prev)}
+                                    className="flex items-center justify-between gap-2 cursor-pointer select-none"
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                                        <Package className="w-4 h-4" />
+                                      </span>
+                                      <div className="min-w-0">
+                                        <div className="text-xs sm:text-sm font-extrabold text-neutral-900 truncate">
+                                          Mahsulot berish indikatori
+                                        </div>
+                                        <div className="text-[10.5px] text-neutral-500 font-mono">
+                                          {activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate} ({prodProgress.daysLeft} kun qoldi)
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      {isProductIndicatorOpen && (
+                                        <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800">
+                                          {prodProgress.overallPercentage}%
+                                        </span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setIsProductIndicatorOpen((prev) => !prev);
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                          isProductIndicatorOpen
+                                            ? 'bg-white hover:bg-indigo-50 text-indigo-800 border-indigo-200'
+                                            : 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-600 shadow-2xs'
+                                        }`}
+                                        title={
+                                          isProductIndicatorOpen
+                                            ? "Mahsulot berish indikatorini yashirish"
+                                            : "Mahsulot berish indikatorini ochib ko'rish"
+                                        }
+                                      >
+                                        {isProductIndicatorOpen ? (
+                                          <>
+                                            <EyeOff className="w-3.5 h-3.5" />
+                                            <span>Yopish</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Eye className="w-3.5 h-3.5" />
+                                            <span>Ochish</span>
+                                          </>
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setMonthlyPlanToDelete(activeMonthlyProductPlan);
+                                        }}
+                                        className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white transition cursor-pointer"
+                                        title="1 oylik mahsulot berish rejasini bazadan butunlay o'chirish"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {isProductIndicatorOpen && (
+                                    <div className="space-y-2.5 pt-1 animate-in fade-in duration-150">
+                                      <div className="w-full h-3 rounded-full bg-indigo-100 overflow-hidden border border-indigo-200/70">
+                                        <div
+                                          className={`h-full rounded-full transition-all duration-500 ${
+                                            pct >= 100
+                                              ? 'bg-emerald-600'
+                                              : pct >= 60
+                                                ? 'bg-indigo-600'
+                                                : 'bg-violet-600'
+                                          }`}
+                                          style={{ width: `${pct}%` }}
+                                        />
+                                      </div>
+
+                                      <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                                        <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                          <span className="text-[10px] font-sans text-neutral-500 block">Berildi</span>
+                                          <strong className="text-emerald-700 font-extrabold block">
+                                            {formatNumber(stat.deliveredQuantity ?? 0)} dona
+                                          </strong>
+                                          <span className="text-[10px] text-neutral-500">
+                                            {formatMoney(stat.deliveredAmount)}
+                                          </span>
+                                        </div>
+                                        <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                          <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
+                                          <strong className="text-neutral-900 font-extrabold block">
+                                            {formatNumber(stat.targetQuantity ?? 0)} dona
+                                          </strong>
+                                          <span className="text-[10px] text-neutral-500">
+                                            {formatMoney(stat.targetAmount)}
+                                          </span>
+                                        </div>
+                                        <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
+                                          <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
+                                          <strong className="text-indigo-700 font-extrabold block">
+                                            {formatNumber(stat.remainingQuantity ?? 0)} dona
+                                          </strong>
+                                          <span className="text-[10px] text-neutral-500">
+                                            {formatMoney(stat.remainingAmount)}
+                                          </span>
+                                        </div>
+                                      </div>
+
+                                      {/* Rejadagi mahsulotlarga moslik */}
+                                      <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5">
+                                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                                          <span className="font-extrabold text-emerald-950">
+                                            Rejadagi mahsulotlarga moslik:
+                                          </span>
+                                          <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-[10px]">
+                                            {matchStats?.matchPercentage ?? 0}% ({formatNumber(matchStats?.totalMatchedQty ?? 0)} / {formatNumber(matchStats?.totalPlannedQty ?? 0)} dona)
+                                          </span>
+                                        </div>
+                                        {plannedList.length > 0 ? (
+                                          <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                                            {plannedList.map((pm) => (
+                                              <div
+                                                key={pm.key}
+                                                className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-emerald-100"
+                                              >
+                                                <span className="font-semibold text-neutral-800 truncate" title={pm.productName}>
+                                                  {pm.productName}
+                                                </span>
+                                                <span className="font-mono font-bold text-emerald-800 shrink-0">
+                                                  {formatNumber(pm.deliveredQty)}/{formatNumber(pm.plannedQty)} {pm.unit} ({pm.matchPercentage}%)
+                                                </span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        ) : (
+                                          <div className="text-[10.5px] text-neutral-500 italic">
+                                            Rejada aniq mahsulot belgilanmagan
+                                          </div>
+                                        )}
+                                      </div>
+
+                                      {/* Rejadan tashqari yana nimalar berilgani */}
+                                      <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1.5">
+                                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                                          <span className="font-extrabold text-amber-950">
+                                            Yana berilgan (rejadan tashqari):
+                                          </span>
+                                          <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white font-mono font-extrabold text-[10px]">
+                                            {unplannedList.length} tur • {formatNumber(prodProgress.totalUnplannedQty ?? 0)} dona
+                                          </span>
+                                        </div>
+                                        {unplannedList.length > 0 ? (
+                                          <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                                            {unplannedList.map((u) => (
+                                              <div
+                                                key={u.key}
+                                                className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-amber-100"
+                                              >
+                                                <span className="font-semibold text-neutral-800 truncate" title={u.productName}>
+                                                  {u.productName}
+                                                </span>
+                                                <span className="font-mono font-bold text-amber-900 shrink-0">
+                                                  {formatNumber(u.quantity)} {u.unit} ({formatMoney(u.totalPrice)})
+                                                </span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        ) : (
+                                          <div className="text-[10.5px] text-neutral-500 italic">
+                                            Rejadan tashqari boshqa mahsulot berilmagan
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
+                          </div>
+
+                          {activeMonthlyPlan && (
+                            <MonthlyPlanProgressCard
+                              plan={activeMonthlyPlan}
+                              clients={clients}
+                              dailyPlans={dailyPlans}
+                              userRole={user.role}
+                              currentUsername={user.username}
+                              onOpenCreatePlan={() => {
+                                setIsCreateNewMonthlyDebtMode(false);
+                                setIsCreateMonthlyPlanOpen(true);
+                              }}
+                              onDeletePlan={() => setMonthlyPlanToDelete(activeMonthlyPlan)}
+                            />
+                          )}
+
+                          {activeMonthlyProductPlan && (
+                            <MonthlyProductPlanProgressCard
+                              plan={activeMonthlyProductPlan}
+                              clients={clients}
+                              dailyPlans={dailyPlans}
+                              userRole={user.role}
+                              currentUsername={user.username}
+                              onOpenCreatePlan={() => {
+                                setIsCreateNewMonthlyProductMode(false);
+                                setIsCreateMonthlyProductPlanOpen(true);
+                              }}
+                              onDeletePlan={() => setMonthlyPlanToDelete(activeMonthlyProductPlan)}
+                            />
+                          )}
+                        </div>
+                      )}
+                    </section>
+                  )}
+                </div>
+              )}
+
+              {/* Tab 2: Mijozlar ro'yxati va mahsulotlar berilishi */}
+              {effectiveAdminTab === 'mijozlar' && (
+                <section className="bg-white rounded-3xl border border-rose-100 shadow-xs p-4 sm:p-6 space-y-5 animate-in fade-in duration-150">
+                  <div className="flex items-center justify-between gap-3 pb-3 border-b border-rose-100/70">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-rose-700 text-white font-bold flex items-center justify-center shadow-xs shrink-0">
+                        <Users className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                          Mijozlar ro&apos;yxati va mahsulotlar berilishi
+                        </h2>
+                        <p className="text-xs text-neutral-500">
+                          Barcha mijozlar qarzdorligi, haqdorligi va mahsulot berilish hisobi
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
                   <StatsCards stats={stats} userRole={user.role} />
 
-                  {/* Interactive Client Table */}
                   <ClientTable
                     clients={clients}
                     dailyPlans={dailyPlans}
@@ -3607,67 +4310,26 @@ export default function App() {
                     userRole={user.role}
                     currentUsername={user.username}
                   />
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+                </section>
+              )}
 
-        {/* ========================================================= */}
-        {/* 2. TAHLILIY JADVALLAR (Faqat Admin uchun, agentp1 da yo'q) */}
-        {/* ========================================================= */}
-        {isAdmin && (
-          <section className="bg-white rounded-3xl border border-rose-100 shadow-xs overflow-hidden transition-all duration-200">
-            {/* Header Bar */}
-            <div
-              onClick={() => setIsDashboardOpen(!isDashboardOpen)}
-              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-rose-50/30 transition select-none"
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-2xl bg-rose-700 text-white font-bold font-display flex items-center justify-center text-base shadow-xs shrink-0">
-                  2
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                      2. Tahliliy jadvallar
-                    </h2>
+              {/* Tab 3: Tahliliy jadvallar */}
+              {effectiveAdminTab === 'tahlil' && (
+                <section className="bg-white rounded-3xl border border-rose-100 shadow-xs p-4 sm:p-6 space-y-4 animate-in fade-in duration-150">
+                  <div className="flex items-center gap-3 pb-3 border-b border-rose-100/70">
+                    <div className="w-10 h-10 rounded-2xl bg-rose-700 text-white font-bold flex items-center justify-center shadow-xs shrink-0">
+                      <BarChart3 className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                        Tahliliy jadvallar
+                      </h2>
+                      <p className="text-xs text-neutral-500">
+                        Ombor, tushumlar va mahsulotlar bo&apos;yicha tahliliy jadvallar
+                      </p>
+                    </div>
                   </div>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsDashboardOpen(!isDashboardOpen);
-                  }}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
-                    isDashboardOpen
-                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
-                      : 'bg-rose-700 text-white hover:bg-rose-800 shadow-xs'
-                  }`}
-                >
-                  {isDashboardOpen ? (
-                    <>
-                      <ChevronUp className="w-4 h-4" />
-                      <span>Yopish</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="w-4 h-4" />
-                      <span>Ochish</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Expanded Content: 1, 2 va 3-bloklar with black-bordered excel exports */}
-            {isDashboardOpen && (
-              <div className="p-5 sm:p-6 pt-0 border-t border-rose-100/70 animate-in fade-in duration-150">
-                <div className="pt-4">
                   <AdminDashboardAnalytics
                     warehouseProducts={warehouseProducts}
                     clients={clients}
@@ -3676,73 +4338,33 @@ export default function App() {
                     onDeleteWarehouseProduct={handleDeleteWarehouseProduct}
                     userRole={user.role}
                   />
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+                </section>
+              )}
 
-        {/* ========================================================= */}
-        {/* 3. ADMIN UCHUN: AGENTLAR REJASI VA HISOBOTLARI (3 JADVAL) */}
-        {/* ========================================================= */}
-        {isAdmin && (
-          <section className="bg-white rounded-3xl border border-rose-100 shadow-xs overflow-hidden transition-all duration-200">
-            {/* Header Bar */}
-            <div
-              onClick={() => setIsAdminPlansOpen(!isAdminPlansOpen)}
-              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-rose-50/30 transition select-none"
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-900 font-bold font-display flex items-center justify-center text-base shrink-0">
-                  3
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                      3. Agentlar rejasi va hisobotlari
-                    </h2>
-                    <span className="text-[11px] font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
-                      {dailyPlans.filter((p) => !p.isClosed && p.status !== 'yopildi').length} ta ochiq reja
-                    </span>
-                    <span className="text-[11px] font-bold text-amber-900 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                      Sinxron
-                    </span>
+              {/* Tab 4: Agentlar rejasi va hisobotlari */}
+              {effectiveAdminTab === 'rejalar' && (
+                <section className="bg-white rounded-3xl border border-rose-100 shadow-xs p-4 sm:p-6 space-y-4 animate-in fade-in duration-150">
+                  <div className="flex items-center justify-between gap-3 flex-wrap pb-3 border-b border-rose-100/70">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-900 font-bold flex items-center justify-center shrink-0">
+                        <CalendarCheck className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                            Agentlar rejasi va hisobotlari
+                          </h2>
+                          <span className="text-[11px] font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
+                            {openDailyPlansCount} ta ochiq reja
+                          </span>
+                          <span className="text-[11px] font-bold text-amber-900 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                            Sinxron
+                          </span>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsAdminPlansOpen(!isAdminPlansOpen);
-                  }}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
-                    isAdminPlansOpen
-                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
-                      : 'bg-rose-700 text-white hover:bg-rose-800 shadow-xs'
-                  }`}
-                >
-                  {isAdminPlansOpen ? (
-                    <>
-                      <ChevronUp className="w-4 h-4" />
-                      <span>Yopish</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="w-4 h-4" />
-                      <span>Ochish</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Expanded Content: Real-time agent plans tracking */}
-            {isAdminPlansOpen && (
-              <div className="p-5 sm:p-6 pt-0 border-t border-rose-100/70 animate-in fade-in duration-150">
-                <div className="pt-4">
                   <AdminAgentPlansTable
                     plans={dailyPlans}
                     clients={clients}
@@ -3764,68 +4386,28 @@ export default function App() {
                       setExecutingPlanItem(resolved);
                     }}
                   />
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+                </section>
+              )}
 
-        {/* ========================================================= */}
-        {/* ADMIN UCHUN: ESLATMALAR (AGENTLAR ESLATMALARI VA KALENDAR) */}
-        {/* ========================================================= */}
-        {isAdmin && (
-          <section className="bg-white rounded-3xl border border-amber-200 shadow-xs overflow-hidden transition-all duration-200">
-            <div
-              onClick={() => setIsAdminRemindersOpen(!isAdminRemindersOpen)}
-              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-amber-50/40 transition select-none"
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white font-bold font-display flex items-center justify-center text-base shrink-0 shadow-xs">
-                  <BellRing className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                      Agentlar eslatmalari va kalendar
-                    </h2>
-                    <span className="text-[11px] font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded-md border border-amber-300">
-                      Jami: {allReminders.length} ta ({pendingRemindersCount} ta kutilmoqda)
-                    </span>
+              {/* Tab 5: Agentlar eslatmalari va kalendar */}
+              {effectiveAdminTab === 'eslatmalar' && (
+                <section className="bg-white rounded-3xl border border-amber-200 shadow-xs p-4 sm:p-6 space-y-4 animate-in fade-in duration-150">
+                  <div className="flex items-center gap-3 pb-3 border-b border-amber-100">
+                    <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white font-bold flex items-center justify-center shrink-0 shadow-xs">
+                      <BellRing className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                          Agentlar eslatmalari va kalendar
+                        </h2>
+                        <span className="text-[11px] font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded-md border border-amber-300">
+                          Jami: {allReminders.length} ta ({pendingRemindersCount} ta kutilmoqda)
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsAdminRemindersOpen(!isAdminRemindersOpen);
-                  }}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
-                    isAdminRemindersOpen
-                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
-                      : 'bg-amber-600 text-white hover:bg-amber-700 shadow-xs'
-                  }`}
-                >
-                  {isAdminRemindersOpen ? (
-                    <>
-                      <ChevronUp className="w-4 h-4" />
-                      <span>Yopish</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="w-4 h-4" />
-                      <span>Ochish</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {isAdminRemindersOpen && (
-              <div className="p-5 sm:p-6 pt-0 border-t border-amber-100 animate-in fade-in duration-150">
-                <div className="pt-4">
                   <AgentRemindersSection
                     reminders={allReminders}
                     clients={clients}
@@ -3838,699 +4420,100 @@ export default function App() {
                       setIsDetailModalOpen(true);
                     }}
                   />
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+                </section>
+              )}
 
-        {/* ========================================================= */}
-        {/* ADMIN UCHUN: 1 OYLIK REJALAR JONLI INDIKATORI (AVTOMATIK) */}
-        {/* ========================================================= */}
-        {isAdmin && (activeMonthlyPlan || activeMonthlyProductPlan) && (
-          <section className="bg-white rounded-3xl border border-emerald-200 shadow-xs overflow-hidden transition-all duration-200">
-            <div
-              onClick={() => setIsAdminMonthlyIndicatorOpen(!isAdminMonthlyIndicatorOpen)}
-              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-emerald-50/35 transition select-none"
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white font-bold flex items-center justify-center shadow-xs shrink-0">
-                  <TrendingUp className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                      1 oylik rejalar bajarilish indikatori
-                    </h2>
-                    {adminMonthlyIndicator.debt && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setIsAdminMonthlyIndicatorOpen(true);
-                          setIsDebtIndicatorOpen((prev) => !prev);
-                        }}
-                        className="inline-flex items-center gap-1.5 text-[11px] font-bold font-mono text-rose-900 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded-md border border-rose-200 transition cursor-pointer"
-                        title={
-                          isDebtIndicatorOpen
-                            ? "Qarz undirish indikatorini yashirish"
-                            : "Qarz undirish indikatorini ko'rish"
-                        }
-                      >
-                        {isDebtIndicatorOpen ? (
-                          <EyeOff className="w-3 h-3 text-rose-700" />
-                        ) : (
-                          <Eye className="w-3 h-3 text-rose-700" />
-                        )}
-                        <span>
-                          Qarz:{' '}
-                          {isDebtIndicatorOpen
-                            ? `${adminMonthlyIndicator.debt.overallPercentage}%`
-                            : "Ko'rish"}
-                        </span>
-                      </button>
-                    )}
-                    {adminMonthlyIndicator.product && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setIsAdminMonthlyIndicatorOpen(true);
-                          setIsProductIndicatorOpen((prev) => !prev);
-                        }}
-                        className="inline-flex items-center gap-1.5 text-[11px] font-bold font-mono text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-md border border-indigo-200 transition cursor-pointer"
-                        title={
-                          isProductIndicatorOpen
-                            ? "Mahsulot berish indikatorini yashirish"
-                            : "Mahsulot berish indikatorini ko'rish"
-                        }
-                      >
-                        {isProductIndicatorOpen ? (
-                          <EyeOff className="w-3 h-3 text-indigo-700" />
-                        ) : (
-                          <Eye className="w-3 h-3 text-indigo-700" />
-                        )}
-                        <span>
-                          Mahsulot:{' '}
-                          {isProductIndicatorOpen
-                            ? `${adminMonthlyIndicator.product.overallPercentage}%`
-                            : "Ko'rish"}
-                        </span>
-                      </button>
-                    )}
+              {/* Tab 6: Taqqoslash */}
+              {effectiveAdminTab === 'taqqoslash' && (
+                <section className="bg-white rounded-3xl border border-neutral-200 shadow-xs p-4 sm:p-6 space-y-4 animate-in fade-in duration-150">
+                  <div className="flex items-center gap-3 pb-3 border-b border-neutral-200">
+                    <div className="w-10 h-10 rounded-2xl bg-neutral-900 text-white font-bold flex items-center justify-center shadow-xs shrink-0">
+                      <FileSpreadsheet className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                        Taqqoslash
+                      </h2>
+                      <p className="text-xs text-neutral-500">
+                        Excel (.xlsx) va baza ma&apos;lumotlarini taqqoslash
+                      </p>
+                    </div>
                   </div>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsAdminMonthlyIndicatorOpen(!isAdminMonthlyIndicatorOpen);
-                  }}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
-                    isAdminMonthlyIndicatorOpen
-                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
-                      : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs'
-                  }`}
-                >
-                  {isAdminMonthlyIndicatorOpen ? (
-                    <>
-                      <ChevronUp className="w-4 h-4" />
-                      <span>Yopish</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="w-4 h-4" />
-                      <span>Ochish</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {isAdminMonthlyIndicatorOpen && (
-              <div className="p-5 sm:p-6 pt-0 border-t border-emerald-100 space-y-4 animate-in fade-in duration-150">
-                {/* Live Compact Gauge Strip */}
-                <div
-                  className={`pt-4 grid grid-cols-1 ${
-                    adminMonthlyIndicator.debt && adminMonthlyIndicator.product
-                      ? 'lg:grid-cols-2'
-                      : ''
-                  } gap-3`}
-                >
-                  {activeMonthlyPlan && adminMonthlyIndicator.debt && (() => {
-                    const stat = adminMonthlyIndicator.debt.targetResults[0] || {
-                      targetAmount: 0,
-                      collectedAmount: 0,
-                      remainingAmount: 0,
-                      percentage: 0,
-                    };
-                    const pct = Math.min(100, Math.max(0, adminMonthlyIndicator.debt.overallPercentage));
-                    return (
-                      <div className="p-4 rounded-2xl bg-gradient-to-br from-rose-50/80 via-white to-amber-50/50 border border-rose-200/90 space-y-2.5">
-                        <div
-                          onClick={() => setIsDebtIndicatorOpen((prev) => !prev)}
-                          className="flex items-center justify-between gap-2 cursor-pointer select-none"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="w-8 h-8 rounded-xl bg-rose-700 text-white flex items-center justify-center shrink-0">
-                              <Target className="w-4 h-4" />
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-xs sm:text-sm font-extrabold text-neutral-900 truncate">
-                                Qarz undirish indikatori
-                              </div>
-                              <div className="text-[10.5px] text-neutral-500 font-mono">
-                                {activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate} (
-                                {adminMonthlyIndicator.debt.isExpired
-                                  ? 'Yakunlangan davr'
-                                  : `${adminMonthlyIndicator.debt.daysLeft} kun qoldi`}
-                                )
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            {isDebtIndicatorOpen && (
-                              <span className="text-xl sm:text-2xl font-black font-mono text-rose-800">
-                                {adminMonthlyIndicator.debt.overallPercentage}%
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setIsDebtIndicatorOpen((prev) => !prev);
-                              }}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                                isDebtIndicatorOpen
-                                  ? 'bg-white hover:bg-rose-50 text-rose-800 border-rose-200'
-                                  : 'bg-rose-700 hover:bg-rose-800 text-white border-rose-700 shadow-2xs'
-                              }`}
-                              title={
-                                isDebtIndicatorOpen
-                                  ? "Qarz undirish indikatorini yashirish"
-                                  : "Qarz undirish indikatorini ochib ko'rish"
-                              }
-                            >
-                              {isDebtIndicatorOpen ? (
-                                <>
-                                  <EyeOff className="w-3.5 h-3.5" />
-                                  <span>Yopish</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>Ochish</span>
-                                </>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setMonthlyPlanToDelete(activeMonthlyPlan);
-                              }}
-                              className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white transition cursor-pointer"
-                              title="1 oylik qarz undirish rejasini bazadan butunlay o'chirish"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {isDebtIndicatorOpen && (
-                          <div className="space-y-2.5 pt-1 animate-in fade-in duration-150">
-                            <div className="w-full h-3 rounded-full bg-rose-100 overflow-hidden border border-rose-200/70">
-                              <div
-                                className={`h-full rounded-full transition-all duration-500 ${
-                                  pct >= 100
-                                    ? 'bg-emerald-600'
-                                    : pct >= 60
-                                      ? 'bg-amber-500'
-                                      : 'bg-rose-600'
-                                }`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-
-                            <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Undirildi</span>
-                                <strong className="text-emerald-700 font-extrabold">
-                                  {formatMoney(stat.collectedAmount)}
-                                </strong>
-                              </div>
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
-                                <strong className="text-neutral-900 font-extrabold">
-                                  {formatMoney(stat.targetAmount)}
-                                </strong>
-                              </div>
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-rose-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
-                                <strong className="text-rose-700 font-extrabold">
-                                  {formatMoney(stat.remainingAmount)}
-                                </strong>
-                              </div>
-                            </div>
-
-                            {adminMonthlyIndicator.debt.decadeResults && (
-                              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
-                                {adminMonthlyIndicator.debt.decadeResults.map((dec) => (
-                                  <div
-                                    key={dec.decadeNumber}
-                                    className="px-2 py-1 rounded-lg bg-white/80 border border-neutral-200/80 text-[10px] flex items-center justify-between gap-1"
-                                  >
-                                    <span className="text-neutral-600 font-semibold">{dec.decadeNumber}-10 kun</span>
-                                    <span className="font-mono font-extrabold text-rose-800">{dec.percentage}%</span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-
-                  {activeMonthlyProductPlan && adminMonthlyIndicator.product && (() => {
-                    const prodProgress = adminMonthlyIndicator.product;
-                    const stat = prodProgress.targetResults[0] || {
-                      targetAmount: 0,
-                      deliveredAmount: 0,
-                      remainingAmount: 0,
-                      targetQuantity: 0,
-                      deliveredQuantity: 0,
-                      remainingQuantity: 0,
-                      percentage: 0,
-                    };
-                    const pct = Math.min(100, Math.max(0, prodProgress.overallPercentage));
-                    const matchStats = prodProgress.plannedMatchStats;
-                    const plannedList = prodProgress.plannedProductsMatchSummary || [];
-                    const unplannedList = prodProgress.unplannedDeliveredProducts || [];
-                    return (
-                      <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/80 via-white to-violet-50/50 border border-indigo-200/90 space-y-2.5">
-                        <div
-                          onClick={() => setIsProductIndicatorOpen((prev) => !prev)}
-                          className="flex items-center justify-between gap-2 cursor-pointer select-none"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-                              <Package className="w-4 h-4" />
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-xs sm:text-sm font-extrabold text-neutral-900 truncate">
-                                Mahsulot berish indikatori
-                              </div>
-                              <div className="text-[10.5px] text-neutral-500 font-mono">
-                                {activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate} ({prodProgress.daysLeft} kun qoldi)
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            {isProductIndicatorOpen && (
-                              <span className="text-xl sm:text-2xl font-black font-mono text-indigo-800">
-                                {prodProgress.overallPercentage}%
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setIsProductIndicatorOpen((prev) => !prev);
-                              }}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                                isProductIndicatorOpen
-                                  ? 'bg-white hover:bg-indigo-50 text-indigo-800 border-indigo-200'
-                                  : 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-600 shadow-2xs'
-                              }`}
-                              title={
-                                isProductIndicatorOpen
-                                  ? "Mahsulot berish indikatorini yashirish"
-                                  : "Mahsulot berish indikatorini ochib ko'rish"
-                              }
-                            >
-                              {isProductIndicatorOpen ? (
-                                <>
-                                  <EyeOff className="w-3.5 h-3.5" />
-                                  <span>Yopish</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>Ochish</span>
-                                </>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setMonthlyPlanToDelete(activeMonthlyProductPlan);
-                              }}
-                              className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white transition cursor-pointer"
-                              title="1 oylik mahsulot berish rejasini bazadan butunlay o'chirish"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {isProductIndicatorOpen && (
-                          <div className="space-y-2.5 pt-1 animate-in fade-in duration-150">
-                            <div className="w-full h-3 rounded-full bg-indigo-100 overflow-hidden border border-indigo-200/70">
-                              <div
-                                className={`h-full rounded-full transition-all duration-500 ${
-                                  pct >= 100
-                                    ? 'bg-emerald-600'
-                                    : pct >= 60
-                                      ? 'bg-indigo-600'
-                                      : 'bg-violet-600'
-                                }`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-
-                            <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Berildi</span>
-                                <strong className="text-emerald-700 font-extrabold block">
-                                  {formatNumber(stat.deliveredQuantity ?? 0)} dona
-                                </strong>
-                                <span className="text-[10px] text-neutral-500">
-                                  {formatMoney(stat.deliveredAmount)}
-                                </span>
-                              </div>
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Reja maqsad</span>
-                                <strong className="text-neutral-900 font-extrabold block">
-                                  {formatNumber(stat.targetQuantity ?? 0)} dona
-                                </strong>
-                                <span className="text-[10px] text-neutral-500">
-                                  {formatMoney(stat.targetAmount)}
-                                </span>
-                              </div>
-                              <div className="bg-white/90 rounded-xl px-2.5 py-1.5 border border-indigo-100">
-                                <span className="text-[10px] font-sans text-neutral-500 block">Qoldi</span>
-                                <strong className="text-indigo-700 font-extrabold block">
-                                  {formatNumber(stat.remainingQuantity ?? 0)} dona
-                                </strong>
-                                <span className="text-[10px] text-neutral-500">
-                                  {formatMoney(stat.remainingAmount)}
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Rejadagi mahsulotlarga moslik */}
-                            <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5">
-                              <div className="flex items-center justify-between gap-2 text-[11px]">
-                                <span className="font-extrabold text-emerald-950">
-                                  Rejadagi mahsulotlarga moslik:
-                                </span>
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-[10px]">
-                                  {matchStats?.matchPercentage ?? 0}% ({formatNumber(matchStats?.totalMatchedQty ?? 0)} / {formatNumber(matchStats?.totalPlannedQty ?? 0)} dona)
-                                </span>
-                              </div>
-                              {plannedList.length > 0 ? (
-                                <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
-                                  {plannedList.map((pm) => (
-                                    <div
-                                      key={pm.key}
-                                      className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-emerald-100"
-                                    >
-                                      <span className="font-semibold text-neutral-800 truncate" title={pm.productName}>
-                                        {pm.productName}
-                                      </span>
-                                      <span className="font-mono font-bold text-emerald-800 shrink-0">
-                                        {formatNumber(pm.deliveredQty)}/{formatNumber(pm.plannedQty)} {pm.unit} ({pm.matchPercentage}%)
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                <div className="text-[10.5px] text-neutral-500 italic">
-                                  Rejada aniq mahsulot belgilanmagan
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Rejadan tashqari yana nimalar berilgani */}
-                            <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1.5">
-                              <div className="flex items-center justify-between gap-2 text-[11px]">
-                                <span className="font-extrabold text-amber-950">
-                                  Yana berilgan (rejadan tashqari):
-                                </span>
-                                <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white font-mono font-extrabold text-[10px]">
-                                  {unplannedList.length} tur • {formatNumber(prodProgress.totalUnplannedQty ?? 0)} dona
-                                </span>
-                              </div>
-                              {unplannedList.length > 0 ? (
-                                <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
-                                  {unplannedList.map((u) => (
-                                    <div
-                                      key={u.key}
-                                      className="flex items-center justify-between gap-2 text-[10.5px] bg-white/90 px-2 py-1 rounded-lg border border-amber-100"
-                                    >
-                                      <span className="font-semibold text-neutral-800 truncate" title={u.productName}>
-                                        {u.productName}
-                                      </span>
-                                      <span className="font-mono font-bold text-amber-900 shrink-0">
-                                        {formatNumber(u.quantity)} {u.unit} ({formatMoney(u.totalPrice)})
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                <div className="text-[10.5px] text-neutral-500 italic">
-                                  Rejadan tashqari boshqa mahsulot berilmagan
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </div>
-
-                {/* Detailed Interactive Progress Trackers (Only shown for created plans) */}
-                {activeMonthlyPlan && (
-                  <MonthlyPlanProgressCard
-                    plan={activeMonthlyPlan}
-                    clients={clients}
-                    dailyPlans={dailyPlans}
-                    userRole={user.role}
-                    currentUsername={user.username}
-                    onOpenCreatePlan={() => setIsCreateMonthlyPlanOpen(true)}
-                    onDeletePlan={() => setMonthlyPlanToDelete(activeMonthlyPlan)}
-                  />
-                )}
-
-                {activeMonthlyProductPlan && (
-                  <MonthlyProductPlanProgressCard
-                    plan={activeMonthlyProductPlan}
-                    clients={clients}
-                    dailyPlans={dailyPlans}
-                    userRole={user.role}
-                    currentUsername={user.username}
-                    onOpenCreatePlan={() => setIsCreateMonthlyProductPlanOpen(true)}
-                    onDeletePlan={() => setMonthlyPlanToDelete(activeMonthlyProductPlan)}
-                  />
-                )}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* ========================================================= */}
-        {/* TAQQOSLASH: EXCEL (.XLSX) VA BAZA TAQQOSLASH (ADMINLAR) */}
-        {/* ========================================================= */}
-        {isAdmin && (
-          <section className="bg-white rounded-3xl border border-neutral-200 shadow-xs overflow-hidden transition-all duration-200">
-            <div
-              onClick={() => setIsAdminComparisonOpen(!isAdminComparisonOpen)}
-              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-neutral-50/70 transition select-none"
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-neutral-900 text-white font-bold flex items-center justify-center shadow-xs shrink-0">
-                  <FileSpreadsheet className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                    Taqqoslash
-                  </h2>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsAdminComparisonOpen(!isAdminComparisonOpen);
-                  }}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
-                    isAdminComparisonOpen
-                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
-                      : 'bg-neutral-900 text-white hover:bg-neutral-800 shadow-xs'
-                  }`}
-                >
-                  {isAdminComparisonOpen ? (
-                    <>
-                      <ChevronUp className="w-4 h-4" />
-                      <span>Yopish</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="w-4 h-4" />
-                      <span>Ochish</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {isAdminComparisonOpen && (
-              <div className="p-5 sm:p-6 pt-0 border-t border-neutral-200 animate-in fade-in duration-150">
-                <div className="pt-5">
                   <AdminExcelComparisonSection
                     clients={clients}
                     warehouseProducts={warehouseProducts}
                     dailyPlans={dailyPlans}
                   />
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+                </section>
+              )}
 
-        {/* ========================================================= */}
-        {/* 4. TIZIM AMALLARI VA AUDIT LOGLARI (FAQAT ADMINC1 ORQALI) */}
-        {/* ========================================================= */}
-        {user.username === 'adminc1' && (
-          <section className="bg-white rounded-3xl border border-rose-100 shadow-xs overflow-hidden transition-all duration-200">
-            {/* Header Bar */}
-            <div
-              onClick={() => setIsAdminLogsOpen(!isAdminLogsOpen)}
-              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-slate-50/60 transition select-none"
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-2xl bg-slate-900 text-white font-bold font-display flex items-center justify-center text-base shadow-xs shrink-0">
-                  4
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                      4. Tizim amallari va audit loglari
-                    </h2>
-                    <span className="text-[11px] font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
-                      Faqat adminc1 nazorati
-                    </span>
-                    <span className="text-[11px] font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
-                      {systemLogs.length} ta amal
-                    </span>
+              {/* Tab 7: Tizim amallari va audit loglari (faqat adminc1) */}
+              {user.username === 'adminc1' && effectiveAdminTab === 'loglar' && (
+                <section className="bg-white rounded-3xl border border-rose-100 shadow-xs p-4 sm:p-6 space-y-4 animate-in fade-in duration-150">
+                  <div className="flex items-center gap-3 pb-3 border-b border-rose-100/70">
+                    <div className="w-10 h-10 rounded-2xl bg-slate-900 text-white font-bold flex items-center justify-center shadow-xs shrink-0">
+                      <ShieldAlert className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                          Tizim amallari va audit loglari
+                        </h2>
+                        <span className="text-[11px] font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
+                          Faqat adminc1 nazorati
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
+                          {systemLogs.length} ta amal
+                        </span>
+                      </div>
+                      <p className="text-xs text-neutral-500 mt-0.5">
+                        Barcha foydalanuvchilar (agentlar, adminlar) faoliyati va IP manzillari yozuvi
+                      </p>
+                    </div>
                   </div>
-                  <p className="text-xs text-neutral-500 hidden sm:block mt-0.5">
-                    Barcha foydalanuvchilar (agentlar, adminlar) faoliyati va IP manzillari yozuvi
-                  </p>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsAdminLogsOpen(!isAdminLogsOpen);
-                  }}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
-                    isAdminLogsOpen
-                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
-                      : 'bg-slate-900 text-white hover:bg-slate-800 shadow-xs'
-                  }`}
-                >
-                  {isAdminLogsOpen ? (
-                    <>
-                      <ChevronUp className="w-4 h-4" />
-                      <span>Yopish</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="w-4 h-4" />
-                      <span>Ochish</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Expanded Content: System Audit Logs Table */}
-            {isAdminLogsOpen && (
-              <div className="p-5 sm:p-6 pt-0 border-t border-rose-100/70 animate-in fade-in duration-150">
-                <div className="pt-4">
                   <AdminSystemLogsTable
                     logs={systemLogs}
                     currentUsername={user.username}
                     onPurgeLogs={handlePurgeLogs}
                   />
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+                </section>
+              )}
 
-        {/* ========================================================= */}
-        {/* 5. FOYDALANUVCHILAR VA PROFILLAR BOSHQARUVI (FAQAT ADMINC1) */}
-        {/* ========================================================= */}
-        {user.username === 'adminc1' && (
-          <section className="bg-white rounded-3xl border border-rose-100 shadow-xs overflow-hidden transition-all duration-200">
-            <div
-              onClick={() => setIsAdminProfilesOpen(!isAdminProfilesOpen)}
-              className="p-5 sm:p-6 flex items-center justify-between gap-4 cursor-pointer hover:bg-slate-50/60 transition select-none"
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-2xl bg-slate-900 text-white font-bold font-display flex items-center justify-center text-base shadow-xs shrink-0">
-                  5
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                      5. Foydalanuvchilar va profillar boshqaruvi
-                    </h2>
-                    <span className="text-xs text-neutral-500 font-medium">
-                      Faqat adminc1 · {managedProfiles.filter((p) => p.status !== 'deleted').length} ta profil
-                    </span>
+              {/* Tab 8: Foydalanuvchilar va profillar boshqaruvi (faqat adminc1) */}
+              {user.username === 'adminc1' && effectiveAdminTab === 'profillar' && (
+                <section className="bg-white rounded-3xl border border-rose-100 shadow-xs p-4 sm:p-6 space-y-4 animate-in fade-in duration-150">
+                  <div className="flex items-center gap-3 pb-3 border-b border-rose-100/70">
+                    <div className="w-10 h-10 rounded-2xl bg-slate-900 text-white font-bold flex items-center justify-center shadow-xs shrink-0">
+                      <UserCog className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                          Foydalanuvchilar va profillar boshqaruvi
+                        </h2>
+                        <span className="text-xs text-neutral-500 font-medium">
+                          Faqat adminc1 · {activeProfilesCount} ta profil
+                        </span>
+                      </div>
+                      <p className="text-xs text-neutral-500 mt-0.5">
+                        Yangi admin yoki agent profili yaratish, muzlatish va 12 soatlik kutish bilan o&apos;chirish
+                      </p>
+                    </div>
                   </div>
-                  <p className="text-xs text-neutral-500 hidden sm:block mt-0.5">
-                    Yangi admin yoki agent profili yaratish, muzlatish va 12 soatlik kutish bilan o&apos;chirish
-                  </p>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsAdminProfilesOpen(!isAdminProfilesOpen);
-                  }}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
-                    isAdminProfilesOpen
-                      ? 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
-                      : 'bg-slate-900 text-white hover:bg-slate-800 shadow-xs'
-                  }`}
-                >
-                  {isAdminProfilesOpen ? (
-                    <>
-                      <ChevronUp className="w-4 h-4" />
-                      <span>Yopish</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="w-4 h-4" />
-                      <span>Ochish</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {isAdminProfilesOpen && (
-              <div className="p-5 sm:p-6 pt-0 border-t border-rose-100/70 animate-in fade-in duration-150">
-                <div className="pt-4">
                   <AdminProfilesSection
                     profiles={managedProfiles}
                     currentUsername={user.username}
                     onSaveProfiles={handleSaveManagedProfiles}
                     onFinalizeExpiredNow={handleFinalizeExpiredProfilesNow}
                   />
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+                </section>
+              )}
+            </div>
+          );
+        })()}
       </main>
 
       {/* Floating Offline Notification */}
@@ -4683,7 +4666,7 @@ export default function App() {
           if (isAgent) {
             setAgentActiveTab('reja');
           } else if (isAdmin) {
-            setIsAdminPlansOpen(true);
+            setAdminActiveTab('rejalar');
           }
 
           setPlanNavigationTarget({
@@ -4752,10 +4735,13 @@ export default function App() {
       {canManageMonthlyPlans && isCreateMonthlyPlanOpen && (
         <CreateMonthlyPlanModal
           isOpen={isCreateMonthlyPlanOpen}
-          onClose={() => setIsCreateMonthlyPlanOpen(false)}
+          onClose={() => {
+            setIsCreateMonthlyPlanOpen(false);
+            setIsCreateNewMonthlyDebtMode(false);
+          }}
           warehouseProducts={warehouseProducts}
           currentUsername={user.username}
-          existingPlan={activeMonthlyPlan}
+          existingPlan={isCreateNewMonthlyDebtMode ? null : activeMonthlyPlan}
           onSavePlan={handleSaveMonthlyPlan}
         />
       )}
@@ -4764,10 +4750,13 @@ export default function App() {
       {canManageMonthlyPlans && isCreateMonthlyProductPlanOpen && (
         <CreateMonthlyProductPlanModal
           isOpen={isCreateMonthlyProductPlanOpen}
-          onClose={() => setIsCreateMonthlyProductPlanOpen(false)}
+          onClose={() => {
+            setIsCreateMonthlyProductPlanOpen(false);
+            setIsCreateNewMonthlyProductMode(false);
+          }}
           warehouseProducts={warehouseProducts}
           currentUsername={user.username}
-          existingPlan={activeMonthlyProductPlan}
+          existingPlan={isCreateNewMonthlyProductMode ? null : activeMonthlyProductPlan}
           onSavePlan={handleSaveMonthlyProductPlan}
         />
       )}
@@ -4809,6 +4798,7 @@ export default function App() {
           }}
           client={executingPlanItem ? clients.find((c) => c.id === executingPlanItem.clientId) : null}
           warehouseProducts={warehouseProducts}
+          userRole={user?.role === 'admin' ? 'admin' : 'agent'}
         />
       )}
 

@@ -18,6 +18,16 @@ import {
   getPlanDateKey,
   getClosedDateKey,
 } from '../services/storage';
+import {
+  convertQuantityToPieces,
+  buildWarehouseProductChronology,
+  resolveWarehouseProductIntakeDate,
+} from '../utils/warehouseChronology';
+import {
+  sanitizeDecimalInputStr,
+  sanitizeNonNegativeNumber,
+  sanitizeFiniteNumber,
+} from '../utils/inputSanitizers';
 import { NakladnoyModal, NakladnoyData } from './NakladnoyModal';
 import {
   X,
@@ -110,6 +120,7 @@ interface Props {
   onQuickReopen?: (planItemId: string) => void;
   client?: Client | null;
   warehouseProducts?: WarehouseProduct[];
+  userRole?: 'admin' | 'agent';
 }
 
 const ACTION_OPTIONS: { id: PlanActionType; label: string }[] = [
@@ -420,6 +431,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
   onQuickReopen,
   client,
   warehouseProducts,
+  userRole = 'agent',
 }) => {
   // Load warehouse products
   const actualWarehouseProducts = useMemo(() => {
@@ -779,10 +791,15 @@ export const ExecutePlanModal: React.FC<Props> = ({
     return formatLocalYmd(dt);
   };
   const [closeDate, setCloseDate] = useState<string>(() => getTodayDateStr());
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const originalPlanDate = useMemo(
     () => (planItem ? getClosedDateKey(planItem) || getPlanDateKey(planItem) || '' : ''),
     [planItem]
   );
+
+  useEffect(() => {
+    setSubmitError(null);
+  }, [isOpen, closeDate, products, hasProducts, extraReturns, hasReturns, reportNote]);
 
   // Nakladnoy modal state
   const [nakladnoyData, setNakladnoyData] = useState<NakladnoyData | null>(null);
@@ -894,22 +911,28 @@ export const ExecutePlanModal: React.FC<Props> = ({
   };
 
   const handleMethodUzsChange = (methodId: FinancialMethodType, rawVal: string) => {
-    const uzsVal = rawVal === '' ? '' : parseFloat(rawVal) || 0;
+    const uzsVal =
+      rawVal === ''
+        ? ''
+        : sanitizeNonNegativeNumber(rawVal, 0, { max: 1_000_000_000_000, decimals: 2 });
     setMethodAmountsUzs((prev) => ({ ...prev, [methodId]: uzsVal }));
     if (uzsVal === '' || uzsVal <= 0) {
       setMethodAmountsUsd((prev) => ({ ...prev, [methodId]: '' }));
-    } else if (numExchangeRate > 0) {
+    } else if (numExchangeRate >= 1) {
       const calcUsd = Math.round((uzsVal / numExchangeRate) * 100) / 100;
       setMethodAmountsUsd((prev) => ({ ...prev, [methodId]: calcUsd }));
     }
   };
 
   const handleMethodUsdChange = (methodId: FinancialMethodType, rawVal: string) => {
-    const usdVal = rawVal === '' ? '' : parseFloat(rawVal) || 0;
+    const usdVal =
+      rawVal === ''
+        ? ''
+        : sanitizeNonNegativeNumber(rawVal, 0, { max: 1_000_000_000, decimals: 2 });
     setMethodAmountsUsd((prev) => ({ ...prev, [methodId]: usdVal }));
     if (usdVal === '' || usdVal <= 0) {
       setMethodAmountsUzs((prev) => ({ ...prev, [methodId]: '' }));
-    } else if (numExchangeRate > 0) {
+    } else if (numExchangeRate >= 1) {
       setMethodAmountsUzs((prev) => ({
         ...prev,
         [methodId]: Math.round(usdVal * numExchangeRate),
@@ -918,11 +941,12 @@ export const ExecutePlanModal: React.FC<Props> = ({
   };
 
   const handleExchangeRateChange = (newRateStr: string) => {
-    setSplitExchangeRate(newRateStr);
-    const parsedRate = parseFloat(newRateStr);
-    if (parsedRate > 0) {
+    const cleanRateStr = sanitizeDecimalInputStr(newRateStr, { max: 1_000_000, maxDecimals: 2 });
+    setSplitExchangeRate(cleanRateStr);
+    const parsedRate = sanitizeNonNegativeNumber(cleanRateStr, 0, { max: 1_000_000, decimals: 2 });
+    if (parsedRate >= 1) {
       try {
-        localStorage.setItem('savdo_usd_uzs_rate_v1', newRateStr);
+        localStorage.setItem('savdo_usd_uzs_rate_v1', String(parsedRate));
       } catch {
         // ignore storage error
       }
@@ -1187,11 +1211,14 @@ export const ExecutePlanModal: React.FC<Props> = ({
   };
 
   const handleDeliveryMethodUzsChange = (methodId: FinancialMethodType, rawVal: string) => {
-    const uzsVal = rawVal === '' ? '' : parseFloat(rawVal) || 0;
+    const uzsVal =
+      rawVal === ''
+        ? ''
+        : sanitizeNonNegativeNumber(rawVal, 0, { max: 1_000_000_000_000, decimals: 2 });
     setDeliveryAmountsUzs((prev) => ({ ...prev, [methodId]: uzsVal }));
     if (uzsVal === '' || uzsVal <= 0) {
       setDeliveryAmountsUsd((prev) => ({ ...prev, [methodId]: '' }));
-    } else if (numExchangeRate > 0) {
+    } else if (numExchangeRate >= 1) {
       const calcUsd = Math.round((uzsVal / numExchangeRate) * 100) / 100;
       setDeliveryAmountsUsd((prev) => ({ ...prev, [methodId]: calcUsd }));
       if (deliveryPayMode === 'full' && calcUsd + numExtraDeliveryDirectUsd < totalDeliveredSum) {
@@ -1201,12 +1228,15 @@ export const ExecutePlanModal: React.FC<Props> = ({
   };
 
   const handleDeliveryMethodUsdChange = (methodId: FinancialMethodType, rawVal: string) => {
-    const usdVal = rawVal === '' ? '' : parseFloat(rawVal) || 0;
+    const usdVal =
+      rawVal === ''
+        ? ''
+        : sanitizeNonNegativeNumber(rawVal, 0, { max: 1_000_000_000, decimals: 2 });
     setDeliveryAmountsUsd((prev) => ({ ...prev, [methodId]: usdVal }));
     if (usdVal === '' || usdVal <= 0) {
       setDeliveryAmountsUzs((prev) => ({ ...prev, [methodId]: '' }));
     } else {
-      if (numExchangeRate > 0) {
+      if (numExchangeRate >= 1) {
         setDeliveryAmountsUzs((prev) => ({
           ...prev,
           [methodId]: Math.round(usdVal * numExchangeRate),
@@ -1460,10 +1490,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
     setProducts((prev) => {
       const copy = [...prev];
       const item = { ...copy[index] };
-      item.quantity = Math.max(0, qtyVal);
-      const uPrice = item.originalUnitPrice ?? item.unitPrice ?? 0;
+      item.quantity = sanitizeNonNegativeNumber(qtyVal, 0, { max: 1_000_000, decimals: 3 });
+      const uPrice = sanitizeNonNegativeNumber(item.originalUnitPrice ?? item.unitPrice, 0, {
+        max: 1_000_000_000,
+        decimals: 2,
+      });
       const baseTotal = item.quantity * uPrice;
-      const pct = item.discountPercent || 0;
+      const pct = sanitizeFiniteNumber(item.discountPercent, 0, { min: 0, max: 100, decimals: 2 });
       const discAmt = Math.round(((baseTotal * pct) / 100) * 100) / 100;
       item.discountAmount = discAmt;
       item.totalPrice = Math.max(0, Math.round((baseTotal - discAmt) * 100) / 100);
@@ -1476,11 +1509,14 @@ export const ExecutePlanModal: React.FC<Props> = ({
     setProducts((prev) => {
       const copy = [...prev];
       const item = { ...copy[index] };
-      const cleanPrice = Math.max(0, priceVal);
+      const cleanPrice = sanitizeNonNegativeNumber(priceVal, 0, {
+        max: 1_000_000_000,
+        decimals: 2,
+      });
       item.unitPrice = cleanPrice;
       item.originalUnitPrice = cleanPrice;
       const baseTotal = (item.quantity || 0) * cleanPrice;
-      const pct = item.discountPercent || 0;
+      const pct = sanitizeFiniteNumber(item.discountPercent, 0, { min: 0, max: 100, decimals: 2 });
       const discAmt = Math.round(((baseTotal * pct) / 100) * 100) / 100;
       item.discountAmount = discAmt;
       item.totalPrice = Math.max(0, Math.round((baseTotal - discAmt) * 100) / 100);
@@ -1503,7 +1539,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
         item.discountAmount = 0;
         item.totalPrice = Math.round(baseTotal * 100) / 100;
       } else {
-        const pct = Math.max(0, Math.min(100, parseFloat(pctVal) || 0));
+        const pct = sanitizeFiniteNumber(pctVal, 0, { min: 0, max: 100, decimals: 2 });
         const discAmt = Math.round(((baseTotal * pct) / 100) * 100) / 100;
         item.discountPercent = pct;
         item.discountAmount = discAmt;
@@ -1528,7 +1564,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
         item.discountPercent = 0;
         item.totalPrice = Math.round(baseTotal * 100) / 100;
       } else {
-        const amt = Math.max(0, Math.min(baseTotal, parseFloat(amtVal) || 0));
+        const amt = sanitizeFiniteNumber(amtVal, 0, { min: 0, max: baseTotal, decimals: 2 });
         const pct = baseTotal > 0 ? Math.round(((amt / baseTotal) * 100) * 100) / 100 : 0;
         item.discountAmount = amt;
         item.discountPercent = pct;
@@ -1546,7 +1582,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
       setOrderDiscountAmount('');
       return;
     }
-    const pct = Math.max(0, Math.min(100, parseFloat(val) || 0));
+    const pct = sanitizeFiniteNumber(val, 0, { min: 0, max: 100, decimals: 2 });
     const amt = Math.round(((rowDiscountedDeliveredSum * pct) / 100) * 100) / 100;
     setOrderDiscountPercent(pct);
     setOrderDiscountAmount(amt);
@@ -1558,7 +1594,11 @@ export const ExecutePlanModal: React.FC<Props> = ({
       setOrderDiscountPercent('');
       return;
     }
-    const amt = Math.max(0, Math.min(rowDiscountedDeliveredSum, parseFloat(val) || 0));
+    const amt = sanitizeFiniteNumber(val, 0, {
+      min: 0,
+      max: rowDiscountedDeliveredSum,
+      decimals: 2,
+    });
     const pct =
       rowDiscountedDeliveredSum > 0
         ? Math.round(((amt / rowDiscountedDeliveredSum) * 100) * 100) / 100
@@ -1573,7 +1613,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
       setReturnsMap((prev) => ({ ...prev, [prodId]: '' }));
       return;
     }
-    const num = Math.max(0, Math.min(maxQty, parseFloat(val) || 0));
+    const num = sanitizeFiniteNumber(val, 0, { min: 0, max: Math.max(0, maxQty), decimals: 3 });
     setReturnsMap((prev) => ({ ...prev, [prodId]: num }));
   };
 
@@ -1650,7 +1690,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
     setExtraReturns((prev) =>
       prev.map((r) => {
         if (r.id !== id) return r;
-        const numQty = qtyVal === '' ? '' : Math.max(0, qtyVal);
+        const numQty =
+          qtyVal === '' ? '' : sanitizeNonNegativeNumber(qtyVal, 0, { max: 1_000_000, decimals: 3 });
         const uPrice = typeof r.unitPrice === 'number' ? r.unitPrice : 0;
         const tPrice = numQty === '' ? 0 : Math.round(numQty * uPrice * 100) / 100;
         return { ...r, quantity: numQty, totalPrice: tPrice };
@@ -1662,7 +1703,10 @@ export const ExecutePlanModal: React.FC<Props> = ({
     setExtraReturns((prev) =>
       prev.map((r) => {
         if (r.id !== id) return r;
-        const numPrice = priceVal === '' ? '' : Math.max(0, priceVal);
+        const numPrice =
+          priceVal === ''
+            ? ''
+            : sanitizeNonNegativeNumber(priceVal, 0, { max: 1_000_000_000, decimals: 2 });
         const qty = typeof r.quantity === 'number' ? r.quantity : 0;
         const tPrice = numPrice === '' ? 0 : Math.round(qty * numPrice * 100) / 100;
         return { ...r, unitPrice: numPrice, totalPrice: tPrice };
@@ -1806,6 +1850,167 @@ export const ExecutePlanModal: React.FC<Props> = ({
     totalReturnValue,
   ]);
 
+  const deliveryValidation = useMemo(() => {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    if (!planItem) return { errors, warnings };
+
+    const todayKey = getTodayDateStr();
+    const isReopened = Boolean(planItem.reopenedAt && !planItem.closedAt);
+    const planIsClosed = !isReopened && Boolean(planItem.isClosed || planItem.status === 'yopildi');
+    const effectiveDate = closeDate || getClosedDateKey(planItem) || getPlanDateKey(planItem) || todayKey;
+
+    if (!planIsClosed && closeDate && closeDate > todayKey) {
+      errors.push(`Kelajakdagi sanaga (${closeDate}) hisobot saqlab bo'lmaydi!`);
+    }
+
+    if (!planIsClosed && closeDate && originalPlanDate && closeDate !== originalPlanDate) {
+      const allPlansList = storageService.getDailyPlans();
+      const conflict = allPlansList.find(
+        (p) =>
+          p.id !== planItem.id &&
+          p.clientId === planItem.clientId &&
+          (p.isClosed || p.status === 'yopildi') &&
+          (getClosedDateKey(p) || getPlanDateKey(p)) === closeDate
+      );
+      if (conflict) {
+        errors.push(
+          `${closeDate} sanasida ushbu mijoz bo'yicha allaqachon yopilgan hisobot mavjud (bir mijozga bitta sanada faqat 1 ta yopilgan reja bo'lishi mumkin)!`
+        );
+      }
+    }
+
+    const validFormProds = hasProducts ? products.filter((p) => p.name.trim() !== '') : [];
+    if (validFormProds.length > 0) {
+      const allPlansList = storageService.getDailyPlans();
+      const allClientsList = storageService.getClients();
+
+      const oldPiecesByWhId = new Map<string, number>();
+      (existingSoldData?.productsDelivered || []).forEach((op) => {
+        if (!op.warehouseId) return;
+        const wh = actualWarehouseProducts.find((w) => w.id === op.warehouseId);
+        if (!wh) return;
+        const pcs = convertQuantityToPieces(wh, op.quantity || 0, op.unit);
+        oldPiecesByWhId.set(wh.id, (oldPiecesByWhId.get(wh.id) || 0) + pcs);
+      });
+      const oldEffDate = getClosedDateKey(planItem) || getPlanDateKey(planItem) || todayKey;
+
+      const reqPiecesByWhId = new Map<string, number>();
+      validFormProds.forEach((p) => {
+        if (!p.warehouseId || !(Number(p.quantity) > 0)) return;
+        const wh = actualWarehouseProducts.find((w) => w.id === p.warehouseId);
+        if (!wh) return;
+        const pcs = convertQuantityToPieces(wh, Number(p.quantity) || 0, p.unit);
+        reqPiecesByWhId.set(wh.id, (reqPiecesByWhId.get(wh.id) || 0) + pcs);
+      });
+
+      reqPiecesByWhId.forEach((reqPieces, whId) => {
+        const wh = actualWarehouseProducts.find((w) => w.id === whId);
+        if (!wh) return;
+
+        const intakeYmd = resolveWarehouseProductIntakeDate(wh);
+        if (effectiveDate && intakeYmd && effectiveDate < intakeYmd) {
+          errors.push(
+            `"${wh.brand} - ${wh.name}" omborga ${intakeYmd} sanasida kiritilgan — undan oldingi sanaga (${effectiveDate}) sotib bo'lmaydi!`
+          );
+          return;
+        }
+
+        const oldPcs = oldPiecesByWhId.get(whId) || 0;
+        const availNow = Math.round(((wh.totalPieces || 0) + oldPcs) * 100) / 100;
+        if (reqPieces > availNow + 0.01) {
+          errors.push(
+            `"${wh.brand} - ${wh.name}" uchun omborda qoldiq yetarli emas (Talab: ${reqPieces} dona, Mavjud: ${availNow} dona)!`
+          );
+          return;
+        }
+
+        if (effectiveDate) {
+          const chron = buildWarehouseProductChronology(
+            wh,
+            allPlansList,
+            allClientsList,
+            undefined,
+            actualWarehouseProducts
+          );
+          const snap = chron.getStockAtDate(effectiveDate);
+          const oldOnOrBeforeDate = oldEffDate && oldEffDate <= effectiveDate ? oldPcs : 0;
+          const availAtDate = Math.min(availNow, Math.round((snap.pieces + oldOnOrBeforeDate) * 100) / 100);
+          if (reqPieces > availAtDate + 0.01) {
+            errors.push(
+              `"${wh.brand} - ${wh.name}" ${effectiveDate} sanasida omborda yetarli emas (Talab: ${reqPieces} dona, ${effectiveDate} qoldig'i: ${Math.max(0, availAtDate)} dona)!`
+            );
+          }
+        }
+      });
+
+      const extraOrderDisc = typeof orderDiscountAmount === 'number' ? orderDiscountAmount : 0;
+      let remDisc = extraOrderDisc;
+      validFormProds.forEach((p, idx, arr) => {
+        if (!p.warehouseId || !(Number(p.quantity) > 0)) return;
+        const wh = actualWarehouseProducts.find((w) => w.id === p.warehouseId);
+        if (!wh) return;
+        const minPrice = getWarehouseSellingPriceForUnit(wh, p.unit);
+        if (!(minPrice > 0)) return;
+
+        const rowVal =
+          p.totalPrice !== undefined ? p.totalPrice : (p.quantity || 0) * (p.unitPrice || 0);
+        let adjustedTotal = rowVal;
+        if (extraOrderDisc > 0 && rowDiscountedDeliveredSum > 0) {
+          const share =
+            idx === arr.length - 1
+              ? remDisc
+              : Math.min(
+                  rowVal,
+                  Math.round(extraOrderDisc * (rowVal / rowDiscountedDeliveredSum) * 100) / 100
+                );
+          remDisc = Math.max(0, Math.round((remDisc - share) * 100) / 100);
+          adjustedTotal = Math.max(0, Math.round((rowVal - share) * 100) / 100);
+        }
+        const effUnitPrice = adjustedTotal / (Number(p.quantity) || 1);
+        if (effUnitPrice < minPrice - 0.01) {
+          const msg = `"${wh.brand} - ${wh.name}" uchun yakuniy sotish narxi (${effUnitPrice.toFixed(2)} USD) eng kam sotish narxidan (${minPrice} USD / ${p.unit}) past!`;
+          if (userRole !== 'admin') {
+            errors.push(`${msg} Chegirma/narxni to'g'rilang yoki adminga murojaat qiling.`);
+          } else {
+            warnings.push(`${msg} (Admin ruxsati bilan hisobot izohi talab etiladi)`);
+            if (!reportNote.trim()) {
+              errors.push(`Eng kam narxdan past sotish uchun "Umumiy hisobot izohi"ga sabab yozing.`);
+            }
+          }
+        }
+      });
+    }
+
+    if (hasReturns && hasExtraReturns) {
+      const invalidRet = extraReturns.some(
+        (r) => !r.name.trim() || !(Number(r.quantity) > 0)
+      );
+      if (invalidRet) {
+        errors.push(
+          `Qaytarilayotgan qo'shimcha mahsulot qatorlarida tovar nomi va miqdorini to'liq kiriting (yoki bo'sh qatorni o'chiring)!`
+        );
+      }
+    }
+
+    return { errors, warnings };
+  }, [
+    planItem,
+    closeDate,
+    originalPlanDate,
+    hasProducts,
+    products,
+    actualWarehouseProducts,
+    existingSoldData,
+    orderDiscountAmount,
+    rowDiscountedDeliveredSum,
+    userRole,
+    reportNote,
+    hasReturns,
+    hasExtraReturns,
+    extraReturns,
+  ]);
+
   // Open Nakladnoy Modal for current state (Delivered or Returned products)
   const handleOpenNakladnoy = () => {
     if (!planItem) return;
@@ -1915,11 +2120,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
               paymentLabel: deliveryPaymentSummary.paymentLabel,
               paidAmount: effectivePaid,
               debtAmount: debtAdded,
-              previousDebt: client?.currentDebt || 0,
-              totalClientDebt: Math.max(
-                0,
-                (client?.currentDebt || 0) + debtAdded - (hasPayment ? numFinPay : 0) - totalReturnValue
-              ),
+              previousDebt: currentClientDebt,
+              totalClientDebt: balanceImpactSummary.projectedDebt,
             }
           : undefined,
       financialPayment:
@@ -2104,6 +2306,11 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   const executeSaveReport = (closeAfterSave: boolean) => {
     if (!planItem) return;
+    if (deliveryValidation.errors.length > 0) {
+      setSubmitError(deliveryValidation.errors[0]);
+      return;
+    }
+    setSubmitError(null);
     const isReopenedActive = Boolean(planItem.reopenedAt && !planItem.closedAt);
     const isClosed = !isReopenedActive && Boolean(planItem.isClosed || planItem.status === 'yopildi');
 
@@ -2478,6 +2685,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       <input
                         type="date"
                         value={closeDate}
+                        max={getTodayDateStr()}
                         onChange={(e) => {
                           if (e.target.value) setCloseDate(e.target.value);
                         }}
@@ -3297,7 +3505,12 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                 value={extraDirectUsdAmount}
                                 onChange={(e) =>
                                   setExtraDirectUsdAmount(
-                                    e.target.value === '' ? '' : parseFloat(e.target.value) || 0
+                                    e.target.value === ''
+                                      ? ''
+                                      : sanitizeNonNegativeNumber(e.target.value, 0, {
+                                          max: 1_000_000_000,
+                                          decimals: 2,
+                                        })
                                   )
                                 }
                                 className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white font-mono font-bold text-xs sm:text-sm text-neutral-900 outline-none focus:border-emerald-600"
@@ -3760,7 +3973,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                   placeholder="1"
                                   value={p.quantity || ''}
                                   onChange={(e) =>
-                                    handleProductQuantityChange(idx, parseFloat(e.target.value) || 0)
+                                    handleProductQuantityChange(
+                                      idx,
+                                      sanitizeNonNegativeNumber(e.target.value, 0, {
+                                        max: 1_000_000,
+                                        decimals: 3,
+                                      })
+                                    )
                                   }
                                   className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-mono font-bold text-neutral-900 outline-none focus:border-rose-500 h-[36px]"
                                 />
@@ -3778,7 +3997,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                   placeholder="0"
                                   value={p.unitPrice || ''}
                                   onChange={(e) =>
-                                    handleProductPriceChange(idx, parseFloat(e.target.value) || 0)
+                                    handleProductPriceChange(
+                                      idx,
+                                      sanitizeNonNegativeNumber(e.target.value, 0, {
+                                        max: 1_000_000_000,
+                                        decimals: 2,
+                                      })
+                                    )
                                   }
                                   className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-mono text-neutral-900 outline-none focus:border-rose-500 h-[36px]"
                                 />
@@ -4407,7 +4632,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                         placeholder="Masalan: 50"
                                         value={extraDeliveryDirectUsdAmount}
                                         onChange={(e) => {
-                                          const val = e.target.value === '' ? '' : parseFloat(e.target.value) || 0;
+                                          const val =
+                                            e.target.value === ''
+                                              ? ''
+                                              : sanitizeNonNegativeNumber(e.target.value, 0, {
+                                                  max: 1_000_000_000,
+                                                  decimals: 2,
+                                                });
                                           setExtraDeliveryDirectUsdAmount(val);
                                         }}
                                         className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white font-mono font-bold text-xs sm:text-sm text-neutral-900 outline-none focus:border-emerald-600"
@@ -4807,7 +5038,12 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                   onChange={(e) =>
                                     handleExtraReturnQtyChange(
                                       retItem.id,
-                                      e.target.value === '' ? '' : parseFloat(e.target.value) || 0
+                                      e.target.value === ''
+                                        ? ''
+                                        : sanitizeNonNegativeNumber(e.target.value, 0, {
+                                            max: 1_000_000,
+                                            decimals: 3,
+                                          })
                                     )
                                   }
                                   className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-mono font-bold text-neutral-900 outline-none focus:border-indigo-500 h-[34px]"
@@ -4828,7 +5064,12 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                   onChange={(e) =>
                                     handleExtraReturnPriceChange(
                                       retItem.id,
-                                      e.target.value === '' ? '' : parseFloat(e.target.value) || 0
+                                      e.target.value === ''
+                                        ? ''
+                                        : sanitizeNonNegativeNumber(e.target.value, 0, {
+                                            max: 1_000_000_000,
+                                            decimals: 2,
+                                          })
                                     )
                                   }
                                   className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-mono text-neutral-900 outline-none focus:border-indigo-500 h-[34px]"
@@ -5189,6 +5430,32 @@ export const ExecutePlanModal: React.FC<Props> = ({
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+
+            {/* Validation errors & warnings */}
+            {(deliveryValidation.errors.length > 0 || deliveryValidation.warnings.length > 0 || submitError) && (
+              <div className="space-y-2">
+                {deliveryValidation.warnings.map((w, idx) => (
+                  <div
+                    key={`warn_${idx}`}
+                    className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-start gap-2"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>{w}</span>
+                  </div>
+                ))}
+                {(submitError ? [submitError] : []).concat(
+                  deliveryValidation.errors.filter((e) => e !== submitError)
+                ).map((err, idx) => (
+                  <div
+                    key={`err_${idx}`}
+                    className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-bold flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>{err}</span>
+                  </div>
+                ))}
               </div>
             )}
 

@@ -14,6 +14,7 @@ import {
   doesClientMatchAssignedAgentFilter,
 } from '../utils/format';
 import { parseLegacyAddress } from '../utils/location';
+import { sanitizeDecimalInputStr } from '../utils/inputSanitizers';
 import { storageService, getPlanDateKey, getClosedDateKey } from '../services/storage';
 import {
   isMatchingWarehouseProduct,
@@ -3348,7 +3349,11 @@ export const ClientTable: React.FC<Props> = ({
                   step="any"
                   placeholder="Min"
                   value={minProductQty}
-                  onChange={(e) => setMinProductQty(e.target.value)}
+                  onChange={(e) =>
+                    setMinProductQty(
+                      sanitizeDecimalInputStr(e.target.value, { max: 1_000_000_000, maxDecimals: 2 })
+                    )
+                  }
                   className="w-20 px-2 py-0.5 rounded-lg bg-neutral-50 border border-neutral-200 text-xs font-mono font-bold text-neutral-900 outline-none focus:border-indigo-500"
                 />
                 <span className="text-neutral-400">—</span>
@@ -3358,7 +3363,11 @@ export const ClientTable: React.FC<Props> = ({
                   step="any"
                   placeholder="Max"
                   value={maxProductQty}
-                  onChange={(e) => setMaxProductQty(e.target.value)}
+                  onChange={(e) =>
+                    setMaxProductQty(
+                      sanitizeDecimalInputStr(e.target.value, { max: 1_000_000_000, maxDecimals: 2 })
+                    )
+                  }
                   className="w-20 px-2 py-0.5 rounded-lg bg-neutral-50 border border-neutral-200 text-xs font-mono font-bold text-neutral-900 outline-none focus:border-indigo-500"
                 />
               </div>

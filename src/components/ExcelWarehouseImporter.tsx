@@ -3,6 +3,12 @@ import ExcelJS from 'exceljs';
 import { WarehouseProduct } from '../types';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import {
+  parseStrictExcelNumeric,
+  sanitizeDecimalInputStr,
+  sanitizeIntegerInputStr,
+  sanitizeTextSafe,
+} from '../utils/inputSanitizers';
+import {
   FileSpreadsheet,
   Upload,
   Check,
@@ -269,14 +275,8 @@ function extractCellText(val: ExcelJS.CellValue): string {
   return String(val).trim();
 }
 
-function parseNumericValue(raw: string): number {
-  if (!raw) return 0;
-  const cleaned = raw
-    .replace(/,/g, '.')
-    .replace(/[^\d.-]/g, '')
-    .trim();
-  const num = parseFloat(cleaned);
-  return Number.isFinite(num) ? Math.max(0, Math.round(num * 100) / 100) : 0;
+function parseNumericValue(raw: string): number | null {
+  return parseStrictExcelNumeric(raw, { allowNegative: false, max: 1_000_000_000, decimals: 2 });
 }
 
 const createEmptyFieldMap = (): Record<WarehouseFieldKey, number[]> => ({
@@ -626,14 +626,24 @@ export const ExcelWarehouseImporter: React.FC<Props> = ({
   };
 
   const handleManualValueChange = (field: WarehouseFieldKey, val: string) => {
+    const fieldMeta = WAREHOUSE_FIELDS.find((f) => f.key === field);
+    let sanitized = val;
+    if (fieldMeta?.inputType === 'number') {
+      sanitized =
+        field === 'piecesPerPackage'
+          ? sanitizeIntegerInputStr(val, { max: 100_000 })
+          : sanitizeDecimalInputStr(val, { max: 1_000_000_000, maxDecimals: 3 });
+    } else {
+      sanitized = sanitizeTextSafe(val, 500);
+    }
     setManualValues((prev) => ({
       ...prev,
-      [field]: val,
+      [field]: sanitized,
     }));
     // When admin types a manual value, mark it as active so it applies to all rows in the table
     setManualOverrideActive((prev) => ({
       ...prev,
-      [field]: val.trim() !== '',
+      [field]: sanitized.trim() !== '',
     }));
   };
 
@@ -652,14 +662,17 @@ export const ExcelWarehouseImporter: React.FC<Props> = ({
       field: WarehouseFieldKey,
       sep = ' '
     ): string => {
-      const manualVal = (manualValues[field] || '').trim();
+      const manualVal = sanitizeTextSafe((manualValues[field] || '').trim(), 500);
       const indices = fieldMap[field] || [];
-      const colVal = indices
-        .map((idx) =>
-          idx >= 0 && idx < recordVector.length ? (recordVector[idx] || '').trim() : ''
-        )
-        .filter(Boolean)
-        .join(sep);
+      const colVal = sanitizeTextSafe(
+        indices
+          .map((idx) =>
+            idx >= 0 && idx < recordVector.length ? (recordVector[idx] || '').trim() : ''
+          )
+          .filter(Boolean)
+          .join(sep),
+        500
+      );
 
       if (indices.length === 0) {
         return manualVal;
@@ -702,7 +715,7 @@ export const ExcelWarehouseImporter: React.FC<Props> = ({
 
       if (manualVal !== '' && (indices.length === 0 || manualOverrideActive[field])) {
         const parsedManual = parseNumericValue(manualVal);
-        if (/\d/.test(manualVal) && parsedManual >= 0) {
+        if (parsedManual !== null && parsedManual >= 0) {
           return parsedManual;
         }
       }
@@ -712,14 +725,14 @@ export const ExcelWarehouseImporter: React.FC<Props> = ({
           const raw = (recordVector[idx] || '').trim();
           if (raw !== '') {
             const parsed = parseNumericValue(raw);
-            if (/\d/.test(raw) && parsed >= 0) return parsed;
+            if (parsed !== null && parsed >= 0) return parsed;
           }
         }
       }
 
       if (manualVal !== '') {
         const parsedManual = parseNumericValue(manualVal);
-        if (/\d/.test(manualVal) && parsedManual >= 0) {
+        if (parsedManual !== null && parsedManual >= 0) {
           return parsedManual;
         }
       }

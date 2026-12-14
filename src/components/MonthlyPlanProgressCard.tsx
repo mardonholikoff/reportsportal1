@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Client, DailyPlanItem, MonthlyPlan } from '../types';
 import { storageService } from '../services/storage';
 import { formatMoney, formatDate, getAgentDisplayName } from '../utils/format';
@@ -18,13 +18,14 @@ import {
   ChevronUp,
   History,
   User,
-  Lock,
   Layers,
   Users,
   FileSpreadsheet,
   Trash2,
   Banknote,
   Search,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 
 interface Props {
@@ -47,9 +48,19 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
 }) => {
   // 1 oylik qarz undirish rejasining foizi va tafsilotlari faqat ko'z ("Ochish") bosilsa ko'rinadi
   const [isDetailsOpen, setIsDetailsOpen] = useState<boolean>(false);
+  const [isTableFullscreen, setIsTableFullscreen] = useState<boolean>(false);
   const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
   const [paidDecadeFilter, setPaidDecadeFilter] = useState<'all' | 1 | 2 | 3>('all');
   const [paidSearch, setPaidSearch] = useState<string>('');
+
+  useEffect(() => {
+    if (!isTableFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsTableFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isTableFullscreen]);
 
   const progress = useMemo(() => {
     if (!plan) return null;
@@ -222,20 +233,10 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
               <h2 className="text-base sm:text-lg font-bold font-display tracking-tight text-white">
                 1 oylik qarz undirish rejasi ko'rsatkichi
               </h2>
-              <span className="text-[11px] font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 px-2.5 py-0.5 rounded-full">
-                Faol reja ({getAgentDisplayName(plan.agentUsername)})
-              </span>
-              {progress.isExpired ? (
+              {progress.isExpired && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-indigo-500/25 text-indigo-100 border border-indigo-300/35 px-2 py-0.5 rounded-full">
                   <span>Eski / yakunlangan davr</span>
                 </span>
-              ) : (
-                onOpenCreatePlan && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30 px-2 py-0.5 rounded-full">
-                    <Lock className="w-3 h-3" />
-                    <span>Yangi reja bloklangan (Faqat tahrirlash)</span>
-                  </span>
-                )
               )}
             </div>
             <div className="flex items-center gap-3 text-xs text-rose-100/90 mt-1 flex-wrap font-mono">
@@ -526,15 +527,28 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
                 </h3>
               </div>
 
-              {onOpenCreatePlan && (
-                <button
-                  type="button"
-                  onClick={onOpenCreatePlan}
-                  className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer transition"
-                >
-                  Mijozlar rejasini tahrirlash / qo'shish
-                </button>
-              )}
+              <div className="flex items-center gap-2 flex-wrap">
+                {progress.clientPlanResults.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setIsTableFullscreen(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-[11px] font-bold shadow-2xs cursor-pointer transition"
+                    title="Jadvalni katta oynada ochish"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span>Kengaytirish</span>
+                  </button>
+                )}
+                {onOpenCreatePlan && (
+                  <button
+                    type="button"
+                    onClick={onOpenCreatePlan}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer transition"
+                  >
+                    Mijozlar rejasini tahrirlash / qo'shish
+                  </button>
+                )}
+              </div>
             </div>
 
             {progress.clientPlanResults.length === 0 ? (
@@ -957,6 +971,219 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Kengaytirilgan (Katta) Jadval Oynasi */}
+      {isTableFullscreen && progress.clientPlanResults.length > 0 && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-4 bg-black/65 backdrop-blur-xs animate-in fade-in duration-150"
+          onClick={() => setIsTableFullscreen(false)}
+        >
+          <div
+            className="w-[98vw] max-w-[98vw] h-[94vh] max-h-[94vh] bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-rose-200 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 sm:px-6 py-3.5 bg-gradient-to-r from-rose-900 via-rose-800 to-neutral-900 text-white flex items-center justify-between gap-3 shrink-0 flex-wrap">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Users className="w-5 h-5 text-rose-200 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold truncate">
+                    Mijozlar kesimida 1 oylik qarz undiruv rejasi ({progress.clientPlanResults.length} ta tanlangan mijoz)
+                  </h3>
+                  <p className="text-[11px] text-rose-100/90 font-mono">
+                    {plan.startDate} — {plan.endDate} • Umumiy bajarilish: {progress.overallPercentage}%
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  disabled={isExportingExcel}
+                  className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>{isExportingExcel ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}</span>
+                </button>
+                {onOpenCreatePlan && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsTableFullscreen(false);
+                      onOpenCreatePlan();
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold border border-white/25 transition cursor-pointer"
+                  >
+                    Rejani tahrirlash
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsTableFullscreen(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-rose-900 hover:bg-rose-50 text-xs font-bold shadow-xs transition cursor-pointer"
+                >
+                  <Minimize2 className="w-4 h-4" />
+                  <span>Kichraytirish</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="p-3 sm:p-4 flex-1 min-h-0 flex flex-col bg-neutral-50/50">
+              <div className="bg-white rounded-xl border border-neutral-200 overflow-hidden shadow-2xs flex-1 min-h-0 flex flex-col">
+                <StickyTableWrapper maxHeightClassName="max-h-[calc(94vh-135px)]">
+                  <table className="w-full text-left border-collapse min-w-[900px]">
+                    <thead className="bg-neutral-100 text-neutral-700 text-[11px] font-bold uppercase sticky top-0 z-20 border-b border-neutral-200">
+                      <tr>
+                        <th className="py-2.5 px-3 w-10">#</th>
+                        <th className="py-2.5 px-3">Tanlangan mijoz</th>
+                        <th className="py-2.5 px-3 text-right">Hozirgi qarzi</th>
+                        <th className="py-2.5 px-3 text-right bg-rose-50/80">
+                          1) Umumiy reja va Foiz (%)
+                        </th>
+                        <th className="py-2.5 px-3 text-right bg-indigo-50/70">
+                          2) 1-chi 10 kunlik va Foiz (%)
+                        </th>
+                        <th className="py-2.5 px-3 text-right bg-indigo-50/70">
+                          3) 2-chi 10 kunlik va Foiz (%)
+                        </th>
+                        <th className="py-2.5 px-3 text-right bg-indigo-50/70">
+                          4) 3-chi 10 kunlik va Foiz (%)
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-100 text-xs">
+                      {progress.clientPlanResults.map((cp, idx) => (
+                        <tr key={cp.clientId} className="hover:bg-neutral-50/80 transition">
+                          <td className="py-2.5 px-3 font-mono font-bold text-neutral-500">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-neutral-900">{cp.clientName}</div>
+                            <div className="text-[10px] text-neutral-500 font-mono">
+                              {cp.clientCode ? `${cp.clientCode} • ` : ''}
+                              {cp.clientPhone || ''}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-800">
+                            {formatMoney(cp.currentDebt)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right bg-rose-50/30 font-mono">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <span className="font-bold text-neutral-900">
+                                Reja: {formatMoney(cp.targetAmount)}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-extrabold text-[11px] ${
+                                  cp.percentage >= 100
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-rose-800 text-white'
+                                }`}
+                              >
+                                {cp.percentage}%
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-emerald-700 font-semibold mt-0.5">
+                              Tushgan: {formatMoney(cp.collectedAmount)}
+                            </div>
+                            <div className="w-full h-1.5 bg-rose-100 rounded-full overflow-hidden mt-1">
+                              <div
+                                className={`h-full rounded-full ${
+                                  cp.percentage >= 100 ? 'bg-emerald-600' : 'bg-rose-700'
+                                }`}
+                                style={{ width: `${Math.min(100, cp.percentage)}%` }}
+                              />
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right bg-indigo-50/20 font-mono">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <span className="font-bold text-indigo-950">
+                                Reja: {formatMoney(cp.decade1.target)}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-extrabold text-[11px] ${
+                                  cp.decade1.percentage >= 100
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-indigo-700 text-white'
+                                }`}
+                              >
+                                {cp.decade1.percentage}%
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-emerald-700 font-semibold mt-0.5">
+                              Tushgan: {formatMoney(cp.decade1.collected)}
+                            </div>
+                            <div className="w-full h-1.5 bg-indigo-100 rounded-full overflow-hidden mt-1">
+                              <div
+                                className={`h-full rounded-full ${
+                                  cp.decade1.percentage >= 100 ? 'bg-emerald-600' : 'bg-indigo-600'
+                                }`}
+                                style={{ width: `${Math.min(100, cp.decade1.percentage)}%` }}
+                              />
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right bg-indigo-50/20 font-mono">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <span className="font-bold text-indigo-950">
+                                Reja: {formatMoney(cp.decade2.target)}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-extrabold text-[11px] ${
+                                  cp.decade2.percentage >= 100
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-indigo-700 text-white'
+                                }`}
+                              >
+                                {cp.decade2.percentage}%
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-emerald-700 font-semibold mt-0.5">
+                              Tushgan: {formatMoney(cp.decade2.collected)}
+                            </div>
+                            <div className="w-full h-1.5 bg-indigo-100 rounded-full overflow-hidden mt-1">
+                              <div
+                                className={`h-full rounded-full ${
+                                  cp.decade2.percentage >= 100 ? 'bg-emerald-600' : 'bg-indigo-600'
+                                }`}
+                                style={{ width: `${Math.min(100, cp.decade2.percentage)}%` }}
+                              />
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right bg-indigo-50/20 font-mono">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <span className="font-bold text-indigo-950">
+                                Reja: {formatMoney(cp.decade3.target)}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-extrabold text-[11px] ${
+                                  cp.decade3.percentage >= 100
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-indigo-700 text-white'
+                                }`}
+                              >
+                                {cp.decade3.percentage}%
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-emerald-700 font-semibold mt-0.5">
+                              Tushgan: {formatMoney(cp.decade3.collected)}
+                            </div>
+                            <div className="w-full h-1.5 bg-indigo-100 rounded-full overflow-hidden mt-1">
+                              <div
+                                className={`h-full rounded-full ${
+                                  cp.decade3.percentage >= 100 ? 'bg-emerald-600' : 'bg-indigo-600'
+                                }`}
+                                style={{ width: `${Math.min(100, cp.decade3.percentage)}%` }}
+                              />
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </StickyTableWrapper>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRightLeft, Check, Calculator } from 'lucide-react';
 import { formatMoney } from '../utils/format';
+import { sanitizeDecimalInputStr, sanitizeNonNegativeNumber } from '../utils/inputSanitizers';
 
 interface Props {
   onApplyUsd: (usdAmount: number, detailsNote: string) => void;
@@ -21,23 +22,24 @@ export const UsdConverterPanel: React.FC<Props> = ({
   const [uzsAmount, setUzsAmount] = useState<string>('');
   const [exchangeRate, setExchangeRate] = useState<string>(() => {
     try {
-      return localStorage.getItem(RATE_STORAGE_KEY) || '12800';
+      const saved = localStorage.getItem(RATE_STORAGE_KEY) || '12800';
+      return sanitizeDecimalInputStr(saved, { max: 1_000_000, maxDecimals: 2 }) || '12800';
     } catch {
       return '12800';
     }
   });
   const [appliedFlash, setAppliedFlash] = useState(false);
 
-  const numUzs = parseFloat(uzsAmount) || 0;
-  const numRate = parseFloat(exchangeRate) || 0;
+  const numUzs = sanitizeNonNegativeNumber(uzsAmount, 0, { max: 1_000_000_000_000, decimals: 2 });
+  const numRate = sanitizeNonNegativeNumber(exchangeRate, 0, { max: 1_000_000, decimals: 2 });
   const calculatedUsd =
-    numUzs > 0 && numRate > 0 ? Math.round((numUzs / numRate) * 100) / 100 : 0;
+    numUzs > 0 && numRate >= 1 ? Math.round((numUzs / numRate) * 100) / 100 : 0;
 
   const handleConvertClick = () => {
-    if (calculatedUsd <= 0) return;
+    if (!Number.isFinite(calculatedUsd) || calculatedUsd <= 0) return;
     try {
-      if (numRate > 0) {
-        localStorage.setItem(RATE_STORAGE_KEY, exchangeRate);
+      if (numRate >= 1) {
+        localStorage.setItem(RATE_STORAGE_KEY, String(numRate));
       }
     } catch {
       // ignore storage error
@@ -90,7 +92,14 @@ export const UsdConverterPanel: React.FC<Props> = ({
                 min="0"
                 step="any"
                 value={uzsAmount}
-                onChange={(e) => setUzsAmount(e.target.value)}
+                onChange={(e) =>
+                  setUzsAmount(
+                    sanitizeDecimalInputStr(e.target.value, {
+                      max: 1_000_000_000_000,
+                      maxDecimals: 2,
+                    })
+                  )
+                }
                 placeholder="Masalan: 1280000"
                 className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-mono font-bold text-xs sm:text-sm text-neutral-900 outline-none focus:border-amber-600"
               />
@@ -106,7 +115,14 @@ export const UsdConverterPanel: React.FC<Props> = ({
                 min="1"
                 step="any"
                 value={exchangeRate}
-                onChange={(e) => setExchangeRate(e.target.value)}
+                onChange={(e) =>
+                  setExchangeRate(
+                    sanitizeDecimalInputStr(e.target.value, {
+                      max: 1_000_000,
+                      maxDecimals: 2,
+                    })
+                  )
+                }
                 placeholder="Masalan: 12800"
                 className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-mono font-bold text-xs sm:text-sm text-neutral-900 outline-none focus:border-amber-600"
               />

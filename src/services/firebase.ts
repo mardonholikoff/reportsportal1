@@ -27,6 +27,7 @@ import {
   mergeManagedProfilesLists,
   finalizeExpiredProfileDeletions,
 } from '../utils/authCrypto';
+import { sanitizeJsonSafe } from '../utils/inputSanitizers';
 import {
   storageService,
   getDeletedClientIds,
@@ -64,9 +65,9 @@ try {
 export const db = dbInstance;
 export const auth = getAuth(app);
 
-// Helper to strip undefined fields recursively so Firestore setDoc never rejects payload
+// Helper to strip undefined fields and sanitize NaN/Infinity recursively so Firestore setDoc never rejects or corrupts payload
 function cleanFirestoreData<T>(data: T): T {
-  return JSON.parse(JSON.stringify(data));
+  return sanitizeJsonSafe(data);
 }
 
 // Connection test helper
@@ -1141,6 +1142,27 @@ let isWritingCloudSnapshot = false;
 let queuedCloudSnapshotPayload: CloudStatePayload | null = null;
 let lastSavedCloudSignature = '';
 
+function mergeStockHistoryArrays(
+  a?: any[],
+  b?: any[]
+): any[] {
+  const byId = new Map<string, any>();
+  const add = (item: any) => {
+    if (!item) return;
+    const key = item.id || `${item.changeType || 'log'}_${item.timestamp || ''}_${item.dateStr || ''}`;
+    if (!byId.has(key)) {
+      byId.set(key, item);
+    }
+  };
+  (Array.isArray(a) ? a : []).forEach(add);
+  (Array.isArray(b) ? b : []).forEach(add);
+  return Array.from(byId.values()).sort((x, y) => {
+    const tA = x.timestamp ? new Date(x.timestamp).getTime() : 0;
+    const tB = y.timestamp ? new Date(y.timestamp).getTime() : 0;
+    return tB - tA;
+  });
+}
+
 function mergeTwoCloudPayloads(
   baseSnap: Partial<CloudStatePayload> | null,
   overlayPayload: CloudStatePayload
@@ -1192,14 +1214,22 @@ function mergeTwoCloudPayloads(
     const newUpd = (w as any).updatedAt ? new Date((w as any).updatedAt).getTime() : 0;
     const exEdits = ex.initialEditCount || 0;
     const newEdits = w.initialEditCount || 0;
-    const exHist = Array.isArray(ex.stockHistory) ? ex.stockHistory.length : 0;
-    const newHist = Array.isArray(w.stockHistory) ? w.stockHistory.length : 0;
-    if (
+    const mergedHist = mergeStockHistoryArrays(ex.stockHistory, w.stockHistory);
+    const pickNew =
       newUpd > exUpd ||
-      (newUpd === exUpd && (newEdits > exEdits || newHist >= exHist))
-    ) {
-      whMap.set(w.id, w);
-    }
+      (newUpd === exUpd && (newEdits > exEdits || (Array.isArray(w.stockHistory) ? w.stockHistory.length : 0) >= (Array.isArray(ex.stockHistory) ? ex.stockHistory.length : 0)));
+    const winner = pickNew ? w : ex;
+    const loser = pickNew ? ex : w;
+    whMap.set(w.id, {
+      ...winner,
+      initialIntakeDate: winner.initialIntakeDate || loser.initialIntakeDate,
+      initialIntakeUnitType: winner.initialIntakeUnitType || loser.initialIntakeUnitType,
+      initialIntakeQuantity: winner.initialIntakeQuantity ?? loser.initialIntakeQuantity,
+      initialTotalPieces: winner.initialTotalPieces ?? loser.initialTotalPieces,
+      initialTotalVolume: winner.initialTotalVolume ?? loser.initialTotalVolume,
+      initialEditCount: Math.max(exEdits, newEdits),
+      stockHistory: mergedHist,
+    });
   };
   (baseSnap?.warehouseProducts || []).forEach(addWh);
   (overlayPayload.warehouseProducts || []).forEach(addWh);
@@ -2559,11 +2589,20 @@ async function syncBidirectionalCloudAndRelay(
         const newUpd = (w as any).updatedAt ? new Date((w as any).updatedAt).getTime() : 0;
         const exEdits = existing.initialEditCount || 0;
         const newEdits = w.initialEditCount || 0;
-        const exHist = Array.isArray(existing.stockHistory) ? existing.stockHistory.length : 0;
-        const newHist = Array.isArray(w.stockHistory) ? w.stockHistory.length : 0;
-        if (newUpd > exUpd || newEdits > exEdits || newHist > exHist) {
-          whMap.set(w.id, w);
-        }
+        const mergedHist = mergeStockHistoryArrays(existing.stockHistory, w.stockHistory);
+        const pickNew = newUpd > exUpd || newEdits > exEdits;
+        const winner = pickNew ? w : existing;
+        const loser = pickNew ? existing : w;
+        whMap.set(w.id, {
+          ...winner,
+          initialIntakeDate: winner.initialIntakeDate || loser.initialIntakeDate,
+          initialIntakeUnitType: winner.initialIntakeUnitType || loser.initialIntakeUnitType,
+          initialIntakeQuantity: winner.initialIntakeQuantity ?? loser.initialIntakeQuantity,
+          initialTotalPieces: winner.initialTotalPieces ?? loser.initialTotalPieces,
+          initialTotalVolume: winner.initialTotalVolume ?? loser.initialTotalVolume,
+          initialEditCount: Math.max(exEdits, newEdits),
+          stockHistory: mergedHist,
+        });
       };
 
       (cloudSnap?.warehouseProducts || []).forEach(mergeWhItem);
@@ -2841,5 +2880,7 @@ export async function forceCloudSyncNow(callbacks?: {
 }
 
 if (typeof window !== 'undefined') {
-  storageService.registerCloudSyncRunner(() => forceCloudSyncNow());
+  queueMicrotask(() => {
+    storageService.registerCloudSyncRunner(() => forceCloudSyncNow());
+  });
 }
