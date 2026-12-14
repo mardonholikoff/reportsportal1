@@ -22,6 +22,7 @@ import {
 import { storageService } from '../services/storage';
 import {
   convertQuantityToPieces,
+  buildWarehouseChronologyMap,
   resolveWarehouseProductIntakeDate,
 } from '../utils/warehouseChronology';
 import { UsdConverterPanel } from './UsdConverterPanel';
@@ -141,10 +142,28 @@ export const ClientFormModal: React.FC<Props> = ({
     onConfirm: () => void;
   } | null>(null);
 
-  // Load warehouse products so user can select from existing stock
+  // Load warehouse products enriched with live chronological stock (matches warehouse tables)
   const warehouseProducts = useMemo<WarehouseProduct[]>(() => {
     if (!isOpen) return [];
-    return storageService.getWarehouseProducts();
+    const rawProducts = storageService.getWarehouseProducts();
+    if (rawProducts.length === 0) return [];
+    const chronMap = buildWarehouseChronologyMap(
+      rawProducts,
+      storageService.getDailyPlans(),
+      storageService.getClients()
+    );
+    return rawProducts.map((wh) => {
+      const chron = chronMap.get(wh.id);
+      if (!chron) return wh;
+      const livePieces = chron.currentPieces;
+      const liveVolume = Math.round(livePieces * (wh.volumePerPiece || 1) * 100) / 100;
+      if (Math.abs((wh.totalPieces || 0) - livePieces) <= 0.01) return wh;
+      return {
+        ...wh,
+        totalPieces: livePieces,
+        totalVolume: liveVolume,
+      };
+    });
   }, [isOpen]);
 
   // Aktual jami (chegirmalardan oldin)

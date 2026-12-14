@@ -2067,8 +2067,16 @@ class StorageService {
         };
       }
 
+      const chron = buildWarehouseProductChronology(
+        wh,
+        allPlans,
+        allClients,
+        undefined,
+        warehouseProducts
+      );
+      const livePieces = chron ? chron.currentPieces : wh.totalPieces || 0;
       const oldPieces = oldPiecesByWhId.get(whId) || 0;
-      const availNow = Math.round(((wh.totalPieces || 0) + oldPieces) * 100) / 100;
+      const availNow = Math.round((livePieces + oldPieces) * 100) / 100;
       if (reqPieces > availNow + 0.01) {
         return {
           valid: false,
@@ -2076,14 +2084,7 @@ class StorageService {
         };
       }
 
-      if (effectiveDateKey) {
-        const chron = buildWarehouseProductChronology(
-          wh,
-          allPlans,
-          allClients,
-          undefined,
-          warehouseProducts
-        );
+      if (effectiveDateKey && chron) {
         const snap = chron.getStockAtDate(effectiveDateKey);
         const oldContrib = oldPlanEffDate && oldPlanEffDate <= effectiveDateKey ? oldPieces : 0;
         const availAtDate = Math.min(

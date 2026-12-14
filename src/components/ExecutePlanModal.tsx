@@ -21,6 +21,7 @@ import {
 import {
   convertQuantityToPieces,
   buildWarehouseProductChronology,
+  buildWarehouseChronologyMap,
   resolveWarehouseProductIntakeDate,
 } from '../utils/warehouseChronology';
 import {
@@ -433,12 +434,45 @@ export const ExecutePlanModal: React.FC<Props> = ({
   warehouseProducts,
   userRole = 'agent',
 }) => {
-  // Load warehouse products
-  const actualWarehouseProducts = useMemo(() => {
+  // Load warehouse products enriched with live chronological stock (matches warehouse tables)
+  const rawWarehouseProducts = useMemo(() => {
     return warehouseProducts && warehouseProducts.length > 0
       ? warehouseProducts
       : storageService.getWarehouseProducts();
   }, [warehouseProducts, isOpen]);
+
+  const allPlansForChron = useMemo(
+    () => (isOpen ? storageService.getDailyPlans() : []),
+    [isOpen, planItem?.id]
+  );
+
+  const allClientsForChron = useMemo(
+    () => (isOpen ? storageService.getClients() : []),
+    [isOpen, client?.id]
+  );
+
+  const warehouseChronologyMap = useMemo(() => {
+    if (!isOpen || rawWarehouseProducts.length === 0) {
+      return new Map<string, ReturnType<typeof buildWarehouseProductChronology>>();
+    }
+    return buildWarehouseChronologyMap(rawWarehouseProducts, allPlansForChron, allClientsForChron);
+  }, [isOpen, rawWarehouseProducts, allPlansForChron, allClientsForChron]);
+
+  const actualWarehouseProducts = useMemo(() => {
+    if (!isOpen) return rawWarehouseProducts;
+    return rawWarehouseProducts.map((wh) => {
+      const chron = warehouseChronologyMap.get(wh.id);
+      if (!chron) return wh;
+      const livePieces = chron.currentPieces;
+      const liveVolume = Math.round(livePieces * (wh.volumePerPiece || 1) * 100) / 100;
+      if (Math.abs((wh.totalPieces || 0) - livePieces) <= 0.01) return wh;
+      return {
+        ...wh,
+        totalPieces: livePieces,
+        totalVolume: liveVolume,
+      };
+    });
+  }, [isOpen, rawWarehouseProducts, warehouseChronologyMap]);
 
   // Section 1: Action done (initialized from plannedAction if set, but not marked confirmed until agent clicks or saves)
   const [actionDone, setActionDone] = useState<PlanActionType>('joyiga borildi');
@@ -1916,8 +1950,18 @@ export const ExecutePlanModal: React.FC<Props> = ({
           return;
         }
 
+        const chron =
+          warehouseChronologyMap.get(whId) ||
+          buildWarehouseProductChronology(
+            wh,
+            allPlansList,
+            allClientsList,
+            undefined,
+            actualWarehouseProducts
+          );
+        const livePieces = chron ? chron.currentPieces : wh.totalPieces || 0;
         const oldPcs = oldPiecesByWhId.get(whId) || 0;
-        const availNow = Math.round(((wh.totalPieces || 0) + oldPcs) * 100) / 100;
+        const availNow = Math.round((livePieces + oldPcs) * 100) / 100;
         if (reqPieces > availNow + 0.01) {
           errors.push(
             `"${wh.brand} - ${wh.name}" uchun omborda qoldiq yetarli emas (Talab: ${reqPieces} dona, Mavjud: ${availNow} dona)!`
@@ -1925,14 +1969,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
           return;
         }
 
-        if (effectiveDate) {
-          const chron = buildWarehouseProductChronology(
-            wh,
-            allPlansList,
-            allClientsList,
-            undefined,
-            actualWarehouseProducts
-          );
+        if (effectiveDate && chron) {
           const snap = chron.getStockAtDate(effectiveDate);
           const oldOnOrBeforeDate = oldEffDate && oldEffDate <= effectiveDate ? oldPcs : 0;
           const availAtDate = Math.min(availNow, Math.round((snap.pieces + oldOnOrBeforeDate) * 100) / 100);
@@ -2001,6 +2038,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
     hasProducts,
     products,
     actualWarehouseProducts,
+    warehouseChronologyMap,
     existingSoldData,
     orderDiscountAmount,
     rowDiscountedDeliveredSum,
