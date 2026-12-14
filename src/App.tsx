@@ -2713,37 +2713,41 @@ export default function App() {
 
             {/* Tab 1: Bugungi kunlik reja */}
             {agentActiveTab === 'reja' && (
-              <div className="space-y-4 animate-in fade-in duration-150">
-                <AgentDailyPlanTable
-                  plans={dailyPlans}
-                  clients={clients}
-                  onOpenCreatePlan={() => setIsCreatePlanOpen(true)}
-                  onOpenExecuteModal={(item, editSold, editFinancial) => {
-                    const latestPlans = storageService.getActive24hPlans();
-                    const exact = latestPlans.find((p) => p.id === item.id);
-                    const itemDateKey = getPlanDateKey(item);
-                    const sameDateForClient = latestPlans.find(
-                      (p) =>
-                        p.clientId === item.clientId &&
-                        getPlanDateKey(p) === itemDateKey
-                    );
-                    const resolved = exact || sameDateForClient || item;
-                    setExecutingPlanEditSoldMode(Boolean(editSold));
-                    setExecutingPlanEditFinancialMode(Boolean(editFinancial));
-                    setExecutingPlanItem(resolved);
-                  }}
-                  onMarkPlannedActionDone={(item) =>
-                    handleSavePlanReport(item.id, {
-                      actionDone: item.plannedAction || 'joyiga borildi',
-                    })
-                  }
-                  onUpdatePlanNote={handleUpdatePlanNote}
-                  onClosePlanItem={handleClosePlanItem}
-                  onReopenPlanItems={handleReopenPlanItems}
-                  onRemovePlanItems={handleRemoveDailyPlanItems}
-                  navigationTarget={planNavigationTarget}
-                />
-                <RejaYukXatiSection plans={dailyPlans} clients={clients} />
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start animate-in fade-in duration-150">
+                <div className="md:col-span-8 xl:col-span-9 min-w-0">
+                  <AgentDailyPlanTable
+                    plans={dailyPlans}
+                    clients={clients}
+                    onOpenCreatePlan={() => setIsCreatePlanOpen(true)}
+                    onOpenExecuteModal={(item, editSold, editFinancial) => {
+                      const latestPlans = storageService.getActive24hPlans();
+                      const exact = latestPlans.find((p) => p.id === item.id);
+                      const itemDateKey = getPlanDateKey(item);
+                      const sameDateForClient = latestPlans.find(
+                        (p) =>
+                          p.clientId === item.clientId &&
+                          getPlanDateKey(p) === itemDateKey
+                      );
+                      const resolved = exact || sameDateForClient || item;
+                      setExecutingPlanEditSoldMode(Boolean(editSold));
+                      setExecutingPlanEditFinancialMode(Boolean(editFinancial));
+                      setExecutingPlanItem(resolved);
+                    }}
+                    onMarkPlannedActionDone={(item) =>
+                      handleSavePlanReport(item.id, {
+                        actionDone: item.plannedAction || 'joyiga borildi',
+                      })
+                    }
+                    onUpdatePlanNote={handleUpdatePlanNote}
+                    onClosePlanItem={handleClosePlanItem}
+                    onReopenPlanItems={handleReopenPlanItems}
+                    onRemovePlanItems={handleRemoveDailyPlanItems}
+                    navigationTarget={planNavigationTarget}
+                  />
+                </div>
+                <div className="md:col-span-4 xl:col-span-3 min-w-0 md:sticky md:top-20">
+                  <RejaYukXatiSection plans={dailyPlans} clients={clients} />
+                </div>
               </div>
             )}
 

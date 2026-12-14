@@ -366,7 +366,7 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
   return (
     <div className="bg-white rounded-3xl border border-rose-100 shadow-xs overflow-hidden">
       {/* Header */}
-      <div className="p-3.5 sm:p-5 bg-gradient-to-r from-neutral-50 via-white to-rose-50/40 border-b border-rose-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="p-3.5 sm:p-4 bg-gradient-to-r from-neutral-50 via-white to-rose-50/40 border-b border-rose-100 flex flex-col gap-2.5">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-2xl bg-neutral-900 text-white flex items-center justify-center shadow-xs shrink-0">
             <FileText className="w-4 h-4" />
@@ -420,21 +420,21 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
       </div>
 
       {/* Closed Plan Client Names List (ONLY Client Name shown) */}
-      <div className="p-3.5 sm:p-5">
+      <div className="p-3.5 sm:p-4">
         {closedClientsForDate.length === 0 ? (
           <div className="py-8 text-center text-xs sm:text-sm text-neutral-500 border border-dashed border-neutral-300 rounded-2xl bg-neutral-50/50">
             {formatDateDMY(selectedDate)} sanasida yopilgan rejalar topilmadi.
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 gap-2 max-h-[68vh] overflow-y-auto pr-0.5">
             {closedClientsForDate.map((entry) => (
               <button
                 key={entry.clientId}
                 type="button"
                 onClick={() => handleSelectClient(entry)}
-                className="w-full text-left px-4 py-3 rounded-xl border border-black bg-white hover:bg-rose-50/60 active:bg-rose-100/70 transition flex items-center justify-between gap-2 shadow-2xs cursor-pointer group"
+                className="w-full text-left px-3.5 py-2.5 rounded-xl border border-black bg-white hover:bg-rose-50/60 active:bg-rose-100/70 transition flex items-center justify-between gap-2 shadow-2xs cursor-pointer group"
               >
-                <span className="font-bold text-sm text-neutral-900 truncate">
+                <span className="font-bold text-xs sm:text-sm text-neutral-900 truncate">
                   {entry.clientName}
                 </span>
                 <FileText className="w-4 h-4 text-neutral-400 group-hover:text-rose-700 shrink-0 transition" />

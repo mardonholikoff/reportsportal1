@@ -1,4 +1,4 @@
-import type { ManagedUserProfile } from '../types';
+import type { ManagedUserProfile } from '../types/index.ts';
 
 export const PROFILE_DELETE_GRACE_MS = 12 * 60 * 60 * 1000; // 12 soat
 

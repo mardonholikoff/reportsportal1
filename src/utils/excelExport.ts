@@ -409,6 +409,7 @@ export interface WarehouseExcelExportOptions {
   includeMinSellingPrice?: boolean;
   filterSummary?: string;
   compactExport?: boolean;
+  agentMinimalExport?: boolean;
 }
 
 export async function exportWarehouseInventoryToXLSX(
@@ -422,6 +423,7 @@ export async function exportWarehouseInventoryToXLSX(
     includeMinSellingPrice = true,
     filterSummary = '',
     compactExport = false,
+    agentMinimalExport = false,
   } = options;
 
   const workbook = new ExcelJS.Workbook();
@@ -469,7 +471,7 @@ export async function exportWarehouseInventoryToXLSX(
     { key: 'idx', header: '№', width: 6, align: 'center' },
     { key: 'brand', header: 'Brend', width: 16, align: 'left' },
     { key: 'name', header: 'Mahsulot nomi', width: 38, align: 'left' },
-    ...(!compactExport
+    ...(!compactExport && !agentMinimalExport
       ? [
           { key: 'mark', header: 'Marka / Kod', width: 18, align: 'left' as const },
           { key: 'unitInfo', header: "Birlamchi o'lcham", width: 18, align: 'center' as const },
@@ -510,8 +512,12 @@ export async function exportWarehouseInventoryToXLSX(
       align: 'right',
       numFmt: '#,##0.##',
     },
-    { key: 'formattedStock', header: "Qadoq / Dona ko'rinishi", width: 24, align: 'left' },
-    ...(!compactExport ? [{ key: 'volume', header: 'Jami hajm', width: 16, align: 'right' as const }] : []),
+    ...(!agentMinimalExport
+      ? [{ key: 'formattedStock', header: "Qadoq / Dona ko'rinishi", width: 24, align: 'left' as const }]
+      : []),
+    ...(!compactExport && !agentMinimalExport
+      ? [{ key: 'volume', header: 'Jami hajm', width: 16, align: 'right' as const }]
+      : []),
   ];
 
   if (includeCostPrices) {
@@ -541,12 +547,14 @@ export async function exportWarehouseInventoryToXLSX(
       numFmt: '#,##0.00',
     });
   }
-  colDefs.push({
-    key: 'intakeDate',
-    header: 'Kirim sanasi',
-    width: 14,
-    align: 'center',
-  });
+  if (!agentMinimalExport) {
+    colDefs.push({
+      key: 'intakeDate',
+      header: 'Kirim sanasi',
+      width: 14,
+      align: 'center',
+    });
+  }
 
   worksheet.columns = colDefs.map((c) => ({ key: c.key, width: c.width }));
 

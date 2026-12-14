@@ -7,7 +7,7 @@ import {
   ensureBuiltInProfilesSeeded,
   finalizeExpiredProfileDeletions,
   mergeManagedProfilesLists,
-} from './src/utils/authCrypto';
+} from './src/utils/authCrypto.ts';
 
 const PORT = 3000;
 const DATA_DIR = path.join(process.cwd(), '.data');
@@ -881,6 +881,7 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
+        allowedHosts: true,
         hmr: false,
         watch: null,
       },

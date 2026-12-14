@@ -5,15 +5,9 @@ import { buildWarehouseChronologyMap } from '../utils/warehouseChronology';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import {
   Search,
-  Warehouse,
   Package,
-  Layers,
-  Scale,
   Calendar,
   RotateCcw,
-  SlidersHorizontal,
-  CheckCircle2,
-  AlertTriangle,
   Eye,
   EyeOff,
   History,
@@ -211,6 +205,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                     includeCostPrices: false,
                     includeMinSellingPrice: showAllMinPrices,
                     filterSummary: filterParts.join(', '),
+                    agentMinimalExport: true,
                   });
                 } finally {
                   setIsExportingExcel(false);
@@ -410,20 +405,19 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
             {/* Desktop Table View (>= 768px) */}
             <div className="hidden md:block">
               <StickyTableWrapper>
-                <table className="w-full min-w-[1040px] text-left text-xs text-neutral-900 border-collapse">
+                <table className="w-full min-w-[780px] text-left text-xs text-neutral-900 border-collapse">
                   <thead className="sticky top-0 z-20">
-                    <tr className="bg-rose-50 border-b border-neutral-200 text-neutral-700 font-bold uppercase tracking-wider text-[11px]">
-                      <th className="py-3 px-3.5 w-12 text-center">#</th>
-                      <th className="py-3 px-3.5">Brend va Nomi</th>
-                      <th className="py-3 px-3.5">Markasi</th>
-                      <th className="py-3 px-3.5 text-center">
+                    <tr className="bg-rose-50 border-b border-black text-neutral-700 font-bold uppercase tracking-wider text-[11px]">
+                      <th className="py-3 px-3.5 w-12 text-center border-b border-black">#</th>
+                      <th className="py-3 px-3.5 border-b border-black">Brend va Nomi</th>
+                      <th className="py-3 px-3.5 text-center border-b border-black">
                         {snapshotDate ? `${snapshotDate} dagi Qadoq` : "Katta o'lcham (Qadoq)"}
                       </th>
-                      <th className="py-3 px-3.5 text-center">
+                      <th className="py-3 px-3.5 text-center border-b border-black">
                         {snapshotDate ? `${snapshotDate} dagi Qoldiq (Dona)` : 'Hozirgi qoldiq (Dona)'}
                       </th>
-                      <th className="py-3 px-3.5 text-center">Umumiy hajm</th>
-                      <th className="py-3 px-3.5 text-center">
+                      <th className="py-3 px-3.5 text-center border-b border-black">Umumiy hajm</th>
+                      <th className="py-3 px-3.5 text-center border-b border-black">
                         <button
                           type="button"
                           onClick={() => setShowAllMinPrices((prev) => !prev)}
@@ -438,32 +432,28 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                           )}
                         </button>
                       </th>
-                      <th className="py-3 px-3.5 text-center">Kirim sanasi</th>
-                      <th className="py-3 px-3.5 text-center">Holati</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-neutral-100">
+                  <tbody className="divide-y divide-black">
                     {filteredProducts.map((p, idx) => {
                       const chron = chronologyMap.get(p.id);
                       const snap = snapshotDate && chron ? chron.getStockAtDate(snapshotDate) : null;
                       const effPieces = snap ? snap.pieces : chron ? chron.currentPieces : p.totalPieces || 0;
                       const effVolume = snap ? snap.volume : Math.round(effPieces * (p.volumePerPiece || 1) * 100) / 100;
-                      const isLow = effPieces > 0 && effPieces <= 10;
-                      const isOutOfStock = effPieces <= 0;
 
                       return (
                         <tr
                           key={p.id}
                           onClick={() => setSelectedProductForHistory(p)}
-                          className="hover:bg-rose-50/20 transition-colors cursor-pointer"
+                          className="hover:bg-rose-50/20 transition-colors cursor-pointer border-b border-black"
                           title="Mahsulotning topshirilish tarixini ko'rish uchun bosing"
                         >
-                          <td className="py-3 px-3.5 text-center text-neutral-400 font-mono text-[11px]">
+                          <td className="py-3 px-3.5 text-center text-neutral-400 font-mono text-[11px] border-b border-black">
                             {idx + 1}
                           </td>
 
                           {/* Brand and Name */}
-                          <td className="py-3 px-3.5">
+                          <td className="py-3 px-3.5 border-b border-black">
                             <div
                               className="font-bold text-neutral-900 text-xs sm:text-sm flex items-center gap-2 cursor-pointer group"
                               onClick={(e) => {
@@ -480,35 +470,8 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                             </div>
                           </td>
 
-                          {/* Markasi */}
-                          <td className="py-3 px-3.5">
-                            <div className="flex flex-wrap gap-1">
-                              {p.mark1 && !p.mark1.toLowerCase().includes('qaytar') && (
-                                <span className="px-1.5 py-0.5 bg-neutral-100 text-neutral-800 rounded text-[10px] font-medium">
-                                  {p.mark1}
-                                </span>
-                              )}
-                              {p.mark2 && !p.mark2.toLowerCase().includes('qaytar') && (
-                                <span className="px-1.5 py-0.5 bg-neutral-100 text-neutral-800 rounded text-[10px] font-medium">
-                                  {p.mark2}
-                                </span>
-                              )}
-                              {p.extraMarks &&
-                                p.extraMarks
-                                  .filter((em) => !em.toLowerCase().includes('qaytar'))
-                                  .map((em, i) => (
-                                    <span
-                                      key={i}
-                                      className="px-1.5 py-0.5 bg-neutral-100 text-neutral-700 rounded text-[10px]"
-                                    >
-                                      {em}
-                                    </span>
-                                  ))}
-                            </div>
-                          </td>
-
                           {/* Katta o'lcham (Qadoq) */}
-                          <td className="py-3 px-3.5 text-center">
+                          <td className="py-3 px-3.5 text-center border-b border-black">
                             {p.packageUnitName && (p.piecesPerPackage || 1) > 1 ? (
                               <>
                                 <span className="font-semibold text-neutral-800">
@@ -529,7 +492,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                           </td>
 
                           {/* Dona soni */}
-                          <td className="py-3 px-3.5 text-center">
+                          <td className="py-3 px-3.5 text-center border-b border-black">
                             <span
                               className={`font-bold text-sm font-mono tabular-nums ${
                                 snapshotDate ? 'text-teal-900' : 'text-neutral-900'
@@ -548,7 +511,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                           </td>
 
                           {/* Umumiy hajm */}
-                          <td className="py-3 px-3.5 text-center">
+                          <td className="py-3 px-3.5 text-center border-b border-black">
                             <span className="font-semibold text-neutral-700 font-mono">
                               {effVolume.toLocaleString()} {p.baseUnit}
                             </span>
@@ -556,7 +519,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
 
                           {/* Eng kam sotilish narxi (Faqat ko'z bosilganda ko'rinadi) */}
                           <td
-                            className="py-3 px-3.5 text-center"
+                            className="py-3 px-3.5 text-center border-b border-black"
                             onClick={(e) => e.stopPropagation()}
                           >
                             {showAllMinPrices || revealedMinPriceIds[p.id] ? (
@@ -590,33 +553,6 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                               </button>
                             )}
                           </td>
-
-                          {/* Kirim sanasi */}
-                          <td className="py-3 px-3.5 text-center text-neutral-500 font-mono text-[11px]">
-                            <div className="flex items-center justify-center gap-1">
-                              <Calendar className="w-3 h-3 text-neutral-400" />
-                              <span>{p.intakeDate}</span>
-                            </div>
-                          </td>
-
-                          {/* Zaxira Holati */}
-                          <td className="py-3 px-3.5 text-center">
-                            {isOutOfStock ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
-                                Qolmagan
-                              </span>
-                            ) : isLow ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
-                                <AlertTriangle className="w-3 h-3 text-amber-600" />
-                                Kam qolgan ({effPieces})
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                Yetarli
-                              </span>
-                            )}
-                          </td>
                         </tr>
                       );
                     })}
@@ -626,14 +562,12 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
             </div>
 
             {/* Mobile Card View (< 768px): Full view, zero horizontal swiping needed */}
-            <div className="block md:hidden divide-y divide-neutral-100">
+            <div className="block md:hidden divide-y divide-black">
               {filteredProducts.map((p, idx) => {
                 const chron = chronologyMap.get(p.id);
                 const snap = snapshotDate && chron ? chron.getStockAtDate(snapshotDate) : null;
                 const effPieces = snap ? snap.pieces : chron ? chron.currentPieces : p.totalPieces || 0;
                 const effVolume = snap ? snap.volume : Math.round(effPieces * (p.volumePerPiece || 1) * 100) / 100;
-                const isLow = effPieces > 0 && effPieces <= 10;
-                const isOutOfStock = effPieces <= 0;
 
                 return (
                   <div
@@ -641,7 +575,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                     onClick={() => setSelectedProductForHistory(p)}
                     className="p-3.5 space-y-2.5 cursor-pointer hover:bg-rose-50/15 transition-colors"
                   >
-                    {/* Header: Brand, Name & Status */}
+                    {/* Header: Brand & Name */}
                     <div className="flex items-start justify-between gap-2">
                       <div
                         className="min-w-0 cursor-pointer"
@@ -663,59 +597,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                           <History className="w-3.5 h-3.5 text-rose-600" />
                         </div>
                       </div>
-
-                      {/* Status badge */}
-                      <div className="shrink-0">
-                        {isOutOfStock ? (
-                          <span className="inline-flex items-center text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
-                            Qolmagan
-                          </span>
-                        ) : isLow ? (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
-                            <AlertTriangle className="w-3 h-3 text-amber-600" />
-                            <span>Kam ({effPieces})</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            <span>Yetarli</span>
-                          </span>
-                        )}
-                      </div>
                     </div>
-
-                    {/* Marks pills */}
-                    {(() => {
-                      const visibleMark1 = p.mark1 && !p.mark1.toLowerCase().includes('qaytar') ? p.mark1 : '';
-                      const visibleMark2 = p.mark2 && !p.mark2.toLowerCase().includes('qaytar') ? p.mark2 : '';
-                      const visibleExtras = (p.extraMarks || []).filter(
-                        (em) => !em.toLowerCase().includes('qaytar')
-                      );
-                      if (!visibleMark1 && !visibleMark2 && visibleExtras.length === 0) return null;
-                      return (
-                        <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                          <span className="text-neutral-400 font-medium">Marka:</span>
-                          {visibleMark1 && (
-                            <span className="px-1.5 py-0.2 bg-neutral-100 text-neutral-800 rounded font-medium">
-                              {visibleMark1}
-                            </span>
-                          )}
-                          {visibleMark2 && (
-                            <span className="px-1.5 py-0.2 bg-neutral-100 text-neutral-800 rounded font-medium">
-                              {visibleMark2}
-                            </span>
-                          )}
-                          {visibleExtras.map((em, i) => (
-                            <span
-                              key={i}
-                              className="px-1.5 py-0.2 bg-neutral-100 text-neutral-700 rounded"
-                            >
-                              {em}
-                            </span>
-                          ))}
-                        </div>
-                      );
-                    })()}
 
                     {/* Compact stats grid: Hozirgi qoldiq, Qadoq, Eng kam sotilish narxi */}
                     <div className="grid grid-cols-3 gap-2 p-2 rounded-xl bg-neutral-50 border border-neutral-200/80 text-center">
@@ -786,14 +668,6 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                           </button>
                         )}
                       </div>
-                    </div>
-
-                    {/* Date */}
-                    <div className="flex items-center justify-between text-[10px] text-neutral-400 pt-0.5">
-                      <span className="flex items-center gap-1 font-mono">
-                        <Calendar className="w-3 h-3 text-neutral-400" />
-                        <span>Kirim: {p.intakeDate}</span>
-                      </span>
                     </div>
                   </div>
                 );
