@@ -1,6 +1,35 @@
 import ExcelJS from 'exceljs';
 import { Client } from '../types';
 
+export interface Block3ProductDetailItem {
+  id: string;
+  timestamp: string;
+  name: string;
+  quantity: number;
+  unit: string;
+  unitPrice: number;
+  totalPrice: number;
+  author?: string;
+  paymentLabel?: string;
+  note?: string;
+}
+
+export interface Block3DebtPaymentDetailItem {
+  id: string;
+  timestamp: string;
+  usdAmount: number;
+  uzsAmount?: number;
+  exchangeRate?: number;
+  paymentMethod?: string;
+  paymentSplits?: Array<{
+    methodLabel: string;
+    amount: number;
+    amountUzs?: number;
+  }>;
+  author?: string;
+  note?: string;
+}
+
 export interface MonthlyProductDeliveryData {
   month: number; // 1 - 12
   monthName: string;
@@ -8,13 +37,16 @@ export interface MonthlyProductDeliveryData {
     itemsSummary: string; // e.g. "Sut (10 blok), Suv (5 dona)"
     totalQuantity: number;
     totalSum: number;
+    items?: Block3ProductDetailItem[];
   };
   paid: {
     itemsSummary: string; // e.g. "Yog' (4 dona)"
     totalQuantity: number;
     totalSum: number;
+    items?: Block3ProductDetailItem[];
   };
   debtPaymentSum?: number; // Mahsulotga emas, eski qarzdorlikni yopish uchun to'langan summa
+  debtPayments?: Block3DebtPaymentDetailItem[];
 }
 
 export interface ClientProductAnnualItem {

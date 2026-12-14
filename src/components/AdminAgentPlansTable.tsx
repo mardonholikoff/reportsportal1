@@ -1616,10 +1616,10 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
           {/* Desktop & Katta ekranlar uchun Jadval ko'rinishi (hidden md:block) */}
           <div className="hidden md:block overflow-hidden rounded-3xl border border-rose-100 bg-white shadow-xs">
             <StickyTableWrapper>
-              <table className="w-full min-w-[1280px] text-left text-xs">
-              <thead className="bg-rose-50 border-b border-rose-100 text-neutral-800 font-bold uppercase tracking-wider sticky top-0 z-20">
+              <table className="w-full min-w-[1380px] text-left text-xs border-collapse">
+              <thead className="bg-rose-50 border-b border-black text-neutral-800 font-bold uppercase tracking-wider sticky top-0 z-20">
                 <tr>
-                <th className="py-3 px-3 w-[4%] text-center">
+                <th className="py-3 px-2 w-[56px] min-w-[56px] max-w-[56px] text-center bg-rose-50 border-r border-rose-200 border-b border-black sticky left-0 z-30">
                   <div className="flex items-center justify-center">
                     <input
                       type="checkbox"
@@ -1633,20 +1633,24 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                     />
                   </div>
                 </th>
-                <th className="py-3 px-3">Qaysi agent orqali qo'shilgan</th>
-                <th className="py-3 px-3">Mijoz & Telefon</th>
-                <th className="py-3 px-3">Manzili</th>
-                <th className="py-3 px-3">Oxirgi pul bergan va mahsulot sanasi</th>
-                <th className="py-3 px-3">Reja izohi</th>
-                <th className="py-3 px-3">Holati</th>
-                <th className="py-3 px-3">Qilingan amallar</th>
-                <th className="py-3 px-3 text-right">Tushumlar</th>
-                <th className="py-3 px-3 text-right">Tovar berilishi / qaytishi</th>
-                <th className="py-3 px-3">Bajarilgan vaqt</th>
-                <th className="py-3 px-3 text-center">Amallar</th>
+                <th className="py-3 px-3 w-[175px] min-w-[175px] max-w-[175px] bg-rose-50 border-r border-rose-200 border-b border-black sticky left-[56px] z-30">
+                  Qaysi agent orqali qo'shilgan
+                </th>
+                <th className="py-3 px-3 w-[195px] min-w-[195px] max-w-[195px] bg-rose-50 border-r-2 border-rose-300 border-b border-black sticky left-[231px] z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]">
+                  Mijoz & Telefon
+                </th>
+                <th className="py-3 px-3 border-b border-black">Manzili</th>
+                <th className="py-3 px-3 border-b border-black">Oxirgi pul bergan va mahsulot sanasi</th>
+                <th className="py-3 px-3 border-b border-black">Reja izohi</th>
+                <th className="py-3 px-3 border-b border-black">Holati</th>
+                <th className="py-3 px-3 border-b border-black">Qilingan amallar</th>
+                <th className="py-3 px-3 text-right border-b border-black">Tushumlar</th>
+                <th className="py-3 px-3 text-right border-b border-black">Tovar berilishi / qaytishi</th>
+                <th className="py-3 px-3 border-b border-black">Bajarilgan vaqt</th>
+                <th className="py-3 px-3 text-center border-b border-black">Amallar</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-rose-100/60">
+            <tbody className="divide-y divide-black">
               {filteredPlans.map((item, idx) => {
                 const isClosed = item.isClosed || item.status === 'yopildi';
                 const isCompleted = isPlanCompleted(item);
@@ -1706,21 +1710,30 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                 const isHighlighted =
                   highlightedPlanId === item.id ||
                   (navigationTarget?.clientId === item.clientId && !highlightedPlanId);
+                const stickyRowBg = isHighlighted
+                  ? 'bg-indigo-50'
+                  : isSelected
+                  ? 'bg-rose-50'
+                  : idx % 2 === 1
+                  ? 'bg-neutral-50'
+                  : 'bg-white';
 
                 return (
                   <tr
                     id={`admin-plan-row-${item.id}`}
                     key={item.id}
-                    className={`transition-colors ${
+                    className={`transition-colors border-b border-black ${
                       isHighlighted
                         ? 'bg-indigo-50/90 ring-2 ring-inset ring-indigo-500'
                         : isSelected
                         ? 'bg-rose-50/60'
-                        : 'hover:bg-rose-50/30'
+                        : idx % 2 === 1
+                        ? 'bg-neutral-50/60 hover:bg-rose-50/30'
+                        : 'bg-white hover:bg-rose-50/30'
                     }`}
                   >
                     {/* Index + Selection Checkbox */}
-                    <td className="py-3 px-3 font-mono text-neutral-400 text-center">
+                    <td className={`py-3 px-2 w-[56px] min-w-[56px] max-w-[56px] font-mono text-neutral-400 text-center border-r border-neutral-200 border-b border-black sticky left-0 z-10 ${stickyRowBg}`}>
                       <div className="flex items-center justify-center gap-1.5">
                         <input
                           type="checkbox"
@@ -1734,7 +1747,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                     </td>
 
                     {/* Qaysi agent orqali qo'shilgan va kim bajargan (Alohida ustun) */}
-                    <td className="py-3 px-3">
+                    <td className={`py-3 px-3 w-[175px] min-w-[175px] max-w-[175px] border-r border-neutral-200 border-b border-black sticky left-[56px] z-10 ${stickyRowBg}`}>
                       <div className="space-y-1">
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold text-xs bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs">
                           Tuzgan: {getAgentDisplayName(item.agentUsername)}
@@ -1762,13 +1775,13 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                     </td>
 
                     {/* Mijoz & Telefon */}
-                    <td className="py-3 px-3">
-                      <div className="font-bold text-neutral-900">{item.clientName}</div>
-                      <div className="text-[11px] font-mono text-neutral-500">{item.clientPhone}</div>
+                    <td className={`py-3 px-3 w-[195px] min-w-[195px] max-w-[195px] border-r-2 border-rose-200 border-b border-black sticky left-[231px] z-10 overflow-hidden shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] ${stickyRowBg}`}>
+                      <div className="font-bold text-neutral-900 truncate" title={item.clientName}>{item.clientName}</div>
+                      <div className="text-[11px] font-mono text-neutral-500 truncate">{item.clientPhone}</div>
                     </td>
 
                     {/* Manzili */}
-                    <td className="py-3 px-3 max-w-[150px]">
+                    <td className="py-3 px-3 max-w-[150px] border-b border-black">
                       <div className="text-neutral-700">
                         <span
                           className="font-semibold text-neutral-900 block truncate"
@@ -1790,7 +1803,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                     </td>
 
                     {/* Oxirgi pul bergan va mahsulot amaliyoti sanasi (d/m/y soatlarsiz) */}
-                    <td className="py-3 px-3 min-w-[190px]">
+                    <td className="py-3 px-3 min-w-[190px] border-b border-black">
                       <div className="space-y-1.5 text-[10.5px]">
                         <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-lg px-2 py-1">
                           <div className="font-bold text-emerald-950 flex items-center gap-1">
@@ -1829,7 +1842,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                     </td>
 
                     {/* Reja izohi va Undirish maqsadi */}
-                    <td className="py-3 px-3 max-w-[190px] text-[11px]" title={item.planNote}>
+                    <td className="py-3 px-3 max-w-[190px] text-[11px] border-b border-black" title={item.planNote}>
                       <div className="space-y-1">
                         {item.plannedAmount !== undefined && item.plannedAmount > 0 && (
                           <span className="font-mono font-bold text-emerald-900 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 block truncate">
@@ -1849,7 +1862,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                     </td>
 
                     {/* HOLATI + QAYTA OCHISH IZOHI (Faqat admin panelda ko'rinadi) */}
-                    <td className="py-3 px-3.5 min-w-[210px] max-w-[280px] align-top">
+                    <td className="py-3 px-3.5 min-w-[210px] max-w-[280px] align-top border-b border-black">
                       {isCompleted ? (
                         <div className="space-y-1">
                           {isPlanClosedWithoutAction(item) ? (
@@ -1940,7 +1953,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                     </td>
 
                     {/* QILINGAN AMALLAR */}
-                    <td className="py-3 px-3.5 max-w-[240px]">
+                    <td className="py-3 px-3.5 max-w-[240px] border-b border-black">
                       {!hasActions ? (
                         <div className="space-y-1">
                           {item.plannedAction ? (
@@ -2012,7 +2025,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                     </td>
 
                     {/* TUSHUMLAR */}
-                    <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                    <td className="py-3 px-3.5 text-right whitespace-nowrap border-b border-black">
                       {planReceipts > 0 ? (
                         <div>
                           <span className="font-mono font-extrabold text-sm text-emerald-800">
@@ -2028,7 +2041,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                     </td>
 
                     {/* TOVAR BERILISHI / QAYTISHI */}
-                    <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                    <td className="py-3 px-3.5 text-right whitespace-nowrap border-b border-black">
                       {planDeliveredSum > 0 || planReturnedSum > 0 ? (
                         <div className="space-y-0.5">
                           {planDeliveredSum > 0 && (
@@ -2048,7 +2061,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                     </td>
 
                     {/* Bajarilgan vaqt */}
-                    <td className="py-3 px-3.5 whitespace-nowrap text-[11px] text-neutral-600">
+                    <td className="py-3 px-3.5 whitespace-nowrap text-[11px] text-neutral-600 border-b border-black">
                       {item.completedAt ? (
                         formatDateDMY(item.completedAt)
                       ) : (
@@ -2057,7 +2070,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                     </td>
 
                     {/* Amallar: Batafsil ko'rish + Mahsulot tahrirlash + Rejadan olib tashlash */}
-                    <td className="py-3 px-3.5 text-center whitespace-nowrap">
+                    <td className="py-3 px-3.5 text-center whitespace-nowrap border-b border-black">
                       <div className="flex items-center justify-center gap-1.5">
                         {isClosed && onReopenPlanItems && (
                           <button

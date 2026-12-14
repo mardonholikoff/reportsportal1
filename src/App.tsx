@@ -52,6 +52,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { CreateDailyPlanModal, PlanSelectionItem } from './components/CreateDailyPlanModal';
 import { ExecutePlanModal } from './components/ExecutePlanModal';
 import { AgentDailyPlanTable } from './components/AgentDailyPlanTable';
+import { RejaYukXatiSection } from './components/RejaYukXatiSection';
 import { AdminAgentPlansTable } from './components/AdminAgentPlansTable';
 import { AdminDashboardAnalytics } from './components/AdminDashboardAnalytics';
 import { AdminSystemLogsTable } from './components/AdminSystemLogsTable';
@@ -2742,6 +2743,7 @@ export default function App() {
                   onRemovePlanItems={handleRemoveDailyPlanItems}
                   navigationTarget={planNavigationTarget}
                 />
+                <RejaYukXatiSection plans={dailyPlans} clients={clients} />
               </div>
             )}
 
@@ -2865,11 +2867,6 @@ export default function App() {
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-neutral-500">
-                          {agentMonthlyPlanPermission.enabled
-                            ? "Admin ruxsati bilan 1 oylik qarz undirish va mahsulot berish rejalarini tuzishingiz va kuzatishingiz mumkin"
-                            : "Admin tomonidan belgilangan 1 oylik qarz undirish va mahsulot berish rejalari ko'rsatkichi"}
-                        </p>
                       </div>
                     </div>
                     {(adminMonthlyIndicator.debt || adminMonthlyIndicator.product) && (
@@ -3365,33 +3362,9 @@ export default function App() {
                   <Target className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                      1 oylik qarz undirish va 1 oylik mahsulot berish rejalari
-                    </h2>
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                        agentMonthlyPlanPermission.enabled
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          : 'bg-neutral-100 text-neutral-600 border-neutral-200'
-                      }`}
-                    >
-                      {agentMonthlyPlanPermission.enabled ? (
-                        <>
-                          <Unlock className="w-3 h-3 text-emerald-600" />
-                          <span>Agentlarga ochiq</span>
-                        </>
-                      ) : (
-                        <>
-                          <Lock className="w-3 h-3 text-neutral-500" />
-                          <span>Agentlarga yopiq</span>
-                        </>
-                      )}
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-500 mt-0.5">
-                    1 oylik qarz undirish va 1 oylik mahsulot berish rejalarini tuzish hamda agentlar ruxsatini boshqarish
-                  </p>
+                  <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+                    1 oylik reja tuzish
+                  </h2>
                 </div>
               </div>
 
@@ -3562,7 +3535,7 @@ export default function App() {
                 <div>
                   <div className="flex items-center gap-2">
                     <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
-                      1. Mijozlar ro'yxati
+                      Mijozlar ro&apos;yxati va mahsulotlar berilishi
                     </h2>
                   </div>
                 </div>
@@ -3942,9 +3915,6 @@ export default function App() {
                       </button>
                     )}
                   </div>
-                  <p className="text-xs text-neutral-500 mt-0.5">
-                    Mijozlar to&apos;lov qilgani va mahsulot olgani sari ko&apos;rsatkichlar avtomatik yangilanadi
-                  </p>
                 </div>
               </div>
 
@@ -4367,9 +4337,6 @@ export default function App() {
                   <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
                     Taqqoslash
                   </h2>
-                  <p className="text-xs text-neutral-500 mt-0.5 truncate">
-                    Excel (.xlsx) fayl orqali mijozlar qarzdorligi va ombor qoldig&apos;ini baza bilan tekshirish
-                  </p>
                 </div>
               </div>
 

@@ -12,6 +12,7 @@ import {
   Layers,
   User,
   Filter,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { WarehouseProduct, DailyPlanItem, Client, ProductItem } from '../types';
 import { getPlanDateKey, getClosedDateKey } from '../services/storage';
@@ -23,6 +24,7 @@ import {
   isMatchingWarehouseProduct,
   ProductChronologyResult,
 } from '../utils/warehouseChronology';
+import { exportWarehouseInflowsToExcel } from '../utils/exportWarehouseInflowsExcel';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
 
@@ -106,6 +108,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
   const [allTabPageSize, setAllTabPageSize] = useState<number | 'all'>(100);
   const [selectedProductForHistory, setSelectedProductForHistory] =
     useState<WarehouseProduct | null>(null);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
 
   const todayYmd = useMemo(() => formatYmdLocal(new Date()), []);
   const yesterdayYmd = useMemo(() => {
@@ -512,6 +515,27 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
     return filteredAll.slice(0, allTabPageSize);
   }, [filteredAll, allTabPageSize]);
 
+  const handleExportInflowsExcel = async () => {
+    if (isExportingExcel) return;
+    setIsExportingExcel(true);
+    try {
+      await exportWarehouseInflowsToExcel({
+        activeTab,
+        returnSplitFilter,
+        allItems: filteredAll,
+        initialItems: filteredInitial,
+        restockItems: filteredRestocks,
+        returnsInWhItems: filteredReturnsInWh,
+        returnsNotInWhItems: filteredReturnsNotInWh,
+        startDate,
+        endDate,
+        searchQuery,
+      });
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
   if (!isOpen) return null;
 
   const renderCategoryBadge = (cat: InflowCategory) => {
@@ -549,11 +573,11 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-5 overflow-y-auto bg-neutral-900/60 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-1 sm:p-2.5 overflow-hidden bg-neutral-900/65 backdrop-blur-xs animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-6xl bg-white rounded-3xl shadow-2xl border border-rose-100 overflow-hidden my-auto max-h-[94vh] flex flex-col"
+        className="relative w-full h-full max-w-[98vw] max-h-[97vh] bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-rose-100 overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -563,19 +587,23 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               <PackageCheck className="w-5 h-5 stroke-[2.2]" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-bold font-display tracking-tight text-white flex items-center gap-2 flex-wrap">
-                <span>Omborga kirimlar</span>
-                <span className="text-xs bg-white/15 text-emerald-200 px-2.5 py-0.5 rounded-full font-mono">
-                  Jami: +{formatNumber(stats.totalPieces)} dona ({stats.totalRecords} ta yozuv)
-                </span>
+              <h2 className="text-base sm:text-lg font-bold font-display tracking-tight text-white">
+                Omborga kirimlar
               </h2>
-              <p className="text-xs text-neutral-300 mt-0.5">
-                Dastlabki kiritilgan mahsulotlar, keyingi kirimlar hamda omborda bor va yo&apos;q mahsulot qaytishlari
-              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap justify-end">
+            <button
+              type="button"
+              onClick={handleExportInflowsExcel}
+              disabled={isExportingExcel || stats.totalRecords === 0}
+              className="flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+              title="Jadvalni qora chegarali Excel (.xlsx) faylga yuklab olish"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{isExportingExcel ? 'Yuklanmoqda...' : 'Excelga yuklash (.xlsx)'}</span>
+            </button>
             {onOpenWarehouseInventory && (
               <button
                 type="button"
@@ -613,58 +641,10 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* 4 KPI Summary Cards */}
+        {/* Return Summary Cards + Filters */}
         <div className="px-4 sm:px-5 pt-4 pb-3 bg-neutral-50/90 border-b border-neutral-200 shrink-0 space-y-3">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-            {/* 1. Birinchi kiritilgan mahsulotlar */}
-            <button
-              type="button"
-              onClick={() => setActiveTab('initial')}
-              className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
-                activeTab === 'initial'
-                  ? 'bg-indigo-50 border-indigo-400 ring-2 ring-indigo-200 shadow-xs'
-                  : 'bg-white border-neutral-200 hover:border-indigo-300'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1 mb-1">
-                <span className="text-[11px] font-bold text-indigo-800 uppercase tracking-wide">
-                  1. Birinchi kiritilgan
-                </span>
-                <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
-              </div>
-              <div className="text-base sm:text-lg font-extrabold font-mono text-indigo-950 tabular-nums">
-                +{formatNumber(stats.initPieces)} <span className="text-xs font-sans font-semibold text-indigo-700">dona</span>
-              </div>
-              <div className="text-[11px] text-neutral-500 mt-0.5">
-                {stats.initCount} xil mahsulot
-              </div>
-            </button>
-
-            {/* 2. Keyingi kirimlar */}
-            <button
-              type="button"
-              onClick={() => setActiveTab('restock')}
-              className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
-                activeTab === 'restock'
-                  ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-200 shadow-xs'
-                  : 'bg-white border-neutral-200 hover:border-emerald-300'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1 mb-1">
-                <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wide">
-                  2. Keyingi kirimlar
-                </span>
-                <PackagePlus className="w-4 h-4 text-emerald-600 shrink-0" />
-              </div>
-              <div className="text-base sm:text-lg font-extrabold font-mono text-emerald-950 tabular-nums">
-                +{formatNumber(stats.restockPieces)} <span className="text-xs font-sans font-semibold text-emerald-700">dona</span>
-              </div>
-              <div className="text-[11px] text-neutral-500 mt-0.5">
-                {stats.restockCount} ta qo&apos;shimcha kirim
-              </div>
-            </button>
-
-            {/* 3a. Qaytish: Omborda bor */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {/* 1. Qaytish: Omborda bor */}
             <button
               type="button"
               onClick={() => {
@@ -679,7 +659,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
             >
               <div className="flex items-center justify-between gap-1 mb-1">
                 <span className="text-[11px] font-bold text-teal-800 uppercase tracking-wide">
-                  3. Qaytish (Omborda bor)
+                  1. Qaytish (Omborda bor)
                 </span>
                 <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
               </div>
@@ -691,7 +671,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </div>
             </button>
 
-            {/* 3b. Qaytish: Omborda yo'q */}
+            {/* 2. Qaytish: Omborda yo'q */}
             <button
               type="button"
               onClick={() => {
@@ -706,7 +686,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
             >
               <div className="flex items-center justify-between gap-1 mb-1">
                 <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wide">
-                  4. Qaytish (Omborda yo&apos;q)
+                  2. Qaytish (Omborda yo&apos;q)
                 </span>
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               </div>
@@ -938,7 +918,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           {/* ========================================================= */}
           {activeTab === 'all' && (
             <div className="rounded-2xl border border-neutral-200 overflow-hidden">
-              <StickyTableWrapper maxHeightClassName="max-h-[460px]">
+              <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
                 <table className="w-full min-w-[820px] text-left text-xs">
                   <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
                     <tr>
@@ -1065,7 +1045,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </div>
 
               <div className="rounded-2xl border border-indigo-200/80 overflow-hidden">
-                <StickyTableWrapper maxHeightClassName="max-h-[460px]">
+                <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
                   <table className="w-full min-w-[780px] text-left text-xs">
                     <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
                       <tr>
@@ -1156,7 +1136,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </div>
 
               <div className="rounded-2xl border border-emerald-200/80 overflow-hidden">
-                <StickyTableWrapper maxHeightClassName="max-h-[460px]">
+                <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
                   <table className="w-full min-w-[780px] text-left text-xs">
                     <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
                       <tr>
@@ -1304,7 +1284,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                   </div>
 
                   <div className="rounded-2xl border border-teal-200 overflow-hidden">
-                    <StickyTableWrapper maxHeightClassName="max-h-[340px]">
+                    <StickyTableWrapper maxHeightClassName="max-h-[50vh]">
                       <table className="w-full min-w-[780px] text-left text-xs">
                         <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
                           <tr>
@@ -1410,7 +1390,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                   </div>
 
                   <div className="rounded-2xl border border-amber-300 overflow-hidden">
-                    <StickyTableWrapper maxHeightClassName="max-h-[340px]">
+                    <StickyTableWrapper maxHeightClassName="max-h-[50vh]">
                       <table className="w-full min-w-[780px] text-left text-xs">
                         <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
                           <tr>

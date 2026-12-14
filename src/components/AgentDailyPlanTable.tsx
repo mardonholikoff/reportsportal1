@@ -36,7 +36,10 @@ import {
 } from 'lucide-react';
 import { RejaPrintModal } from './RejaPrintModal';
 import { StickyTableWrapper } from './StickyTableWrapper';
-import { exportPlansDetailedToExcel } from '../utils/exportPlansDetailedExcel';
+import {
+  exportPlansDetailedToExcel,
+  exportAgentActivePlanToExcel,
+} from '../utils/exportPlansDetailedExcel';
 
 interface Props {
   plans: DailyPlanItem[];
@@ -547,6 +550,39 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
             <>
               <button
                 type="button"
+                onClick={() => {
+                  const todayStr = getTodayDateStr();
+                  const todayActive = validPlans.filter((p) => {
+                    const isOpen = !p.isClosed && p.status !== 'yopildi';
+                    if (!isOpen) return false;
+                    const pDate = getPlanDateKey(p);
+                    const eff = pDate || (p.planDate || p.createdAt || '').slice(0, 10);
+                    return eff === todayStr;
+                  });
+                  const targetPlans =
+                    todayActive.length > 0
+                      ? todayActive
+                      : activePlans.length > 0
+                      ? activePlans
+                      : displayedPlans.length > 0
+                      ? displayedPlans
+                      : validPlans;
+                  exportAgentActivePlanToExcel(
+                    targetPlans,
+                    resolvedClients,
+                    allSystemPlans,
+                    `Sana: ${formatDateDMY(todayStr)}`
+                  );
+                }}
+                className="flex items-center gap-1 bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-900 text-white px-2.5 py-1 rounded-lg text-[11px] font-semibold shadow-xs transition min-h-[30px] cursor-pointer"
+                title="Bugungi faol rejani qora chegarali alohida Excel (.xlsx) formatda yuklab olish"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Excel agent</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() =>
                   exportPlansDetailedToExcel(
                     displayedPlans.length > 0 ? displayedPlans : validPlans,
@@ -984,10 +1020,10 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
             {/* Desktop / Tablet Compact Table with Sticky Swipe Controls & Sticky Headers */}
             <div className="hidden md:block rounded-2xl border border-rose-100 overflow-hidden bg-white">
               <StickyTableWrapper>
-                <table className="w-full min-w-[1040px] table-fixed text-left text-xs">
-                  <thead className="bg-rose-50 border-b border-rose-100 text-neutral-800 font-bold uppercase text-[11px] sticky top-0 z-20">
+                <table className="w-full min-w-[1280px] text-left text-xs border-collapse">
+                  <thead className="bg-rose-50 border-b border-black text-neutral-800 font-bold uppercase text-[11px] sticky top-0 z-20">
                     <tr>
-                    <th className="py-2.5 px-2 w-[4%] text-center">
+                    <th className="py-2.5 px-2 w-[56px] min-w-[56px] max-w-[56px] text-center bg-rose-50 border-r border-rose-200 border-b border-black sticky left-0 z-30">
                       <div className="flex items-center justify-center gap-1">
                         <input
                           type="checkbox"
@@ -1001,17 +1037,19 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                         />
                       </div>
                     </th>
-                    <th className="py-2.5 px-2 w-[16%]">Mijoz va Manzil</th>
-                    <th className="py-2.5 px-2 w-[12%]">Joriy qarz / Haqdorlik</th>
-                    <th className="py-2.5 px-2 w-[16%]">Oxirgi pul bergan va mahsulot sanasi</th>
-                    <th className="py-2.5 px-2 w-[11%]">Reja izohi</th>
-                    <th className="py-2.5 px-2 w-[8%]">Holati</th>
-                    <th className="py-2.5 px-2 w-[15%]">Qilingan amal va Mahsulot</th>
-                    <th className="py-2.5 px-2 w-[8%] text-right">To'lov / Qarz</th>
-                    <th className="py-2.5 px-2 w-[10%] text-center">Amallar</th>
+                    <th className="py-2.5 px-2.5 w-[225px] min-w-[225px] max-w-[225px] bg-rose-50 border-r-2 border-rose-300 border-b border-black sticky left-[56px] z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]">
+                      Mijoz va Manzil
+                    </th>
+                    <th className="py-2.5 px-2 min-w-[130px] border-b border-black">Joriy qarz / Haqdorlik</th>
+                    <th className="py-2.5 px-2 min-w-[190px] border-b border-black">Oxirgi pul bergan va mahsulot sanasi</th>
+                    <th className="py-2.5 px-2 min-w-[130px] border-b border-black">Reja izohi</th>
+                    <th className="py-2.5 px-2 min-w-[125px] border-b border-black">Holati</th>
+                    <th className="py-2.5 px-2 min-w-[195px] border-b border-black">Qilingan amal va Mahsulot</th>
+                    <th className="py-2.5 px-2 min-w-[115px] text-right border-b border-black">To'lov / Qarz</th>
+                    <th className="py-2.5 px-2 min-w-[125px] text-center border-b border-black">Amallar</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-rose-100/60">
+                <tbody className="divide-y divide-black">
                   {displayedPlans.map((item, idx) => {
                     const isClosed = item.isClosed || item.status === 'yopildi';
                     const isDone = item.status === 'bajarildi';
@@ -1028,6 +1066,15 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                       highlightedPlanId === item.id ||
                       (navigationTarget?.clientId === item.clientId &&
                         !highlightedPlanId);
+                    const stickyRowBg = isHighlighted
+                      ? 'bg-indigo-50'
+                      : isSelected
+                      ? 'bg-rose-50'
+                      : isClosed
+                      ? 'bg-neutral-100'
+                      : idx % 2 === 1
+                      ? 'bg-neutral-50'
+                      : 'bg-white';
 
                     return (
                       <tr
@@ -1036,19 +1083,21 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                         onClick={() => {
                           onOpenExecuteModal(item);
                         }}
-                        className={`transition-colors cursor-pointer ${
+                        className={`transition-colors cursor-pointer border-b border-black ${
                           isHighlighted
                             ? 'bg-indigo-50/90 ring-2 ring-inset ring-indigo-500'
                             : isSelected
                             ? 'bg-rose-50/60'
                             : isClosed
                             ? 'bg-neutral-50/70 hover:bg-neutral-100/80 opacity-90'
-                            : 'hover:bg-rose-50/30'
+                            : idx % 2 === 1
+                            ? 'bg-neutral-50/50 hover:bg-rose-50/30'
+                            : 'bg-white hover:bg-rose-50/30'
                         }`}
                       >
                         {/* 1. Index + Selection Checkbox */}
                         <td
-                          className="py-2.5 px-2 text-center font-mono text-neutral-400 text-[11px]"
+                          className={`py-2.5 px-2 w-[56px] min-w-[56px] max-w-[56px] text-center font-mono text-neutral-400 text-[11px] border-r border-neutral-200 border-b border-black sticky left-0 z-10 ${stickyRowBg}`}
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="flex items-center justify-center gap-1">
@@ -1064,7 +1113,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                         </td>
 
                         {/* 2. Client & Address + Creator badge */}
-                        <td className="py-2.5 px-2.5">
+                        <td className={`py-2.5 px-2.5 w-[225px] min-w-[225px] max-w-[225px] border-r-2 border-rose-200 border-b border-black sticky left-[56px] z-10 overflow-hidden shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] ${stickyRowBg}`}>
                           <div className="font-bold text-neutral-900 flex items-center gap-1.5 leading-tight truncate">
                             <span className="truncate">{item.clientName}</span>
                             {isClosed && (
@@ -1118,7 +1167,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                         </td>
 
                         {/* 2.2. Joriy qarz / Haqdorlik (Alohida ustun) */}
-                        <td className="py-2.5 px-2">
+                        <td className="py-2.5 px-2 border-b border-black">
                           <div className="space-y-1 text-[10.5px]">
                             {lastOps.currentDebt > 0 && (
                               <div className="bg-rose-50 border border-rose-200 rounded-lg px-2 py-1">
@@ -1149,7 +1198,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                         </td>
 
                         {/* 2.5. Last Payment & Product Operation Dates (d/m/y without hours) */}
-                        <td className="py-2.5 px-2">
+                        <td className="py-2.5 px-2 border-b border-black">
                           <div className="space-y-1.5 text-[10.5px]">
                             <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-lg px-2 py-1">
                               <div className="font-bold text-emerald-950 flex items-center gap-1">
@@ -1189,7 +1238,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
 
                         {/* 3. Plan Note */}
                         <td
-                          className="py-2.5 px-2"
+                          className="py-2.5 px-2 border-b border-black"
                           onClick={(e) => e.stopPropagation()}
                         >
                           {isEditingThisNote && !isClosed ? (
@@ -1243,7 +1292,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                         </td>
 
                         {/* 4. Status (NOTE: reopenReason is NEVER shown to agents, only to admins!) */}
-                        <td className="py-2.5 px-2.5">
+                        <td className="py-2.5 px-2.5 border-b border-black">
                           {isClosed ? (
                             <div className="space-y-0.5">
                               {isPlanClosedWithoutAction(item) ? (
@@ -1281,7 +1330,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                         </td>
 
                         {/* 5. Action done & Planned Action / Planned Amount & Products */}
-                        <td className="py-2.5 px-2.5">
+                        <td className="py-2.5 px-2.5 border-b border-black">
                           <div className="space-y-1">
                             {/* Tanlangan reja amali va undirish summasi */}
                             {(item.plannedAction || (item.plannedAmount && item.plannedAmount > 0)) && (
@@ -1424,7 +1473,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                         </td>
 
                         {/* 6. Financial: To'lov / Qarz alohida */}
-                        <td className="py-2.5 px-2.5 text-right">
+                        <td className="py-2.5 px-2.5 text-right border-b border-black">
                           <div className="space-y-1 flex flex-col items-end">
                             {paidAmount > 0 && debtAmount > 0 ? (
                               <div className="space-y-0.5 text-right">
@@ -1485,7 +1534,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
 
                         {/* 7. Actions & Close / Reopen */}
                         <td
-                          className="py-2.5 px-2 text-center"
+                          className="py-2.5 px-2 text-center border-b border-black"
                           onClick={(e) => e.stopPropagation()}
                         >
                           {(() => {

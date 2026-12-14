@@ -1,5 +1,7 @@
 import ExcelJS from 'exceljs';
 import { Client, DailyPlanItem } from '../types';
+import { getClientLastOperations } from './clientActivityDates';
+import { getPlanSoldProductsData } from '../services/storage';
 
 export function formatPhoneList(phones?: string[]): string {
   if (!phones || phones.length === 0) return '—';
@@ -54,11 +56,22 @@ function formatMoney(amount: number): string {
   }).format(amount);
 }
 
-function getActionLabel(action?: string): string {
-  if (action === 'telefon') return "Telefon qilib bog'lanish";
-  if (action === 'joyiga borildi') return 'Joyiga borish';
-  if (action === 'ikkisi ham') return 'Telefon + Joyiga borish';
-  return "Joyiga borish";
+function getActionLabel(action?: string, mode: 'planned' | 'executed' = 'executed'): string {
+  if (!action || !action.trim()) return '—';
+  const norm = action.toLowerCase().trim();
+  const hasTel = norm.includes('telefon') || norm.includes('ikkisi');
+  const hasVisit = norm.includes('joyiga') || norm.includes('ikkisi');
+
+  if (hasTel && hasVisit) {
+    return mode === 'planned' ? 'Telefon qilish va joyiga borish' : 'Telefon qilindi + Joyiga borildi';
+  }
+  if (hasTel) {
+    return mode === 'planned' ? 'Telefon qilish' : 'Telefon qilindi';
+  }
+  if (hasVisit) {
+    return mode === 'planned' ? 'Joyiga borish' : 'Joyiga borildi';
+  }
+  return action;
 }
 
 function formatDateTimeUz(isoStr?: string): string {
@@ -320,7 +333,7 @@ export async function exportPlansDetailedToExcel(
 
       const notePart = act.reportNote ? ` — Izoh: ${act.reportNote}` : '';
       historySummaryParts.push(
-        `${act.author} (${formatDateTimeUz(act.timestamp)}): ${getActionLabel(act.actionDone)}${notePart}`
+        `${act.author} (${formatDateTimeUz(act.timestamp)}): ${getActionLabel(act.actionDone, 'executed')}${notePart}`
       );
     });
 
@@ -342,6 +355,20 @@ export async function exportPlansDetailedToExcel(
       ? `${plan.planDate} (${formatDateTimeUz(plan.createdAt)})`
       : formatDateTimeUz(plan.createdAt);
 
+    let executedActionText = '—';
+    if (plan.actionDone) {
+      executedActionText = getActionLabel(plan.actionDone, 'executed');
+    } else if (historyList.length > 0) {
+      const hasTel = historyList.some((h) => (h.actionDone || '').toLowerCase().includes('telefon'));
+      const hasVis = historyList.some((h) => (h.actionDone || '').toLowerCase().includes('joyiga'));
+      if (hasTel && hasVis) executedActionText = 'Telefon qilindi + Joyiga borildi';
+      else if (hasTel) executedActionText = 'Telefon qilindi';
+      else if (hasVis) executedActionText = 'Joyiga borildi';
+      else executedActionText = getActionLabel(historyList[historyList.length - 1].actionDone, 'executed');
+    } else if (isClosedWithoutAction) {
+      executedActionText = 'Bajarilmasdan yopilgan';
+    }
+
     const row = sheet.addRow([
       index + 1,
       planDateStr,
@@ -351,11 +378,11 @@ export async function exportPlansDetailedToExcel(
       currentDebt,
       currentAdvance,
       firstPlan.agentUsername,
-      getActionLabel(plan.plannedAction),
+      plan.plannedAction ? getActionLabel(plan.plannedAction, 'planned') : '—',
       plannedAmt,
       plan.planNote || '—',
       statusText,
-      plan.actionDone ? getActionLabel(plan.actionDone) : isClosedWithoutAction ? 'Bajarilmasdan yopilgan' : '—',
+      executedActionText,
       lastActorStr,
       totals.totalPaymentAmount,
       paymentDetailsParts.length > 0 ? paymentDetailsParts.join('\n') : '—',
@@ -487,6 +514,300 @@ export async function exportPlansDetailedToExcel(
   ];
   colWidths.forEach((w, i) => {
     sheet.getColumn(i + 1).width = w;
+  });
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const dateStr = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `${filePrefix}_${dateStr}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export async function exportAgentActivePlanToExcel(
+  plans: DailyPlanItem[],
+  clients: Client[],
+  allSystemPlans: DailyPlanItem[],
+  subtitle?: string,
+  filePrefix: string = 'Agent_Bugungi_Faol_Reja'
+): Promise<void> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'Savdo Boshqaruv Tizimi';
+  workbook.created = new Date();
+
+  const sheet = workbook.addWorksheet('Bugungi Faol Reja', {
+    views: [{ state: 'frozen', ySplit: 3 }],
+    pageSetup: {
+      paperSize: 9,
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+    },
+  });
+
+  const clientsMap = new Map<string, Client>();
+  clients.forEach((c) => clientsMap.set(c.id, c));
+
+  const blackThin: ExcelJS.Border = { style: 'thin', color: { argb: 'FF000000' } };
+  const blackMedium: ExcelJS.Border = { style: 'medium', color: { argb: 'FF000000' } };
+
+  // Title Row 1
+  sheet.mergeCells('A1:F1');
+  const titleCell = sheet.getCell('A1');
+  titleCell.value = 'BUGUNGI FAOL REJA (AGENT UCHUN)';
+  titleCell.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
+  titleCell.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FF881337' },
+  };
+  titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  titleCell.border = { top: blackMedium, left: blackMedium, bottom: blackThin, right: blackMedium };
+  sheet.getRow(1).height = 28;
+
+  // Subtitle Row 2
+  sheet.mergeCells('A2:F2');
+  const subCell = sheet.getCell('A2');
+  const nowStr = new Date().toLocaleString('uz-UZ', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  subCell.value = `${subtitle ? `${subtitle}  |  ` : ''}Jami faol rejalar: ${plans.length} ta  |  Yuklab olingan: ${nowStr}`;
+  subCell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF0F172A' } };
+  subCell.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFFFF1F2' },
+  };
+  subCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  subCell.border = { top: blackThin, left: blackMedium, bottom: blackMedium, right: blackMedium };
+  sheet.getRow(2).height = 22;
+
+  const headers = [
+    '№',
+    'Mijoz va Manzil',
+    'Joriy qarzdorlik',
+    'Oxirgi pul bergan sana va mahsulot sanasi',
+    'Reja izohi',
+    'Amaliyot',
+  ];
+
+  const headerRow = sheet.addRow(headers);
+  headerRow.height = 30;
+  headerRow.eachCell((cell) => {
+    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF1E293B' },
+    };
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    cell.border = {
+      top: blackMedium,
+      left: blackThin,
+      bottom: blackMedium,
+      right: blackThin,
+    };
+  });
+
+  const colWidths = [6, 36, 22, 34, 28, 44];
+  colWidths.forEach((w, i) => {
+    sheet.getColumn(i + 1).width = w;
+  });
+
+  let totalDebtSum = 0;
+  let totalAdvanceSum = 0;
+
+  const estimateWrappedLines = (text: string, colWidth: number): number => {
+    if (!text) return 1;
+    const paragraphs = text.split('\n');
+    let lines = 0;
+    const safeWidth = Math.max(10, colWidth - 2);
+    paragraphs.forEach((p) => {
+      lines += Math.max(1, Math.ceil(p.length / safeWidth));
+    });
+    return lines;
+  };
+
+  plans.forEach((plan, index) => {
+    const client = clientsMap.get(plan.clientId);
+    const phones =
+      client?.phones && client.phones.length > 0
+        ? client.phones.filter(Boolean)
+        : [client?.phone || plan.clientPhone].filter(Boolean);
+
+    const region = client?.region || plan.clientRegion || '';
+    const district = client?.district || plan.clientDistrict || '';
+    const landmark = client?.landmark || plan.clientLandmark || '';
+    const addressStr =
+      region || district || landmark
+        ? [region, district, landmark ? `(${landmark})` : ''].filter(Boolean).join(', ')
+        : client?.address || plan.clientAddress || "Manzil yo'q";
+
+    const clientAndAddress = [
+      client?.name || plan.clientName || "Noma'lum mijoz",
+      phones.length > 0 ? `Tel: ${phones.join(', ')}` : '',
+      `Manzil: ${addressStr}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const lastOps = getClientLastOperations(plan.clientId, clients, allSystemPlans);
+    totalDebtSum += lastOps.currentDebt;
+    totalAdvanceSum += lastOps.currentAdvance;
+
+    const debtLines: string[] = [];
+    if (lastOps.currentDebt > 0) {
+      debtLines.push(`Qarzdorlik: ${formatMoney(lastOps.currentDebt)} USD`);
+    }
+    if (lastOps.currentAdvance > 0) {
+      debtLines.push(`Haqdorlik: ${formatMoney(lastOps.currentAdvance)} USD`);
+    }
+    if (debtLines.length === 0) {
+      debtLines.push('0 USD');
+    }
+    const debtText = debtLines.join('\n');
+
+    const prodDateLabel =
+      lastOps.lastProductType === 'qaytarilgan'
+        ? 'Mahsulot qaytarilgan'
+        : lastOps.lastProductType === 'berilgan'
+        ? 'Mahsulot berilgan'
+        : 'Oxirgi mahsulot';
+
+    const lastOpsText = [
+      `Oxirgi pul bergan: ${lastOps.lastPaymentFormatted || "To'lov yo'q"}`,
+      `${prodDateLabel}: ${lastOps.lastProductFormatted || "Amaliyot yo'q"}`,
+    ].join('\n');
+
+    const noteText = plan.planNote && plan.planNote.trim() ? plan.planNote.trim() : '—';
+
+    const amaliyotParts: string[] = [];
+    if (plan.plannedAction || (plan.plannedAmount && plan.plannedAmount > 0)) {
+      const planBits: string[] = [];
+      if (plan.plannedAction) {
+        planBits.push(`Reja: ${getActionLabel(plan.plannedAction, 'planned')}`);
+      }
+      if (plan.plannedAmount && plan.plannedAmount > 0) {
+        planBits.push(`Undirish: ${formatMoney(plan.plannedAmount)} USD`);
+      }
+      amaliyotParts.push(planBits.join(' | '));
+    }
+
+    if (plan.actionDone) {
+      amaliyotParts.push(`Bajardi: ${getActionLabel(plan.actionDone, 'executed')}`);
+    }
+
+    const soldData = getPlanSoldProductsData(plan);
+    const allDelivered =
+      plan.actionsHistory &&
+      plan.actionsHistory.some((a) => a.productsDelivered && a.productsDelivered.length > 0)
+        ? plan.actionsHistory.flatMap((a) => a.productsDelivered || [])
+        : soldData.productsDelivered;
+
+    if (allDelivered.length > 0) {
+      allDelivered.forEach((p) => {
+        const linePrice = p.totalPrice ?? p.quantity * p.unitPrice;
+        amaliyotParts.push(`• ${p.quantity} ${p.unit} ${p.name} (${formatMoney(linePrice)} USD)`);
+      });
+    }
+
+    if (plan.productsReturned && plan.productsReturned.length > 0) {
+      plan.productsReturned.forEach((r) => {
+        amaliyotParts.push(`• Qaytdi: ${r.quantity} ${r.unit} ${r.name}`);
+      });
+    }
+
+    if (amaliyotParts.length === 0) {
+      amaliyotParts.push('Bajarilishi kutilmoqda');
+    }
+
+    const amaliyotText = amaliyotParts.join('\n');
+
+    const rowValues = [
+      index + 1,
+      clientAndAddress,
+      debtText,
+      lastOpsText,
+      noteText,
+      amaliyotText,
+    ];
+
+    const row = sheet.addRow(rowValues);
+    const maxLines = Math.max(
+      estimateWrappedLines(clientAndAddress, colWidths[1]),
+      estimateWrappedLines(debtText, colWidths[2]),
+      estimateWrappedLines(lastOpsText, colWidths[3]),
+      estimateWrappedLines(noteText, colWidths[4]),
+      estimateWrappedLines(amaliyotText, colWidths[5])
+    );
+    row.height = Math.max(26, maxLines * 15 + 8);
+
+    const rowBg = index % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
+    row.eachCell((cell, colNumber) => {
+      cell.font = {
+        name: 'Calibri',
+        size: 10,
+        bold: colNumber === 1 || colNumber === 3,
+        color: { argb: 'FF0F172A' },
+      };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: rowBg },
+      };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal: colNumber === 1 ? 'center' : 'left',
+        wrapText: true,
+      };
+      cell.border = {
+        top: blackThin,
+        left: colNumber === 1 ? blackMedium : blackThin,
+        bottom: blackThin,
+        right: colNumber === 6 ? blackMedium : blackThin,
+      };
+    });
+  });
+
+  const summaryDebtParts: string[] = [];
+  if (totalDebtSum > 0) summaryDebtParts.push(`Jami qarz: ${formatMoney(totalDebtSum)} USD`);
+  if (totalAdvanceSum > 0) summaryDebtParts.push(`Jami haqdorlik: ${formatMoney(totalAdvanceSum)} USD`);
+
+  const footerRow = sheet.addRow([
+    '',
+    `JAMI: ${plans.length} ta mijoz`,
+    summaryDebtParts.join('\n') || '0 USD',
+    '',
+    '',
+    '',
+  ]);
+  footerRow.height = summaryDebtParts.length > 1 ? 34 : 24;
+  footerRow.eachCell((cell, colNumber) => {
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFE2E8F0' },
+    };
+    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    cell.border = {
+      top: blackMedium,
+      left: colNumber === 1 ? blackMedium : blackThin,
+      bottom: blackMedium,
+      right: colNumber === 6 ? blackMedium : blackThin,
+    };
   });
 
   const buffer = await workbook.xlsx.writeBuffer();

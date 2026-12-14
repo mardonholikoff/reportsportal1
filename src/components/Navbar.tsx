@@ -106,8 +106,8 @@ export const Navbar: React.FC<Props> = ({
             }`}
             title={
               isOnline
-                ? "Baza bilan doimiy avto-sinxron aloqa faol (PWA / Web)"
-                : "Oflayn rejim — internet yonganda avtomatik sinxronlanadi"
+                ? "Baza bilan aloqa faol"
+                : "Oflayn rejim"
             }
           >
             {isOnline ? (
@@ -120,7 +120,7 @@ export const Navbar: React.FC<Props> = ({
             )}
             <Wifi className={`w-3.5 h-3.5 shrink-0 ${isOnline ? 'text-emerald-600' : 'hidden'}`} />
             <span className="hidden sm:inline">
-              {isOnline ? "Onlayn (Avto-sinxron)" : "Oflayn"}
+              {isOnline ? "Onlayn" : "Oflayn"}
             </span>
             {pendingSyncCount > 0 && (
               <span className="ml-0.5 text-[10px] font-bold bg-rose-200 text-rose-900 px-1 rounded-full">

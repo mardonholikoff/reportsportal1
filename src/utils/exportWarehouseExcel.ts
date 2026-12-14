@@ -24,22 +24,18 @@ export async function exportWarehouseToExcel(
 
   const headers = [
     { header: '№', width: 6 },
-    { header: 'Mahsulot nomi', width: 30 },
-    { header: 'Brendi', width: 20 },
-    { header: "O'lchov birligi / Qadoq", width: 22 },
-    { header: 'Qadoqdagi dona', width: 16 },
-    { header: "Ombor qoldig'i (Dona)", width: 22 },
-    { header: 'Qadoqlar soni', width: 16 },
+    { header: 'Mahsulot nomi', width: 34 },
+    { header: 'Brendi', width: 22 },
+    { header: "Ombor qoldig'i (Dona)", width: 24 },
     ...(includePrices
       ? [
           { header: 'Sotib olish (kirim) narxi (USD)', width: 24 },
           { header: 'Minimal sotish narxi (USD)', width: 24 },
         ]
       : []),
-    { header: 'Kiritilgan sana', width: 16 },
   ];
 
-  const lastColLetter = includePrices ? 'J' : 'H';
+  const lastColLetter = includePrices ? 'F' : 'D';
 
   // 1. Header Title Row (Row 1)
   sheet.mergeCells(`A1:${lastColLetter}1`);
@@ -88,23 +84,11 @@ export async function exportWarehouseToExcel(
 
   // 4. Populate Data Rows
   let grandTotalPieces = 0;
-  let grandTotalPackages = 0;
 
   products.forEach((p, index) => {
     const rowNumber = 4 + index;
     const pieces = p.totalPieces || 0;
     grandTotalPieces += pieces;
-
-    const piecesPerPkg = p.piecesPerPackage || 1;
-    const packages = Math.floor(pieces / piecesPerPkg);
-    grandTotalPackages += packages;
-
-    const typeDesc = [
-      p.baseUnit,
-      p.packageUnitName ? `(${p.packageUnitName})` : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
 
     const minPrice =
       p.minSellingPrice !== undefined && p.minSellingPrice > 0 ? p.minSellingPrice : p.price || 0;
@@ -114,12 +98,8 @@ export async function exportWarehouseToExcel(
       index + 1,
       p.name,
       p.brand,
-      typeDesc || 'Dona',
-      piecesPerPkg,
       pieces,
-      packages,
       ...(includePrices ? [p.price || 0, minPrice] : []),
-      p.intakeDate || p.createdAt?.slice(0, 10) || '-',
     ];
 
     row.height = 22;
@@ -137,12 +117,12 @@ export async function exportWarehouseToExcel(
         };
       }
 
-      if (col === 1 || col === headers.length) {
+      if (col === 1) {
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
-      } else if (col === 5 || col === 6 || col === 7) {
+      } else if (col === 4) {
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
         cell.numFmt = '#,##0';
-      } else if (includePrices && (col === 8 || col === 9)) {
+      } else if (includePrices && (col === 5 || col === 6)) {
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
         cell.numFmt = '#,##0.00';
       } else {
@@ -158,16 +138,12 @@ export async function exportWarehouseToExcel(
     '',
     "JAMI OMBOR QOLDIG'I",
     '',
-    '',
-    '',
     grandTotalPieces,
-    grandTotalPackages,
     ...(includePrices ? ['', ''] : []),
-    '',
   ];
   totalRow.height = 26;
 
-  sheet.mergeCells(`A${totalRowNumber}:E${totalRowNumber}`);
+  sheet.mergeCells(`A${totalRowNumber}:C${totalRowNumber}`);
 
   for (let col = 1; col <= headers.length; col++) {
     const cell = totalRow.getCell(col);
@@ -178,7 +154,7 @@ export async function exportWarehouseToExcel(
       pattern: 'solid',
       fgColor: { argb: 'FFFEE2E2' },
     };
-    if (col === 6 || col === 7) {
+    if (col === 4) {
       cell.alignment = { horizontal: 'right', vertical: 'middle' };
       cell.numFmt = '#,##0';
     } else {

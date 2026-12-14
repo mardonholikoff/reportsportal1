@@ -223,6 +223,8 @@ export const ClientTable: React.FC<Props> = ({
   const [block2Page, setBlock2Page] = useState<number>(1);
   const [block2PageSize, setBlock2PageSize] = useState<number | 'all'>('all');
   const [isExportingBlock2, setIsExportingBlock2] = useState(false);
+  const [expandedBlock2ProductsRow, setExpandedBlock2ProductsRow] =
+    useState<ClientBlock2ComputedItem | null>(null);
 
   // Faqat adminc va adminc1 o'chirish huquqiga ega
   const canDelete = currentUsername === 'adminc' || currentUsername === 'adminc1';
@@ -1737,8 +1739,8 @@ export const ClientTable: React.FC<Props> = ({
       const exportRows: ClientBlock2ExportRow[] = block2FilteredRows.map((r) => ({
         client: r.client,
         productsSummaryLines: r.matchedProducts.map(
-          (mp) =>
-            `${mp.productName} — ${mp.timesDelivered} marta olgan (${formatNumber(mp.totalQuantity)} dona, ${formatMoney(mp.totalSumUsd)})`
+          (mp, mpIdx) =>
+            `${mpIdx + 1}. ${mp.productName} — ${formatNumber(mp.totalQuantity)} dona | ${formatMoney(mp.totalSumUsd)} | ${mp.timesDelivered} marta`
         ),
         totalDeliveryEventsCount: r.totalTimesDelivered,
         totalQuantity: r.totalQuantity,
@@ -1785,13 +1787,6 @@ export const ClientTable: React.FC<Props> = ({
               <div className="text-xs sm:text-sm font-bold truncate">
                 Mijozlar va qarzdorlik / haqdorlik ro'yxati
               </div>
-              <div
-                className={`text-[11px] truncate ${
-                  activeClientBlock === 'block1' ? 'text-rose-100' : 'text-neutral-500'
-                }`}
-              >
-                Viloyat, tuman, yangi qo'shilganlar, qarzdorlar va haqdorlar
-              </div>
             </div>
           </div>
           <span
@@ -1816,24 +1811,17 @@ export const ClientTable: React.FC<Props> = ({
         >
           <div className="flex items-center gap-3 min-w-0">
             <div
-              className={`w-8 h-8 rounded-lg font-extrabold font-display text-xs flex items-center justify-center shrink-0 ${
+              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                 activeClientBlock === 'block2'
                   ? 'bg-white/20 text-white'
                   : 'bg-indigo-100 text-indigo-800'
               }`}
             >
-              2-Blok
+              <Package className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <div className="text-xs sm:text-sm font-bold truncate">
                 Mahsulotlar asosida filtr va tahlil
-              </div>
-              <div
-                className={`text-[11px] truncate ${
-                  activeClientBlock === 'block2' ? 'text-indigo-100' : 'text-neutral-500'
-                }`}
-              >
-                Vaqt oralig'i, mahsulot turlari, ko'p va kam olganlar, nasiya tahlili
               </div>
             </div>
           </div>
@@ -2474,21 +2462,21 @@ export const ClientTable: React.FC<Props> = ({
           {filteredClients.length > 0 && (
             <div className="hidden md:block bg-white rounded-3xl border border-rose-100 shadow-xs overflow-hidden">
               <StickyTableWrapper>
-                <table className="w-full min-w-[760px] text-left text-xs">
-                  <thead className="bg-rose-50 border-b border-rose-100 text-neutral-800 uppercase tracking-wider font-bold sticky top-0 z-20">
+                <table className="w-full min-w-[760px] text-left text-xs border-collapse">
+                  <thead className="bg-rose-50 border-b border-black text-neutral-800 uppercase tracking-wider font-bold sticky top-0 z-20">
                     <tr>
-                      <th className="py-3.5 px-4">Mijoz ismi & Telefon</th>
-                      <th className="py-3.5 px-4">Manzili</th>
-                      <th className="py-3.5 px-4 text-right">
+                      <th className="py-3.5 px-4 border-b border-black">Mijoz ismi & Telefon</th>
+                      <th className="py-3.5 px-4 border-b border-black">Manzili</th>
+                      <th className="py-3.5 px-4 text-right border-b border-black">
                         {block1StartDate || block1EndDate ? 'Tanlangan davr qarzdorligi' : 'Joriy qarzdorlik'}
                       </th>
-                      <th className="py-3.5 px-4 text-right">
+                      <th className="py-3.5 px-4 text-right border-b border-black">
                         {block1StartDate || block1EndDate ? 'Tanlangan davr haqdorligi' : 'Joriy haqdorlik'}
                       </th>
-                      <th className="py-3.5 px-4 text-center">Amallar</th>
+                      <th className="py-3.5 px-4 text-center border-b border-black">Amallar</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-rose-100/60">
+                  <tbody className="divide-y divide-black">
                     {visibleClients.map((client) => {
                       const bal = clientBlock1BalanceMap.get(client.id);
                       const dispDebt = bal ? bal.debt : client.currentDebt;
@@ -2497,11 +2485,11 @@ export const ClientTable: React.FC<Props> = ({
                       return (
                         <tr
                           key={client.id}
-                          className="hover:bg-rose-50/30 transition-colors group cursor-pointer"
+                          className="hover:bg-rose-50/30 transition-colors group cursor-pointer border-b border-black"
                           onClick={() => onViewClient(client)}
                         >
                           {/* Name & Phone */}
-                          <td className="py-3.5 px-4">
+                          <td className="py-3.5 px-4 border-b border-black">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-bold text-sm text-neutral-900 group-hover:text-rose-700 transition-colors">
                                 {client.name}
@@ -2526,7 +2514,7 @@ export const ClientTable: React.FC<Props> = ({
                           </td>
 
                           {/* Address: Viloyat, Tuman, Mo'ljal */}
-                          <td className="py-3.5 px-4 max-w-[260px]">
+                          <td className="py-3.5 px-4 max-w-[260px] border-b border-black">
                             <div className="flex items-start gap-1.5 text-neutral-700">
                               <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
                               <div className="min-w-0">
@@ -2554,7 +2542,7 @@ export const ClientTable: React.FC<Props> = ({
                           </td>
 
                           {/* Debt */}
-                          <td className="py-3.5 px-4 text-right">
+                          <td className="py-3.5 px-4 text-right border-b border-black">
                             {dispDebt > 0 ? (
                               <div className="inline-block px-2.5 py-1 rounded-lg bg-rose-100/90 text-rose-900 font-mono font-bold text-xs tabular-nums border border-rose-200">
                                 {formatMoney(dispDebt)}
@@ -2565,7 +2553,7 @@ export const ClientTable: React.FC<Props> = ({
                           </td>
 
                           {/* Advance (Haqdorlik) */}
-                          <td className="py-3.5 px-4 text-right">
+                          <td className="py-3.5 px-4 text-right border-b border-black">
                             {dispAdv > 0 ? (
                               <div className="inline-block px-2.5 py-1 rounded-lg bg-emerald-100/90 text-emerald-900 font-mono font-bold text-xs tabular-nums border border-emerald-200">
                                 {formatMoney(dispAdv)}
@@ -2577,7 +2565,7 @@ export const ClientTable: React.FC<Props> = ({
 
                           {/* Actions (Faqat Ko'rish, Tahrirlash, O'chirish) */}
                           <td
-                            className="py-3.5 px-4 text-center"
+                            className="py-3.5 px-4 text-center border-b border-black"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div className="flex items-center justify-center gap-1">
@@ -2613,7 +2601,7 @@ export const ClientTable: React.FC<Props> = ({
                       );
                     })}
                   </tbody>
-                  <tfoot className="bg-rose-50/90 border-t-2 border-rose-200 text-neutral-900 font-bold text-xs">
+                  <tfoot className="bg-rose-50/90 border-t-2 border-black text-neutral-900 font-bold text-xs">
                     <tr>
                       <td colSpan={2} className="py-3.5 px-4">
                         <div className="font-extrabold text-neutral-900 uppercase tracking-wide">
@@ -3503,33 +3491,37 @@ export const ClientTable: React.FC<Props> = ({
           {block2FilteredRows.length > 0 && (
             <div className="hidden md:block bg-white rounded-3xl border border-indigo-100 shadow-xs overflow-hidden">
               <StickyTableWrapper>
-                <table className="w-full min-w-[960px] text-left text-xs">
-                  <thead className="bg-indigo-50/90 border-b border-indigo-100 text-neutral-800 uppercase tracking-wider font-bold sticky top-0 z-20">
+                <table className="w-full min-w-[960px] text-left text-xs border-collapse">
+                  <thead className="bg-indigo-50 border-b border-black text-neutral-800 uppercase tracking-wider font-bold sticky top-0 z-20">
                     <tr>
-                      <th className="py-3.5 px-4">Mijoz ismi & Telefon</th>
-                      <th className="py-3.5 px-4">Manzili</th>
-                      <th className="py-3.5 px-4">
+                      <th className="py-3.5 px-4 sticky left-0 z-30 bg-indigo-50 border-r border-indigo-200 border-b border-black shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)] min-w-[205px]">
+                        Mijoz ismi &amp; Telefon
+                      </th>
+                      <th className="py-3.5 px-4 border-b border-black">Manzili</th>
+                      <th className="py-3.5 px-4 border-b border-black">
                         Qaysi mahsulot necha marta olingani
                       </th>
-                      <th className="py-3.5 px-4 text-right">Jami miqdori (dona)</th>
-                      <th className="py-3.5 px-4 text-right">Nasiyasiz sotilgan</th>
-                      <th className="py-3.5 px-4 text-right">Nasiyaga sotilgan</th>
-                      <th className="py-3.5 px-4 text-right">Mahsulotlar qiymati</th>
-                      <th className="py-3.5 px-4 text-center">Amal</th>
+                      <th className="py-3.5 px-4 text-right border-b border-black">Jami miqdori (dona)</th>
+                      <th className="py-3.5 px-4 text-right border-b border-black">Nasiyasiz sotilgan</th>
+                      <th className="py-3.5 px-4 text-right border-b border-black">Nasiyaga sotilgan</th>
+                      <th className="py-3.5 px-4 text-right border-b border-black">Mahsulotlar qiymati</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-indigo-100/60">
+                  <tbody className="divide-y divide-black">
                     {visibleBlock2Rows.map((row) => {
                       const { client, matchedProducts } = row;
+                      const compactPreviewProducts = matchedProducts.slice(0, 2);
+                      const hiddenCount = Math.max(0, matchedProducts.length - compactPreviewProducts.length);
+
                       return (
                         <tr
                           key={client.id}
                           onClick={() => onViewClient(client)}
-                          className="hover:bg-indigo-50/30 transition-colors cursor-pointer group"
+                          className="bg-white hover:bg-indigo-50/40 transition-colors cursor-pointer group border-b border-black"
                         >
-                          {/* Mijoz ismi & Telefon */}
-                          <td className="py-3.5 px-4">
-                            <div className="font-bold text-sm text-neutral-900 group-hover:text-indigo-700 transition-colors">
+                          {/* Mijoz ismi & Telefon (sticky left) */}
+                          <td className="py-3.5 px-4 sticky left-0 z-10 bg-white group-hover:bg-indigo-50 transition-colors border-r border-indigo-100 border-b border-black shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)] min-w-[205px] max-w-[240px]">
+                            <div className="font-bold text-sm text-neutral-900 group-hover:text-indigo-700 transition-colors truncate" title={client.name}>
                               {client.name}
                             </div>
                             <div className="flex items-center gap-1.5 text-neutral-600 mt-0.5">
@@ -3541,7 +3533,7 @@ export const ClientTable: React.FC<Props> = ({
                           </td>
 
                           {/* Manzili */}
-                          <td className="py-3.5 px-4 max-w-[200px]">
+                          <td className="py-3.5 px-4 max-w-[200px] border-b border-black">
                             <div className="font-semibold text-neutral-900 truncate">
                               {[client.region, client.district].filter(Boolean).join(', ') ||
                                 client.address ||
@@ -3554,66 +3546,69 @@ export const ClientTable: React.FC<Props> = ({
                             )}
                           </td>
 
-                          {/* Qaysi mahsulotni necha marta olgani (bitta ustunda har bir turdagi mahsulot bo'yicha) */}
-                          <td className="py-3.5 px-4 max-w-[380px]">
-                            <div className="space-y-1.5">
-                              {matchedProducts.map((mp) => (
-                                <div
-                                  key={mp.productKey}
-                                  className="px-2.5 py-1.5 rounded-xl bg-neutral-50 border border-neutral-200/80 space-y-1"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div className="min-w-0">
-                                      <span className="font-bold text-neutral-900 block truncate">
-                                        {mp.productName}
-                                      </span>
-                                      <span className="text-[11px] text-neutral-600 font-mono block">
-                                        Jami: {formatNumber(mp.totalQuantity)} dona (
-                                        {formatMoney(mp.totalSumUsd)})
-                                      </span>
+                          {/* Qaysi mahsulotni necha marta olgani (ixcham kichik oyna + Qolganlarini ham ko'rish tugmasi) */}
+                          <td
+                            className="py-3 px-4 w-[350px] max-w-[370px] border-b border-black"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="rounded-xl border border-neutral-200/90 bg-neutral-50/90 p-2 space-y-1.5">
+                              <div className="space-y-1">
+                                {compactPreviewProducts.map((mp, mpIdx) => (
+                                  <div
+                                    key={mp.productKey}
+                                    className="text-[11px] leading-snug pb-1 border-b border-neutral-200/70 last:border-b-0 last:pb-0"
+                                  >
+                                    <div className="font-bold text-neutral-900 truncate" title={mp.productName}>
+                                      <span className="font-mono text-indigo-700 mr-1">{mpIdx + 1}.</span>
+                                      {mp.productName}
                                     </div>
-                                    <span className="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 border border-indigo-200 font-mono font-extrabold text-[11px] shrink-0">
-                                      {mp.timesDelivered} marta olgan
-                                    </span>
+                                    <div className="text-[10.5px] font-mono text-neutral-600 pl-3.5 flex flex-wrap items-center gap-x-1.5">
+                                      <span>{formatNumber(mp.totalQuantity)} dona</span>
+                                      <span className="text-neutral-300">•</span>
+                                      <span className="font-semibold text-neutral-800">{formatMoney(mp.totalSumUsd)}</span>
+                                      <span className="text-neutral-300">•</span>
+                                      <span className="font-bold text-indigo-700">{mp.timesDelivered} marta</span>
+                                    </div>
                                   </div>
-                                  {mp.deliveries && mp.deliveries.length > 0 && (
-                                    <div className="flex flex-wrap gap-1 pt-0.5">
-                                      {mp.deliveries.map((del, dIdx) => (
-                                        <span
-                                          key={`${mp.productKey}_${del.date}_${dIdx}`}
-                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-neutral-200 text-[10px] font-mono text-neutral-700"
-                                        >
-                                          <span className="text-neutral-500">
-                                            {del.date ? formatDateDMY(del.date) : '—'}:
-                                          </span>
-                                          <span className="font-bold text-indigo-900">
-                                            {formatNumber(del.quantity)} dona
-                                          </span>
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              ))}
+                                ))}
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => setExpandedBlock2ProductsRow(row)}
+                                className="w-full py-1 px-2.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-[11px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <Eye className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {hiddenCount > 0
+                                    ? `Qolganlarini ham ko'rish (+${hiddenCount} ta)`
+                                    : "To'liq ro'yxatni ko'rish"}
+                                </span>
+                              </button>
                             </div>
                           </td>
 
-                          {/* Jami miqdori (dona) va har bir mahsulot turi bo'yicha necha marta olingani */}
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          {/* Jami miqdori (dona) */}
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap border-b border-black">
                             <div className="font-mono font-bold text-neutral-900 text-xs">
                               {formatNumber(row.totalQuantity)} dona
                             </div>
                             <div className="text-[10px] text-indigo-700 font-bold space-y-0.5 mt-0.5">
-                              {matchedProducts.map((mp) => (
+                              {matchedProducts.slice(0, 2).map((mp) => (
                                 <div key={mp.productKey} className="truncate max-w-[180px] ml-auto">
                                   {mp.productName}: {mp.timesDelivered} marta
                                 </div>
                               ))}
+                              {matchedProducts.length > 2 && (
+                                <div className="text-[9.5px] text-neutral-500">
+                                  +{matchedProducts.length - 2} ta mahsulot
+                                </div>
+                              )}
                             </div>
                           </td>
 
                           {/* Nasiyasiz sotilgan */}
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap border-b border-black">
                             {row.paidSumUsd > 0 ? (
                               <span className="inline-block px-2.5 py-1 rounded-lg bg-emerald-100/90 text-emerald-900 font-mono font-bold text-xs border border-emerald-200">
                                 {formatMoney(row.paidSumUsd)}
@@ -3624,7 +3619,7 @@ export const ClientTable: React.FC<Props> = ({
                           </td>
 
                           {/* Nasiyaga sotilgan */}
-                          <td className="py-3.5 px-4 text-right">
+                          <td className="py-3.5 px-4 text-right border-b border-black">
                             {row.creditSumUsd > 0 ? (
                               <div className="inline-flex flex-col items-end gap-0.5">
                                 <span className="inline-block px-2.5 py-1 rounded-lg bg-rose-100/90 text-rose-900 font-mono font-bold text-xs border border-rose-200 whitespace-nowrap">
@@ -3642,33 +3637,18 @@ export const ClientTable: React.FC<Props> = ({
                           </td>
 
                           {/* Mahsulotlar jami qiymati */}
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap border-b border-black">
                             <span className="font-mono font-extrabold text-neutral-900 text-xs">
                               {formatMoney(row.totalSumUsd)}
                             </span>
-                          </td>
-
-                          {/* Amal */}
-                          <td
-                            className="py-3.5 px-4 text-center"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => onViewClient(client)}
-                              className="p-1.5 rounded-lg text-neutral-600 hover:text-indigo-700 hover:bg-indigo-50 transition min-h-[36px] min-w-[36px] inline-flex items-center justify-center cursor-pointer"
-                              title="Batafsil ko'rish"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
                           </td>
                         </tr>
                       );
                     })}
                   </tbody>
-                  <tfoot className="bg-indigo-50/90 border-t-2 border-indigo-200 text-neutral-900 font-bold text-xs">
+                  <tfoot className="bg-indigo-50 border-t-2 border-black text-neutral-900 font-bold text-xs">
                     <tr>
-                      <td colSpan={3} className="py-3.5 px-4">
+                      <td className="py-3.5 px-4 sticky left-0 z-20 bg-indigo-100 border-r border-indigo-200 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]">
                         <div className="font-extrabold text-neutral-900 uppercase">
                           JAMI ({block2Summary.clientsCount} ta mijoz)
                         </div>
@@ -3676,6 +3656,7 @@ export const ClientTable: React.FC<Props> = ({
                           Jami miqdor: {formatNumber(block2Summary.totalQuantity)} dona
                         </div>
                       </td>
+                      <td colSpan={2} className="py-3.5 px-4 bg-indigo-50" />
                       <td className="py-3.5 px-4 text-right font-mono font-extrabold">
                         {formatNumber(block2Summary.totalQuantity)} dona
                       </td>
@@ -3688,7 +3669,6 @@ export const ClientTable: React.FC<Props> = ({
                       <td className="py-3.5 px-4 text-right font-mono font-extrabold text-indigo-950">
                         {formatMoney(block2Summary.totalSumUsd)}
                       </td>
-                      <td />
                     </tr>
                   </tfoot>
                 </table>
@@ -3849,6 +3829,119 @@ export const ClientTable: React.FC<Props> = ({
             </div>
           )}
         </>
+      )}
+
+      {/* Modal: 2-Blok Mijoz olgan barcha mahsulotlar to'liq ro'yxati */}
+      {expandedBlock2ProductsRow && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-100"
+          onClick={() => setExpandedBlock2ProductsRow(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-3xl w-full max-h-[86vh] flex flex-col shadow-2xl border border-indigo-200 overflow-hidden animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 sm:p-5 bg-gradient-to-r from-indigo-900 via-indigo-800 to-indigo-950 text-white flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] uppercase tracking-wider font-bold text-indigo-200">
+                  Mijoz olgan mahsulotlar to&apos;liq ro&apos;yxati
+                </div>
+                <h3 className="text-base sm:text-lg font-bold font-display text-white mt-0.5">
+                  {expandedBlock2ProductsRow.client.name}
+                </h3>
+                <div className="text-xs text-indigo-100/80 font-mono mt-0.5">
+                  {expandedBlock2ProductsRow.client.phone || "Telefon ko'rsatilmagan"}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpandedBlock2ProductsRow(null)}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-4 py-3 bg-indigo-50/70 border-b border-indigo-100 flex flex-wrap items-center gap-2 text-xs">
+              <div className="px-3 py-1 rounded-xl bg-white border border-indigo-200">
+                <span className="text-neutral-500 mr-1">Mahsulot turlari:</span>
+                <strong className="font-mono text-indigo-900">
+                  {expandedBlock2ProductsRow.matchedProducts.length} xil
+                </strong>
+              </div>
+              <div className="px-3 py-1 rounded-xl bg-white border border-indigo-200">
+                <span className="text-neutral-500 mr-1">Jami miqdor:</span>
+                <strong className="font-mono text-neutral-900">
+                  {formatNumber(expandedBlock2ProductsRow.totalQuantity)} dona
+                </strong>
+              </div>
+              <div className="px-3 py-1 rounded-xl bg-white border border-indigo-200">
+                <span className="text-neutral-500 mr-1">Jami qiymati:</span>
+                <strong className="font-mono text-indigo-950">
+                  {formatMoney(expandedBlock2ProductsRow.totalSumUsd)}
+                </strong>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              {expandedBlock2ProductsRow.matchedProducts.map((mp, mpIdx) => (
+                <div
+                  key={mp.productKey}
+                  className="p-3 rounded-2xl border border-neutral-200 bg-white hover:border-indigo-300 transition space-y-1.5 text-xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="font-bold text-neutral-900 text-sm">
+                      <span className="inline-block font-mono text-indigo-700 mr-1.5">
+                        {mpIdx + 1}.
+                      </span>
+                      {mp.productName}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 font-mono shrink-0">
+                      <span className="px-2 py-0.5 rounded-lg bg-neutral-100 text-neutral-800 border border-neutral-200 font-bold">
+                        {formatNumber(mp.totalQuantity)} dona
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 font-bold">
+                        {formatMoney(mp.totalSumUsd)}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 border border-indigo-200 font-extrabold">
+                        {mp.timesDelivered} marta
+                      </span>
+                    </div>
+                  </div>
+                  {mp.deliveries && mp.deliveries.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1 border-t border-neutral-100">
+                      {mp.deliveries.map((del, dIdx) => (
+                        <span
+                          key={`${mp.productKey}_modal_${del.date}_${dIdx}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-neutral-50 border border-neutral-200 text-[10.5px] font-mono text-neutral-700"
+                        >
+                          <span className="text-neutral-500">
+                            {del.date ? formatDateDMY(del.date) : '—'}:
+                          </span>
+                          <span className="font-bold text-indigo-900">
+                            {formatNumber(del.quantity)} dona
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="p-3.5 bg-neutral-50 border-t border-neutral-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setExpandedBlock2ProductsRow(null)}
+                className="px-5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
+              >
+                Yopish
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Custom Confirmation Modal for Deleting Client (Adminc & Adminc1 only) */}

@@ -5,9 +5,6 @@ import {
   Search,
   Package,
   Calendar,
-  Layers,
-  Scale,
-  DollarSign,
   Trash2,
   PackagePlus,
   Edit3,
@@ -16,13 +13,12 @@ import {
   Eye,
   EyeOff,
   History,
-  RotateCcw,
   FileSpreadsheet,
   PackageCheck,
 } from 'lucide-react';
 import { WarehouseProduct } from '../types';
 import { storageService } from '../services/storage';
-import { formatWarehouseStock, calculateProfitMargin, formatNumber, formatMoney } from '../utils/format';
+import { formatWarehouseStock, calculateProfitMargin } from '../utils/format';
 import { buildWarehouseChronologyMap, ProductChronologyResult } from '../utils/warehouseChronology';
 import { exportWarehouseInventoryToXLSX } from '../utils/excelExport';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
@@ -143,25 +139,19 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
         includeCostPrices: true,
         includeMinSellingPrice: true,
         filterSummary: filterParts.join(', '),
+        compactExport: true,
       });
     } finally {
       setIsExportingExcel(false);
     }
   };
 
-  const totalInitialPieces = useMemo(() => {
-    return filteredProducts.reduce((acc, p) => {
-      const chron = chronologyMap.get(p.id);
-      return acc + (chron ? chron.initialPieces : p.initialTotalPieces || p.totalPieces || 0);
-    }, 0);
-  }, [filteredProducts, chronologyMap]);
-
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 overflow-y-auto bg-neutral-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-1 sm:p-2.5 overflow-hidden bg-neutral-900/65 backdrop-blur-xs animate-in fade-in duration-150">
       <div
-        className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-rose-100 overflow-hidden my-auto max-h-[92vh] flex flex-col"
+        className="relative w-full h-full max-w-[98vw] max-h-[97vh] bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-rose-100 overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -178,7 +168,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                 </span>
               </h2>
               <p className="text-xs text-neutral-300">
-                Omborga kiritilgan barcha mahsulotlar, dastlabki qoldiq va sana bo'yicha zaxira tahlili
+                Omborga kiritilgan barcha mahsulotlar va sana bo'yicha zaxira tahlili
               </p>
             </div>
           </div>
@@ -277,11 +267,6 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                 {showAllPrices ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 <span>{showAllPrices ? 'Narxlarni yashirish' : "Narxlarni ko'rish"}</span>
               </button>
-
-              <div className="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 shadow-2xs">
-                <span className="text-indigo-700 mr-1.5">Dastlabki jami:</span>
-                <span className="text-indigo-950 font-bold font-mono">{totalInitialPieces.toLocaleString()} dona</span>
-              </div>
 
               <div className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 shadow-2xs">
                 <span className="text-neutral-500 mr-1.5">
@@ -498,60 +483,8 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
 
                     return (
                       <div className="space-y-2.5 pt-3">
-                        <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs">
-                          {/* 1. Birlamchi o'lcham */}
-                          <div>
-                            <span className="text-neutral-500 block text-[11px]">Birlamchi o'lcham:</span>
-                            <span className="font-semibold text-neutral-800">
-                              1 ta {p.pieceUnitName} = {p.volumePerPiece} {p.baseUnit}
-                            </span>
-                          </div>
-
-                          {/* 2. Baza yaratilganda dastlabki qoldiq */}
-                          <div>
-                            <span className="text-indigo-700 font-bold block text-[11px]">
-                              Bazaga kiritilgandagi soni:
-                            </span>
-                            <span className="font-extrabold text-indigo-950 font-mono text-xs sm:text-sm block">
-                              {chron ? chron.initialFormatted.primary : `${p.initialTotalPieces || p.totalPieces} dona`}
-                            </span>
-                            <span className="text-[10px] text-neutral-500 font-mono block">
-                              {chron ? chron.initialFormatted.secondary : ''}
-                            </span>
-                            <div className="flex items-center gap-1 flex-wrap mt-0.5">
-                              {chron && chron.initialEditCount > 0 ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedProductForHistory(p);
-                                  }}
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold cursor-pointer hover:bg-amber-200"
-                                >
-                                  <History className="w-2.5 h-2.5" />
-                                  <span>{chron.initialEditCount} marta o'zgargan</span>
-                                </button>
-                              ) : (
-                                <span className="text-[10px] text-emerald-700 font-semibold">
-                                  O'zgartirilmagan
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedProductForHistory(p);
-                                }}
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 border border-indigo-300 text-[10px] font-bold cursor-pointer hover:bg-indigo-200"
-                                title="Bazaga kiritilgandagi bosh qoldiqni o'zgartirish"
-                              >
-                                <Edit3 className="w-2.5 h-2.5" />
-                                <span>O'zgartirish</span>
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* 3. Ombordagi qoldiq (Hozirgi yoki tanlangan sanadagi) */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                          {/* 1. Ombordagi qoldiq (Hozirgi yoki tanlangan sanadagi) */}
                           <div className="col-span-2 sm:col-span-1">
                             <span
                               className={`block text-[11px] font-bold ${

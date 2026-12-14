@@ -1,0 +1,678 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Calendar,
+  Download,
+  FileText,
+  Printer,
+  Share2,
+  X,
+} from 'lucide-react';
+import { Client, DailyPlanItem } from '../types';
+import { getClosedDateKey, getPlanDateKey } from '../services/storage';
+import { formatDateDMY, formatMoney, formatNumber } from '../utils/format';
+import {
+  YukXatiData,
+  extractYukXatiData,
+  generateYukXatiPdfFile,
+  shareYukXatiFile,
+} from '../utils/yukXatiPdf';
+
+interface Props {
+  plans: DailyPlanItem[];
+  clients: Client[];
+}
+
+function formatLocalYmd(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+interface ClosedClientEntry {
+  clientId: string;
+  clientName: string;
+  plans: DailyPlanItem[];
+}
+
+export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
+  const todayYmd = formatLocalYmd(new Date());
+  const yesterdayYmd = formatLocalYmd(new Date(Date.now() - 86400000));
+
+  const [selectedDate, setSelectedDate] = useState<string>(todayYmd);
+  const [activeYukXati, setActiveYukXati] = useState<YukXatiData | null>(null);
+  const [generatedPdf, setGeneratedPdf] = useState<{
+    file: File;
+    blobUrl: string;
+    summaryText: string;
+  } | null>(null);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+
+  const clientsMap = useMemo(() => {
+    const map = new Map<string, Client>();
+    clients.forEach((c) => map.set(c.id, c));
+    return map;
+  }, [clients]);
+
+  const closedClientsForDate = useMemo<ClosedClientEntry[]>(() => {
+    const grouped = new Map<string, ClosedClientEntry>();
+
+    plans.forEach((p) => {
+      if (!p) return;
+      const isClosed = Boolean(p.isClosed || p.status === 'yopildi');
+      if (!isClosed) return;
+
+      const closedKey =
+        getClosedDateKey(p) ||
+        (p.closedAt ? formatLocalYmd(new Date(p.closedAt)) : '') ||
+        getPlanDateKey(p);
+
+      if (closedKey !== selectedDate) return;
+
+      const clientObj = clientsMap.get(p.clientId);
+      const displayName = clientObj?.name || p.clientName || "Noma'lum mijoz";
+      const existing = grouped.get(p.clientId);
+      if (existing) {
+        existing.plans.push(p);
+      } else {
+        grouped.set(p.clientId, {
+          clientId: p.clientId,
+          clientName: displayName,
+          plans: [p],
+        });
+      }
+    });
+
+    return Array.from(grouped.values()).sort((a, b) =>
+      a.clientName.localeCompare(b.clientName, 'uz')
+    );
+  }, [plans, selectedDate, clientsMap]);
+
+  useEffect(() => {
+    return () => {
+      if (generatedPdf?.blobUrl) {
+        URL.revokeObjectURL(generatedPdf.blobUrl);
+      }
+    };
+  }, [generatedPdf]);
+
+  const handleSelectClient = async (entry: ClosedClientEntry) => {
+    setShareFeedback(null);
+    const clientObj = clientsMap.get(entry.clientId);
+    const data = extractYukXatiData(entry.plans, clientObj, selectedDate);
+    setActiveYukXati(data);
+    setIsGeneratingPdf(true);
+
+    try {
+      const pdfResult = await generateYukXatiPdfFile(data);
+      setGeneratedPdf((prev) => {
+        if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+        return {
+          file: pdfResult.file,
+          blobUrl: pdfResult.blobUrl,
+          summaryText: pdfResult.summaryText,
+        };
+      });
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
+  const handleCloseModal = () => {
+    setActiveYukXati(null);
+    setShareFeedback(null);
+    setGeneratedPdf((prev) => {
+      if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+      return null;
+    });
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!activeYukXati) return;
+    let targetFile = generatedPdf?.file;
+    if (!targetFile) {
+      setIsGeneratingPdf(true);
+      try {
+        const res = await generateYukXatiPdfFile(activeYukXati);
+        targetFile = res.file;
+        setGeneratedPdf({
+          file: res.file,
+          blobUrl: res.blobUrl,
+          summaryText: res.summaryText,
+        });
+      } finally {
+        setIsGeneratingPdf(false);
+      }
+    }
+    if (!targetFile) return;
+
+    const url = URL.createObjectURL(targetFile);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = targetFile.name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSharePdf = async () => {
+    if (!activeYukXati) return;
+    let fileToShare = generatedPdf?.file;
+    let summary = generatedPdf?.summaryText || '';
+
+    if (!fileToShare) {
+      setIsGeneratingPdf(true);
+      try {
+        const res = await generateYukXatiPdfFile(activeYukXati);
+        fileToShare = res.file;
+        summary = res.summaryText;
+        setGeneratedPdf({
+          file: res.file,
+          blobUrl: res.blobUrl,
+          summaryText: res.summaryText,
+        });
+      } finally {
+        setIsGeneratingPdf(false);
+      }
+    }
+
+    if (!fileToShare) return;
+
+    const res = await shareYukXatiFile(
+      fileToShare,
+      `Yuk xati — ${activeYukXati.clientName} (${activeYukXati.dateFormatted})`,
+      summary
+    );
+    if (res.message) {
+      setShareFeedback(res.message);
+    }
+  };
+
+  const handlePrintPdf = () => {
+    if (!activeYukXati) return;
+    const printableEl = document.getElementById('yuk-xati-printable-area');
+    if (!printableEl) return;
+
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow?.document;
+    if (!doc) {
+      document.body.removeChild(iframe);
+      return;
+    }
+
+    doc.open();
+    doc.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <title>Yuk xati — ${activeYukXati.clientName}</title>
+          <style>
+            @page { size: A4 portrait; margin: 14mm; }
+            body { font-family: Arial, "Segoe UI", Roboto, sans-serif; color: #000; margin: 0; }
+            .yx-title { font-size: 20px; font-weight: 800; margin-bottom: 10px; }
+            .yx-meta { border: 1.5px solid #000; background: #f8fafc; padding: 10px 12px; font-size: 13px; font-weight: 700; margin-bottom: 16px; }
+            .yx-sec-title { font-size: 13px; font-weight: 700; margin: 12px 0 6px; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
+            th, td { border: 1px solid #000; padding: 6px 8px; }
+            th { background: #1e293b; color: #fff; font-weight: 700; }
+            tfoot td { background: #e2e8f0; font-weight: 800; }
+            .yx-center { text-align: center; }
+            .yx-right { text-align: right; }
+            .yx-debt { border: 2px solid #000; padding: 10px 14px; font-size: 14px; font-weight: 800; margin-top: 8px; background: #fff1f2; }
+          </style>
+        </head>
+        <body>
+          ${printableEl.dataset.printHtml || ''}
+        </body>
+      </html>
+    `);
+    doc.close();
+
+    iframe.contentWindow?.focus();
+    setTimeout(() => {
+      iframe.contentWindow?.print();
+      setTimeout(() => {
+        if (document.body.contains(iframe)) {
+          document.body.removeChild(iframe);
+        }
+      }, 800);
+    }, 150);
+  };
+
+  const escapeHtml = (str: string) =>
+    str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const printHtmlPayload = useMemo(() => {
+    if (!activeYukXati) return '';
+    const d = activeYukXati;
+    const prodRowsHtml =
+      d.products.length > 0
+        ? d.products
+            .map(
+              (p) => `
+          <tr>
+            <td class="yx-center">${p.index}</td>
+            <td>${escapeHtml(p.name)}</td>
+            <td class="yx-center">${escapeHtml(p.qtyDisplay)}</td>
+            <td class="yx-right">${escapeHtml(formatMoney(p.unitPrice))}</td>
+            <td class="yx-right">${escapeHtml(formatMoney(p.baseTotal))}</td>
+            <td class="yx-right"><strong>${escapeHtml(formatMoney(p.discountedTotal))}</strong></td>
+          </tr>`
+            )
+            .join('')
+        : `<tr><td colspan="6" class="yx-center">Ushbu kunda mahsulot berilmagan</td></tr>`;
+
+    const prodFootHtml =
+      d.products.length > 0
+        ? `<tfoot>
+            <tr>
+              <td></td>
+              <td>JAMI:</td>
+              <td></td>
+              <td></td>
+              <td class="yx-right">${escapeHtml(formatMoney(d.totalBasePrice))}</td>
+              <td class="yx-right">${escapeHtml(formatMoney(d.totalDiscountedPrice))}</td>
+            </tr>
+          </tfoot>`
+        : '';
+
+    const payRowsHtml =
+      d.payments.length > 0
+        ? d.payments
+            .map(
+              (pay) => `
+          <tr>
+            <td class="yx-center">${pay.index}</td>
+            <td>${escapeHtml(pay.typeLabel)}</td>
+            <td class="yx-right"><strong>${escapeHtml(
+              pay.amountUzs && pay.amountUzs > 0
+                ? `${formatMoney(pay.amount)} (${formatNumber(pay.amountUzs)} so'm)`
+                : formatMoney(pay.amount)
+            )}</strong></td>
+          </tr>`
+            )
+            .join('')
+        : `<tr><td colspan="3" class="yx-center">Ushbu kunda to'lov qilinmagan</td></tr>`;
+
+    const payFootHtml =
+      d.payments.length > 0
+        ? `<tfoot>
+            <tr>
+              <td></td>
+              <td>JAMI TO'LOV:</td>
+              <td class="yx-right">${escapeHtml(formatMoney(d.totalPayments))}</td>
+            </tr>
+          </tfoot>`
+        : '';
+
+    const debtText =
+      d.currentDebt > 0
+        ? `Hozirgi qarz: ${formatMoney(d.currentDebt)}`
+        : d.currentAdvance > 0
+        ? `Hozirgi qarz: 0 USD (Haqdorlik: ${formatMoney(d.currentAdvance)})`
+        : 'Hozirgi qarz: 0 USD';
+
+    return `
+      <div class="yx-title">YUK XATI</div>
+      <div class="yx-meta">Sana: ${escapeHtml(d.dateFormatted)} &nbsp;|&nbsp; Mijoz: ${escapeHtml(
+      d.clientName
+    )}</div>
+      <div class="yx-sec-title">1. Mahsulotlar</div>
+      <table>
+        <thead>
+          <tr>
+            <th class="yx-center">№</th>
+            <th>Mahsulot nomi</th>
+            <th class="yx-center">Dona</th>
+            <th class="yx-right">Dona narxi</th>
+            <th class="yx-right">Umumiy narx</th>
+            <th class="yx-right">Chegirma bilan summa</th>
+          </tr>
+        </thead>
+        <tbody>${prodRowsHtml}</tbody>
+        ${prodFootHtml}
+      </table>
+      <div class="yx-sec-title">2. To'lovlar</div>
+      <table>
+        <thead>
+          <tr>
+            <th class="yx-center">№</th>
+            <th>To'lov turi</th>
+            <th class="yx-right">To'lov summasi</th>
+          </tr>
+        </thead>
+        <tbody>${payRowsHtml}</tbody>
+        ${payFootHtml}
+      </table>
+      <div class="yx-debt">${escapeHtml(debtText)}</div>
+    `;
+  }, [activeYukXati]);
+
+  return (
+    <div className="bg-white rounded-3xl border border-rose-100 shadow-xs overflow-hidden">
+      {/* Header */}
+      <div className="p-3.5 sm:p-5 bg-gradient-to-r from-neutral-50 via-white to-rose-50/40 border-b border-rose-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-2xl bg-neutral-900 text-white flex items-center justify-center shadow-xs shrink-0">
+            <FileText className="w-4 h-4" />
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
+              Yuk xati
+            </h2>
+            <span className="text-[11px] font-bold text-neutral-800 bg-neutral-100 px-2 py-0.5 rounded-md border border-neutral-300">
+              {closedClientsForDate.length} ta mijoz
+            </span>
+          </div>
+        </div>
+
+        {/* Date Filter (Default Bugun + Kecha + Date Input) */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setSelectedDate(todayYmd)}
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+              selectedDate === todayYmd
+                ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
+                : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
+            }`}
+          >
+            Bugun
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedDate(yesterdayYmd)}
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+              selectedDate === yesterdayYmd
+                ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
+                : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
+            }`}
+          >
+            Kecha
+          </button>
+          <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-300 bg-white text-xs font-semibold text-neutral-800">
+            <Calendar className="w-3.5 h-3.5 text-rose-700 shrink-0" />
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => {
+                if (e.target.value) setSelectedDate(e.target.value);
+              }}
+              className="bg-transparent outline-none text-xs font-semibold text-neutral-900 cursor-pointer"
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* Closed Plan Client Names List (ONLY Client Name shown) */}
+      <div className="p-3.5 sm:p-5">
+        {closedClientsForDate.length === 0 ? (
+          <div className="py-8 text-center text-xs sm:text-sm text-neutral-500 border border-dashed border-neutral-300 rounded-2xl bg-neutral-50/50">
+            {formatDateDMY(selectedDate)} sanasida yopilgan rejalar topilmadi.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {closedClientsForDate.map((entry) => (
+              <button
+                key={entry.clientId}
+                type="button"
+                onClick={() => handleSelectClient(entry)}
+                className="w-full text-left px-4 py-3 rounded-xl border border-black bg-white hover:bg-rose-50/60 active:bg-rose-100/70 transition flex items-center justify-between gap-2 shadow-2xs cursor-pointer group"
+              >
+                <span className="font-bold text-sm text-neutral-900 truncate">
+                  {entry.clientName}
+                </span>
+                <FileText className="w-4 h-4 text-neutral-400 group-hover:text-rose-700 shrink-0 transition" />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Yuk Xati PDF Preview & Share Modal */}
+      {activeYukXati && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5"
+          onClick={handleCloseModal}
+        >
+          <div
+            className="bg-white w-full max-w-4xl max-h-[92vh] rounded-2xl border border-black shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-4 py-3 bg-neutral-900 text-white flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="w-4 h-4 text-rose-400 shrink-0" />
+                <span className="font-bold text-sm truncate">
+                  Yuk xati — {activeYukXati.clientName}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleSharePdf}
+                  disabled={isGeneratingPdf}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>{isGeneratingPdf ? 'Tayyorlanmoqda...' : 'Ulashish'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={isGeneratingPdf}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>PDF yuklab olish</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintPdf}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-700 hover:bg-neutral-600 text-white text-xs font-bold transition cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Chop etish</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCloseModal}
+                  className="p-1.5 rounded-lg hover:bg-neutral-700 text-neutral-300 hover:text-white transition cursor-pointer"
+                  title="Yopish"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {shareFeedback && (
+              <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 text-emerald-900 text-xs font-semibold">
+                {shareFeedback}
+              </div>
+            )}
+
+            {/* Modal Document Body */}
+            <div
+              id="yuk-xati-printable-area"
+              data-print-html={printHtmlPayload}
+              className="p-4 sm:p-6 overflow-y-auto space-y-5 bg-white text-neutral-950"
+            >
+              {/* Top: Sana & Mijoz nomi */}
+              <div className="border-2 border-black bg-neutral-50 px-4 py-3 rounded-lg flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm sm:text-base font-bold text-black">
+                  Sana: <span className="font-mono">{activeYukXati.dateFormatted}</span>
+                </div>
+                <div className="text-sm sm:text-base font-extrabold text-black">
+                  Mijoz: {activeYukXati.clientName}
+                </div>
+              </div>
+
+              {/* Table 1: Products */}
+              <div className="space-y-1.5">
+                <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
+                  1. Mahsulotlar
+                </h3>
+                <div className="overflow-x-auto border border-black rounded-lg">
+                  <table className="w-full text-left text-xs border-collapse min-w-[600px]">
+                    <thead className="bg-neutral-900 text-white border-b border-black">
+                      <tr>
+                        <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
+                        <th className="py-2 px-2.5 border-r border-black">Mahsulot nomi</th>
+                        <th className="py-2 px-2.5 text-center border-r border-black">Dona</th>
+                        <th className="py-2 px-2.5 text-right border-r border-black">Dona narxi</th>
+                        <th className="py-2 px-2.5 text-right border-r border-black">Umumiy narx</th>
+                        <th className="py-2 px-2.5 text-right">Chegirma bilan summa</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-black">
+                      {activeYukXati.products.length > 0 ? (
+                        activeYukXati.products.map((p) => (
+                          <tr key={p.index} className="hover:bg-neutral-50">
+                            <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
+                              {p.index}
+                            </td>
+                            <td className="py-2 px-2.5 font-medium border-r border-black">
+                              {p.name}
+                            </td>
+                            <td className="py-2 px-2.5 text-center font-mono border-r border-black whitespace-nowrap">
+                              {p.qtyDisplay}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
+                              {formatMoney(p.unitPrice)}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
+                              {formatMoney(p.baseTotal)}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
+                              {formatMoney(p.discountedTotal)}
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td
+                            colSpan={6}
+                            className="py-4 px-3 text-center text-neutral-500 italic"
+                          >
+                            Ushbu kunda mahsulot berilmagan
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                    {activeYukXati.products.length > 0 && (
+                      <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
+                        <tr>
+                          <td className="py-2 px-2.5 border-r border-black" />
+                          <td className="py-2 px-2.5 border-r border-black">JAMI:</td>
+                          <td className="py-2 px-2.5 border-r border-black" />
+                          <td className="py-2 px-2.5 border-r border-black" />
+                          <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
+                            {formatMoney(activeYukXati.totalBasePrice)}
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
+                            {formatMoney(activeYukXati.totalDiscountedPrice)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              </div>
+
+              {/* Table 2: Payments */}
+              <div className="space-y-1.5">
+                <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
+                  2. To'lovlar
+                </h3>
+                <div className="overflow-x-auto border border-black rounded-lg">
+                  <table className="w-full text-left text-xs border-collapse min-w-[420px]">
+                    <thead className="bg-neutral-900 text-white border-b border-black">
+                      <tr>
+                        <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
+                        <th className="py-2 px-2.5 border-r border-black">To'lov turi</th>
+                        <th className="py-2 px-2.5 text-right">To'lov summasi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-black">
+                      {activeYukXati.payments.length > 0 ? (
+                        activeYukXati.payments.map((pay) => (
+                          <tr key={pay.index} className="hover:bg-neutral-50">
+                            <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
+                              {pay.index}
+                            </td>
+                            <td className="py-2 px-2.5 font-medium border-r border-black">
+                              {pay.typeLabel}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
+                              {pay.amountUzs && pay.amountUzs > 0
+                                ? `${formatMoney(pay.amount)} (${formatNumber(pay.amountUzs)} so'm)`
+                                : formatMoney(pay.amount)}
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td
+                            colSpan={3}
+                            className="py-4 px-3 text-center text-neutral-500 italic"
+                          >
+                            Ushbu kunda to'lov qilinmagan
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                    {activeYukXati.payments.length > 0 && (
+                      <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
+                        <tr>
+                          <td className="py-2 px-2.5 border-r border-black" />
+                          <td className="py-2 px-2.5 border-r border-black">JAMI TO'LOV:</td>
+                          <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
+                            {formatMoney(activeYukXati.totalPayments)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              </div>
+
+              {/* Bottom: Hozirgi qarz */}
+              <div
+                className={`border-2 border-black rounded-lg px-4 py-3 flex items-center justify-between gap-2 ${
+                  activeYukXati.currentDebt > 0 ? 'bg-rose-50' : 'bg-emerald-50'
+                }`}
+              >
+                <span className="text-sm sm:text-base font-extrabold text-black">
+                  Hozirgi qarz:
+                </span>
+                <span className="text-sm sm:text-base font-mono font-extrabold text-black">
+                  {activeYukXati.currentDebt > 0
+                    ? formatMoney(activeYukXati.currentDebt)
+                    : activeYukXati.currentAdvance > 0
+                    ? `0 USD (Haqdorlik: ${formatMoney(activeYukXati.currentAdvance)})`
+                    : '0 USD'}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

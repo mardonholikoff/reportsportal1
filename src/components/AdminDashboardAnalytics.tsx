@@ -26,6 +26,8 @@ import {
   exportClientProductsAnnualToExcel,
   ClientProductAnnualItem,
   MonthlyProductDeliveryData,
+  Block3ProductDetailItem,
+  Block3DebtPaymentDetailItem,
 } from '../utils/exportClientProductsAnnualExcel';
 import {
   exportAgentActionsToExcel,
@@ -430,7 +432,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     monthNumber: number;
     monthName: string;
     months: ClientMonthlyBalance[];
-    viewAllYear: boolean;
   } | null>(null);
 
   const isB2DateActive = Boolean(b2StartDate || b2EndDate);
@@ -1190,6 +1191,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const [isExportingDelivery, setIsExportingDelivery] = useState(false);
   const [block3Page, setBlock3Page] = useState<number>(1);
   const [block3PageSize, setBlock3PageSize] = useState<number | 'all'>(50);
+  const [selectedB3CellDetail, setSelectedB3CellDetail] = useState<{
+    client: Client;
+    monthNumber: number;
+    monthName: string;
+    mode: 'credit' | 'paid' | 'debt_payment';
+    monthData: MonthlyProductDeliveryData;
+  } | null>(null);
 
   const computeClientProductDeliveries = (
     client: Client,
@@ -1198,15 +1206,27 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     endD?: string
   ): MonthlyProductDeliveryData[] => {
     const monthlyData: MonthlyProductDeliveryData[] = [];
-    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const round2 = (n: number) => Math.round((n || 0) * 100) / 100;
+    const formatMethodLabel = (raw?: string): string => {
+      if (!raw) return 'Naqd';
+      const v = raw.toLowerCase();
+      if (v === 'naqd' || v === 'naqd_som') return "Naqd so'm";
+      if (v === 'naqd_valyuta') return 'Naqd dollar ($)';
+      if (v === 'bank' || v === 'bank_otkazma') return "Bank o'tkazma";
+      if (v === 'karta' || v === 'karta_otkazma') return "Karta o'tkazma";
+      if (v === 'qr' || v === 'qr_otkazma') return "QR o'tkazma";
+      if (v === 'qarzga') return 'Qarzga';
+      return raw;
+    };
 
     for (let m = 0; m < 12; m++) {
       monthlyData.push({
         month: m + 1,
         monthName: MONTH_NAMES[m],
-        onCredit: { itemsSummary: '', totalQuantity: 0, totalSum: 0 },
-        paid: { itemsSummary: '', totalQuantity: 0, totalSum: 0 },
+        onCredit: { itemsSummary: '', totalQuantity: 0, totalSum: 0, items: [] },
+        paid: { itemsSummary: '', totalQuantity: 0, totalSum: 0, items: [] },
         debtPaymentSum: 0,
+        debtPayments: [],
       });
     }
 
@@ -1217,6 +1237,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       return true;
     };
 
+    let detailSeq = 0;
     const clientPlans = internalPlansByClientMap.get(client.id) || [];
     clientPlans.forEach((plan) => {
       const actions =
@@ -1225,6 +1246,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           : [
               {
                 timestamp: plan.completedAt || plan.createdAt,
+                author: plan.lastExecutedBy || plan.agentUsername,
+                reportNote: plan.reportNote,
                 productsDelivered: plan.productsDelivered,
                 deliveryPayment: plan.deliveryPayment,
                 financialAction: plan.financialAction,
@@ -1238,25 +1261,126 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         const mIdx = parseInt(timeStr.slice(5, 7), 10) - 1;
         if (mIdx < 0 || mIdx > 11) return;
 
+        const actAuthor = (act as any).author || plan.lastExecutedBy || plan.agentUsername || 'adminc';
+        const actNote = (act as any).reportNote || plan.reportNote || '';
+
         // 1. Mahsulot berish (qarzga yoki qarzsiz)
         if (act.productsDelivered && act.productsDelivered.length > 0) {
-          const payType = act.deliveryPayment?.paymentType || 'qarzga';
-          const isCredit = payType === 'qarzga';
-          const targetObj = isCredit ? monthlyData[mIdx].onCredit : monthlyData[mIdx].paid;
+          const dp = act.deliveryPayment;
+          const payType = dp?.paymentType || 'qarzga';
+          const debtAmt = dp?.debtAmount || 0;
+          const paidAmt = dp?.paidAmount || 0;
+          const rawProductsSum = act.productsDelivered.reduce(
+            (s, p) => s + (p.totalPrice || (p.quantity || 0) * (p.unitPrice || 0)),
+            0
+          );
+          const dpTotal = dp?.totalAmount || rawProductsSum;
 
-          act.productsDelivered.forEach((p) => {
-            const qty = p.quantity || 0;
-            const sum = p.totalPrice || qty * (p.unitPrice || 0);
-            targetObj.totalQuantity += qty;
-            targetObj.totalSum += sum;
+          const isPureCredit = payType === 'qarzga' || (debtAmt > 0 && paidAmt <= 0);
+          const isPartialMixed = !isPureCredit && debtAmt > 0 && paidAmt > 0 && dpTotal > 0;
 
-            const pDesc = `${p.name} (${qty} ${p.unit})`;
-            if (!targetObj.itemsSummary.includes(p.name)) {
-              targetObj.itemsSummary = targetObj.itemsSummary
-                ? `${targetObj.itemsSummary}, ${pDesc}`
-                : pDesc;
-            }
-          });
+          if (isPartialMixed) {
+            const paidRatio = Math.min(paidAmt, dpTotal) / dpTotal;
+            const creditRatio = Math.max(0, 1 - paidRatio);
+
+            act.productsDelivered.forEach((p) => {
+              const qty = p.quantity || 0;
+              const sum = p.totalPrice || qty * (p.unitPrice || 0);
+              const u = (p.unit || 'dona').toLowerCase() === 'birlik' ? 'dona' : p.unit || 'dona';
+              const unitPrice = p.unitPrice || (qty > 0 ? sum / qty : 0);
+
+              const paidQty = round2(qty * paidRatio);
+              const paidSum = round2(sum * paidRatio);
+              const creditQty = round2(qty * creditRatio);
+              const creditSum = round2(sum * creditRatio);
+
+              if (paidSum > 0 || paidQty > 0) {
+                const targetPaid = monthlyData[mIdx].paid;
+                targetPaid.totalQuantity += paidQty;
+                targetPaid.totalSum += paidSum;
+                const pDesc = `${p.name} (${paidQty} ${u})`;
+                if (!targetPaid.itemsSummary.includes(p.name)) {
+                  targetPaid.itemsSummary = targetPaid.itemsSummary
+                    ? `${targetPaid.itemsSummary}, ${pDesc}`
+                    : pDesc;
+                }
+                detailSeq += 1;
+                targetPaid.items!.push({
+                  id: `${plan.id}_b3paid_${detailSeq}`,
+                  timestamp: timeStr,
+                  name: p.name,
+                  quantity: paidQty,
+                  unit: u,
+                  unitPrice: round2(unitPrice),
+                  totalPrice: paidSum,
+                  author: actAuthor,
+                  paymentLabel: `${dp?.paymentLabel || formatMethodLabel(payType)} (qisman to'langan)`,
+                  note: actNote,
+                });
+              }
+
+              if (creditSum > 0 || creditQty > 0) {
+                const targetCredit = monthlyData[mIdx].onCredit;
+                targetCredit.totalQuantity += creditQty;
+                targetCredit.totalSum += creditSum;
+                const cDesc = `${p.name} (${creditQty} ${u})`;
+                if (!targetCredit.itemsSummary.includes(p.name)) {
+                  targetCredit.itemsSummary = targetCredit.itemsSummary
+                    ? `${targetCredit.itemsSummary}, ${cDesc}`
+                    : cDesc;
+                }
+                detailSeq += 1;
+                targetCredit.items!.push({
+                  id: `${plan.id}_b3cred_${detailSeq}`,
+                  timestamp: timeStr,
+                  name: p.name,
+                  quantity: creditQty,
+                  unit: u,
+                  unitPrice: round2(unitPrice),
+                  totalPrice: creditSum,
+                  author: actAuthor,
+                  paymentLabel: 'Qarzga (qolgan qismi)',
+                  note: actNote,
+                });
+              }
+            });
+          } else {
+            const isCredit = isPureCredit;
+            const targetObj = isCredit ? monthlyData[mIdx].onCredit : monthlyData[mIdx].paid;
+            const payLabel = isCredit
+              ? 'Qarzga'
+              : dp?.paymentLabel || formatMethodLabel(payType);
+
+            act.productsDelivered.forEach((p) => {
+              const qty = p.quantity || 0;
+              const sum = p.totalPrice || qty * (p.unitPrice || 0);
+              const u = (p.unit || 'dona').toLowerCase() === 'birlik' ? 'dona' : p.unit || 'dona';
+              const unitPrice = p.unitPrice || (qty > 0 ? sum / qty : 0);
+
+              targetObj.totalQuantity += qty;
+              targetObj.totalSum += sum;
+
+              const pDesc = `${p.name} (${qty} ${u})`;
+              if (!targetObj.itemsSummary.includes(p.name)) {
+                targetObj.itemsSummary = targetObj.itemsSummary
+                  ? `${targetObj.itemsSummary}, ${pDesc}`
+                  : pDesc;
+              }
+              detailSeq += 1;
+              targetObj.items!.push({
+                id: `${plan.id}_b3prod_${detailSeq}`,
+                timestamp: timeStr,
+                name: p.name,
+                quantity: qty,
+                unit: u,
+                unitPrice: round2(unitPrice),
+                totalPrice: round2(sum),
+                author: actAuthor,
+                paymentLabel: payLabel,
+                note: actNote,
+              });
+            });
+          }
         }
 
         // 2. Eski qarzdorlikni yopish uchun shunchaki to'lov (Section 2: financialAction)
@@ -1264,6 +1388,19 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           monthlyData[mIdx].debtPaymentSum = round2(
             (monthlyData[mIdx].debtPaymentSum || 0) + act.financialAction.amount
           );
+          detailSeq += 1;
+          monthlyData[mIdx].debtPayments!.push({
+            id: `${plan.id}_b3fin_${detailSeq}`,
+            timestamp: timeStr,
+            usdAmount: round2(act.financialAction.amount),
+            uzsAmount: act.financialAction.amountUzs,
+            exchangeRate: act.financialAction.exchangeRate,
+            paymentMethod:
+              act.financialAction.methodLabel || formatMethodLabel(act.financialAction.method),
+            paymentSplits: act.financialAction.splits,
+            author: actAuthor,
+            note: act.financialAction.note || actNote,
+          });
         }
 
         // 3. Mahsulot to'lovidan ortiqcha to'langan summa (eski qarzni yopishga ketgan qism)
@@ -1280,6 +1417,17 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             monthlyData[mIdx].debtPaymentSum = round2(
               (monthlyData[mIdx].debtPaymentSum || 0) + overpaid
             );
+            detailSeq += 1;
+            monthlyData[mIdx].debtPayments!.push({
+              id: `${plan.id}_b3over_${detailSeq}`,
+              timestamp: timeStr,
+              usdAmount: round2(overpaid),
+              paymentMethod:
+                act.deliveryPayment.paymentLabel || formatMethodLabel(act.deliveryPayment.paymentType),
+              paymentSplits: act.deliveryPayment.splits,
+              author: actAuthor,
+              note: "Mahsulot to'lovidan ortiqcha (eski qarzga)",
+            });
           }
         }
       });
@@ -1329,6 +1477,17 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           monthlyData[mIdx].debtPaymentSum = round2(
             (monthlyData[mIdx].debtPaymentSum || 0) + paidUsd
           );
+          detailSeq += 1;
+          monthlyData[mIdx].debtPayments!.push({
+            id: `${logId || `b3clog_${detailSeq}`}`,
+            timestamp: logTimeStr,
+            usdAmount: round2(paidUsd),
+            uzsAmount: l.amountUzs,
+            exchangeRate: l.exchangeRate,
+            paymentMethod: l.paymentMethodLabel || 'Naqd / Boshqa',
+            author: l.author || 'adminc',
+            note: l.details || l.title,
+          });
         }
       });
     }
@@ -1348,20 +1507,46 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             client.products.forEach((p) => {
               const qty = p.quantity || 0;
               const sum = p.totalPrice || qty * (p.unitPrice || 0);
+              const u = (p.unit || 'dona').toLowerCase() === 'birlik' ? 'dona' : p.unit || 'dona';
+              const unitPrice = p.unitPrice || (qty > 0 ? sum / qty : 0);
+
               targetObj.totalQuantity += qty;
               targetObj.totalSum += sum;
 
-              const pDesc = `${p.name} (${qty} ${p.unit})`;
+              const pDesc = `${p.name} (${qty} ${u})`;
               if (!targetObj.itemsSummary.includes(p.name)) {
                 targetObj.itemsSummary = targetObj.itemsSummary
                   ? `${targetObj.itemsSummary}, ${pDesc}`
                   : pDesc;
               }
+              detailSeq += 1;
+              targetObj.items!.push({
+                id: `${client.id}_b3legacy_${detailSeq}`,
+                timestamp: baseDate,
+                name: p.name,
+                quantity: qty,
+                unit: u,
+                unitPrice: round2(unitPrice),
+                totalPrice: round2(sum),
+                author: client.createdBy || 'adminc',
+                paymentLabel: isCredit ? 'Qarzga' : 'Qarzsiz',
+              });
             });
           }
         }
       }
     }
+
+    monthlyData.forEach((m) => {
+      m.onCredit.totalQuantity = round2(m.onCredit.totalQuantity);
+      m.onCredit.totalSum = round2(m.onCredit.totalSum);
+      m.paid.totalQuantity = round2(m.paid.totalQuantity);
+      m.paid.totalSum = round2(m.paid.totalSum);
+      m.debtPaymentSum = round2(m.debtPaymentSum || 0);
+      m.onCredit.items?.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+      m.paid.items?.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+      m.debtPayments?.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    });
 
     return monthlyData;
   };
@@ -2264,12 +2449,18 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         const exportList: ActionExportItem[] = consolidatedActionItems.map((g, idx) => ({
           id: `cons_${idx}`,
           timestamp: g.lastTimestamp,
-          agentUsername: g.agents.join(', '),
+          agentUsername: g.agents.map(getAgentDisplayName).join(', '),
           clientName: g.clientName,
           clientPhone: g.clientPhone,
           clientLocation: g.clientLocation,
           actionDone: g.actionSummaryLabel,
           actionCount: g.totalActionsCount,
+          actionTypeCounts: {
+            total: g.totalActionsCount,
+            visit: g.visitCount,
+            call: g.callCount,
+            both: g.callAndVisitCount,
+          },
           receiptNaqd: g.receiptNaqd,
           receiptKarta: g.receiptKarta,
           receiptBank: g.receiptBank,
@@ -2282,17 +2473,29 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           returnedProductsDesc: g.returnedProductsDesc,
           returnedCount: g.returnedCount,
           note: g.notes.join('; ') || '-',
+          rawItems: g.rawItems.map((ri) => ({
+            ...ri,
+            agentUsername:
+              ri.agents && ri.agents.length > 0
+                ? ri.agents.map(getAgentDisplayName).join(', ')
+                : getAgentDisplayName(ri.agentUsername),
+          })),
         }));
         await exportAgentActionsToExcel(
           exportList,
           dateTitle,
           actionLabel,
-          true,
-          filteredActionItems.length
+          true
         );
       } else {
         await exportAgentActionsToExcel(
-          filteredActionItems,
+          filteredActionItems.map((ri) => ({
+            ...ri,
+            agentUsername:
+              ri.agents && ri.agents.length > 0
+                ? ri.agents.map(getAgentDisplayName).join(', ')
+                : getAgentDisplayName(ri.agentUsername),
+          })),
           dateTitle,
           actionLabel,
           false
@@ -4504,22 +4707,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
-                <div className="text-[10px] text-neutral-300 uppercase font-semibold">Turlar</div>
-                <div className="text-sm sm:text-base font-bold font-mono text-white">
-                  {stockStats.totalProducts} xil
-                </div>
-              </div>
-
-              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
-                <div className="text-[10px] text-neutral-300 uppercase font-semibold">
-                  {block1SnapshotDate ? `${block1SnapshotDate} dagi qoldiq` : 'Joriy qoldiq'}
-                </div>
-                <div className="text-sm sm:text-base font-bold font-mono text-emerald-300">
-                  {formatNumber(stockStats.totalPieces)} dona
-                </div>
-              </div>
-
               <button
                 type="button"
                 onClick={() => setShowBlock1Prices((prev) => !prev)}
@@ -4653,7 +4840,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                       <th className="py-3 px-3 w-10 text-center">#</th>
                       <th className="py-3 px-3">Mahsulot nomi</th>
                       <th className="py-3 px-3">Brendi</th>
-                      <th className="py-3 px-3 text-center">O'lchamlari</th>
                       <th className="py-3 px-3.5 text-right font-bold text-emerald-950">
                         {block1SnapshotDate
                           ? `${block1SnapshotDate} sanadagi qoldiq`
@@ -4696,22 +4882,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                             {p.mark1 ? <span className="ml-1 text-[11px] font-semibold text-rose-700">[{p.mark1}]</span> : null}
                           </td>
                           <td className="py-3 px-3 font-semibold text-neutral-700">{p.brand}</td>
-                          <td className="py-3 px-3 text-center text-[11px]">
-                            {p.packageUnitName && (p.piecesPerPackage || 1) > 1 ? (
-                              <div>
-                                <span className="font-semibold text-neutral-800">
-                                  1 {p.packageUnitName} = {p.piecesPerPackage} dona
-                                </span>
-                                <div className="text-[10px] text-neutral-500">
-                                  (1 dona = {p.volumePerPiece} {p.baseUnit})
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="text-neutral-700">
-                                1 {p.pieceUnitName || 'dona'} = {p.volumePerPiece} {p.baseUnit}
-                              </span>
-                            )}
-                          </td>
 
                           {/* Ombordagi qoldiq - barcha o'lchamlarda (korobka, dona, litr/kg) */}
                           <td className="py-3 px-3.5 text-right font-mono">
@@ -5368,13 +5538,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                             Qarzga mahsulot
                           </th>
                           <th className="py-1.5 px-2 text-right border-l border-rose-100 text-emerald-900 bg-emerald-50 min-w-[145px]">
-                            Mahsulot + To'lov
+                            To&apos;lov
                           </th>
                         </React.Fragment>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-neutral-150">
+                  <tbody className="divide-y divide-black">
                     {visibleBlock2Clients.map((item, index) => {
                       const globalIndex =
                         block2PageSize === 'all' ? index : (safeBlock2Page - 1) * block2PageSize + index;
@@ -5382,25 +5552,25 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                       const location = [c.region, c.district].filter(Boolean).join(', ') || c.address || '-';
                       const isOdd = index % 2 === 1;
                       const stickyRowBg = isOdd ? 'bg-neutral-50' : 'bg-white';
-                      const stickyDebtBg = isOdd ? 'bg-rose-50' : 'bg-rose-50';
+                      const stickyDebtBg = 'bg-rose-50';
 
                       return (
-                        <tr key={c.id} className={isOdd ? 'bg-neutral-50/70' : 'bg-white'}>
+                        <tr
+                          key={c.id}
+                          className={`${isOdd ? 'bg-neutral-50/70' : 'bg-white'} border-b border-black`}
+                        >
                           <td
-                            className={`py-2.5 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center font-mono text-neutral-400 border-r border-neutral-200 sticky left-0 z-10 ${stickyRowBg}`}
+                            className={`py-2.5 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center font-mono text-neutral-400 border-r border-neutral-200 border-b border-black sticky left-0 z-10 ${stickyRowBg}`}
                           >
                             {globalIndex + 1}
                           </td>
                           <td
-                            className={`py-2.5 px-3 w-[140px] min-w-[140px] max-w-[140px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] font-bold text-neutral-900 border-r border-neutral-200 sticky left-[38px] z-10 overflow-hidden ${stickyRowBg}`}
+                            className={`py-2.5 px-3 w-[140px] min-w-[140px] max-w-[140px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] font-bold text-neutral-900 border-r border-neutral-200 border-b border-black sticky left-[38px] z-10 overflow-hidden ${stickyRowBg}`}
                           >
                             <div className="truncate" title={c.name}>{c.name}</div>
-                            <div className="text-[10px] font-mono text-neutral-400 font-normal truncate">
-                              Kiritgan: {c.createdBy || 'adminc'}
-                            </div>
                           </td>
                           <td
-                            className={`py-2.5 px-3 w-[100px] min-w-[100px] max-w-[100px] sm:w-[130px] sm:min-w-[130px] sm:max-w-[130px] text-right font-mono font-bold border-r-2 border-rose-200 sticky left-[178px] sm:left-[233px] z-10 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] ${stickyDebtBg}`}
+                            className={`py-2.5 px-3 w-[100px] min-w-[100px] max-w-[100px] sm:w-[130px] sm:min-w-[130px] sm:max-w-[130px] text-right font-mono font-bold border-r-2 border-rose-200 border-b border-black sticky left-[178px] sm:left-[233px] z-10 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] ${stickyDebtBg}`}
                           >
                             {item.currentDebt > 0 ? (
                               <span className="text-rose-700 font-extrabold">{formatMoney(item.currentDebt)}</span>
@@ -5408,44 +5578,36 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                               <span className="text-neutral-400">-</span>
                             )}
                           </td>
-                          <td className="py-2.5 px-3 font-mono text-neutral-600">{c.phone}</td>
-                          <td className="py-2.5 px-3 text-neutral-700 truncate max-w-[140px]">{location}</td>
-                          <td className="py-2.5 px-3.5 text-right font-mono font-bold bg-emerald-50/40">
+                          <td className="py-2.5 px-3 font-mono text-neutral-600 border-b border-black">{c.phone}</td>
+                          <td className="py-2.5 px-3 text-neutral-700 truncate max-w-[140px] border-b border-black">{location}</td>
+                          <td className="py-2.5 px-3.5 text-right font-mono font-bold bg-emerald-50/40 border-b border-black">
                             {item.currentAdvance > 0 ? (
                               <span className="text-emerald-700 font-extrabold">{formatMoney(item.currentAdvance)}</span>
                             ) : '-'}
                           </td>
                           {item.months.map((m) => {
-                            const hasCredit = m.creditProductSum > 0 || m.creditProductQty > 0;
+                            const hasCredit = m.creditProductSum > 0;
                             const hasPayment =
                               m.totalPaymentCombined > 0 ||
                               (m.paymentDetails && m.paymentDetails.length > 0);
-                            const payCount = m.paymentDetails?.length || 0;
 
                             return (
                               <React.Fragment key={m.month}>
                                 <td
-                                  className={`py-2 px-2 text-right font-mono text-[11px] border-l-2 border-neutral-200 align-top ${
+                                  className={`py-2 px-2 text-right font-mono text-[11px] border-l-2 border-neutral-200 border-b border-black align-middle ${
                                     selectedClientMonth === m.month ? 'bg-rose-50/70' : ''
                                   }`}
                                 >
                                   {hasCredit ? (
-                                    <div>
-                                      <div className="text-rose-700 font-extrabold">
-                                        {formatMoney(m.creditProductSum)}
-                                      </div>
-                                      {m.creditProductQty > 0 && (
-                                        <div className="text-[10px] font-sans font-semibold text-neutral-500">
-                                          {formatNumber(m.creditProductQty)} dona
-                                        </div>
-                                      )}
-                                    </div>
+                                    <span className="text-rose-700 font-extrabold">
+                                      {formatMoney(m.creditProductSum)}
+                                    </span>
                                   ) : (
                                     <span className="text-neutral-300">-</span>
                                   )}
                                 </td>
                                 <td
-                                  className={`py-2 px-2 text-right font-mono text-[11px] border-l border-neutral-150 align-top ${
+                                  className={`py-2 px-2 text-right font-mono text-[11px] border-l border-neutral-150 border-b border-black align-middle ${
                                     selectedClientMonth === m.month ? 'bg-emerald-50/70' : ''
                                   }`}
                                 >
@@ -5458,33 +5620,14 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                           monthNumber: m.month,
                                           monthName: m.monthName,
                                           months: item.months,
-                                          viewAllYear: false,
                                         })
                                       }
                                       className="w-full text-right group rounded-lg px-1.5 py-0.5 hover:bg-emerald-100/80 transition cursor-pointer"
                                       title="Qaysi kunlari to'lov qilinganini batafsil ko'rish uchun bosing"
                                     >
-                                      <div className="text-emerald-700 font-extrabold group-hover:underline decoration-emerald-500 underline-offset-2 flex items-center justify-end gap-1">
-                                        <span>{formatMoney(m.totalPaymentCombined)}</span>
-                                      </div>
-                                      <div className="text-[9.5px] font-sans text-neutral-600 space-y-0.2 mt-0.5">
-                                        {(m.paidProductSum > 0 || m.paidProductQty > 0) && (
-                                          <div className="text-emerald-800 font-semibold">
-                                            Mahsulot: {formatNumber(m.paidProductQty)} dona ({formatMoney(m.paidProductSum)})
-                                          </div>
-                                        )}
-                                        {m.plainPaymentSum > 0 && (
-                                          <div className="text-blue-700 font-semibold">
-                                            To'lov: {formatMoney(m.plainPaymentSum)}
-                                          </div>
-                                        )}
-                                        {payCount > 0 && (
-                                          <div className="inline-flex items-center gap-0.5 text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.2 rounded mt-0.5">
-                                            <Calendar className="w-2.5 h-2.5" />
-                                            <span>{payCount} ta kun/to'lov</span>
-                                          </div>
-                                        )}
-                                      </div>
+                                      <span className="text-emerald-700 font-extrabold group-hover:underline decoration-emerald-500 underline-offset-2">
+                                        {formatMoney(m.totalPaymentCombined)}
+                                      </span>
                                     </button>
                                   ) : (
                                     <span className="text-neutral-300">-</span>
@@ -5520,26 +5663,12 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         <React.Fragment key={mt.month}>
                           <td className="py-2.5 px-2 text-right font-mono text-[11px] border-l-2 border-rose-300 text-rose-900 bg-rose-100">
                             {mt.creditProductSum > 0 ? (
-                              <div>
-                                <div>{formatMoney(mt.creditProductSum)}</div>
-                                {mt.creditProductQty > 0 && (
-                                  <div className="text-[9.5px] font-sans font-semibold text-rose-700">
-                                    {formatNumber(mt.creditProductQty)} dona
-                                  </div>
-                                )}
-                              </div>
+                              <span>{formatMoney(mt.creditProductSum)}</span>
                             ) : '-'}
                           </td>
                           <td className="py-2.5 px-2 text-right font-mono text-[11px] border-l border-rose-200 text-emerald-900 bg-emerald-100">
                             {mt.totalPaymentCombined > 0 ? (
-                              <div>
-                                <div>{formatMoney(mt.totalPaymentCombined)}</div>
-                                <div className="text-[9px] font-sans font-semibold text-emerald-800">
-                                  {mt.paidProductSum > 0 ? `M: ${formatMoney(mt.paidProductSum)}` : ''}
-                                  {mt.paidProductSum > 0 && mt.plainPaymentSum > 0 ? ' • ' : ''}
-                                  {mt.plainPaymentSum > 0 ? `T: ${formatMoney(mt.plainPaymentSum)}` : ''}
-                                </div>
-                              </div>
+                              <span>{formatMoney(mt.totalPaymentCombined)}</span>
                             ) : '-'}
                           </td>
                         </React.Fragment>
@@ -5646,183 +5775,221 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
           <div>
             <StickyTableWrapper>
-              <table className="w-full text-left text-xs whitespace-nowrap">
+              <table className="w-full text-left text-xs whitespace-nowrap border-collapse">
                 <thead className="bg-rose-50 text-neutral-800 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20 border-b border-rose-200">
                   <tr>
-                  <th rowSpan={2} className="py-3 px-3 w-10 text-center border-b border-rose-200">#</th>
-                  <th rowSpan={2} className="py-3 px-3.5 min-w-[170px] border-b border-rose-200">Mijoz nomi</th>
-                  <th rowSpan={2} className="py-3 px-3 min-w-[110px] border-b border-rose-200">Telefon</th>
-                  <th rowSpan={2} className="py-3 px-3 min-w-[130px] border-b border-rose-200">Hudud</th>
-                  <th rowSpan={2} className="py-3 px-3 text-right bg-rose-100/90 text-rose-950 min-w-[130px] border-b border-rose-200">Jami qarzga</th>
-                  <th rowSpan={2} className="py-3 px-3 text-right bg-emerald-100/90 text-emerald-950 min-w-[155px] border-b border-rose-200">
-                    <div>Jami qarzsiz</div>
-                    <div className="text-[9px] font-semibold text-blue-800 normal-case tracking-normal">
-                      + Eski qarz to'lovi
-                    </div>
-                  </th>
-                  {MONTH_NAMES.map((name) => (
-                    <th key={name} colSpan={2} className="py-2 px-2.5 text-center border-l-2 border-b border-rose-200/90 bg-rose-100/60 text-neutral-900 font-bold">
-                      {name} ({delivYear})
+                    <th
+                      rowSpan={2}
+                      className="py-3 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center border-b border-r border-rose-200 bg-rose-50 sticky left-0 z-30"
+                    >
+                      #
                     </th>
-                  ))}
-                </tr>
-                <tr className="bg-rose-50/70 text-[10px] text-neutral-600 font-bold">
-                  {MONTH_NAMES.map((name) => (
-                    <React.Fragment key={name}>
-                      <th className="py-1 px-2 text-center border-l-2 border-rose-200/90 text-rose-800 bg-rose-50/90 min-w-[135px]">Qarzga berilgan</th>
-                      <th className="py-1 px-2 text-center border-l border-rose-100 text-emerald-800 bg-emerald-50/60 min-w-[160px]">
-                        <div>Qarzsiz berilgan</div>
-                        <div className="text-[9px] font-semibold text-blue-700 normal-case">
-                          + Eski qarz to'lovi
-                        </div>
+                    <th
+                      rowSpan={2}
+                      className="py-3 px-3 w-[165px] min-w-[165px] max-w-[165px] sm:w-[215px] sm:min-w-[215px] sm:max-w-[215px] border-b border-r-2 border-rose-200 bg-rose-50 sticky left-[38px] z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                    >
+                      Mijoz nomi
+                    </th>
+                    <th rowSpan={2} className="py-3 px-3 text-right bg-rose-100 text-rose-950 min-w-[125px] border-b border-rose-200">
+                      Jami qarzga
+                    </th>
+                    <th rowSpan={2} className="py-3 px-3 text-right bg-emerald-100 text-emerald-950 min-w-[125px] border-b border-rose-200">
+                      Jami qarzsiz
+                    </th>
+                    <th rowSpan={2} className="py-3 px-3 text-right bg-blue-100 text-blue-950 min-w-[130px] border-b border-rose-200">
+                      Jami eski qarzga
+                    </th>
+                    {MONTH_NAMES.map((name) => (
+                      <th key={name} colSpan={3} className="py-2 px-2.5 text-center border-l-2 border-b border-rose-200 bg-rose-100 text-neutral-900 font-bold">
+                        {name} ({delivYear})
                       </th>
-                    </React.Fragment>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-150">
-                {visibleBlock3Clients.map((item, index) => {
-                  const globalIndex =
-                    block3PageSize === 'all' ? index : (safeBlock3Page - 1) * block3PageSize + index;
-                  const c = item.client;
-                  const location = [c.region, c.district].filter(Boolean).join(', ') || c.address || '-';
-                  const itemDebtPay = item.totalDebtPaymentSum || 0;
-                  return (
-                    <tr key={c.id} className={index % 2 === 1 ? 'bg-neutral-50/40' : 'bg-white'}>
-                      <td className="py-2.5 px-3 text-center font-mono text-neutral-400">{globalIndex + 1}</td>
-                      <td className="py-2.5 px-3.5 font-bold text-neutral-900">{c.name}</td>
-                      <td className="py-2.5 px-3 font-mono text-neutral-600">{c.phone}</td>
-                      <td className="py-2.5 px-3 text-neutral-700 truncate max-w-[130px]">{location}</td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold bg-rose-50/40 align-top">
-                        {item.totalDeliveredCreditSum > 0 ? (
-                          <span className="text-rose-700 font-extrabold">{formatMoney(item.totalDeliveredCreditSum)}</span>
-                        ) : '-'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold bg-emerald-50/40 align-top">
-                        {item.totalDeliveredPaidSum > 0 || itemDebtPay > 0 ? (
-                          <div className="space-y-1">
-                            {item.totalDeliveredPaidSum > 0 && (
-                              <div className="text-emerald-700 font-extrabold">
-                                {formatMoney(item.totalDeliveredPaidSum)}
-                              </div>
-                            )}
-                            {itemDebtPay > 0 && (
-                              <div
-                                className={`text-[10px] font-bold text-blue-700 ${
-                                  item.totalDeliveredPaidSum > 0 ? 'pt-1 border-t border-dashed border-emerald-200' : ''
-                                }`}
-                                title="Eski qarzdorlikni yopish uchun to'langan summa"
-                              >
-                                <span className="font-sans font-semibold text-blue-600 mr-1">Eski qarz:</span>
-                                <span className="font-mono font-extrabold">{formatMoney(itemDebtPay)}</span>
-                              </div>
-                            )}
-                          </div>
-                        ) : '-'}
-                      </td>
-                      {item.months.map((m) => {
-                        const hasPaidProduct = m.paid.totalSum > 0 || m.paid.totalQuantity > 0;
-                        const mDebtPay = m.debtPaymentSum || 0;
-                        return (
-                          <React.Fragment key={m.month}>
-                            <td className="py-2.5 px-2 border-l-2 border-neutral-200 max-w-[165px] text-left align-top">
-                              {m.onCredit.totalSum > 0 || m.onCredit.totalQuantity > 0 ? (
-                                <div>
-                                  <div className="font-semibold text-[11px] text-neutral-900 truncate" title={m.onCredit.itemsSummary}>
-                                    {m.onCredit.itemsSummary}
-                                  </div>
-                                  <div className="font-mono font-extrabold text-[11px] text-rose-700 text-right">
-                                    {formatMoney(m.onCredit.totalSum)}
-                                  </div>
-                                </div>
-                              ) : '-'}
-                            </td>
-                            <td className="py-2.5 px-2 border-l border-neutral-150 max-w-[175px] text-left align-top">
-                              {hasPaidProduct || mDebtPay > 0 ? (
-                                <div className="space-y-1">
-                                  {hasPaidProduct && (
-                                    <div>
-                                      <div className="font-semibold text-[11px] text-neutral-900 truncate" title={m.paid.itemsSummary}>
-                                        {m.paid.itemsSummary}
-                                      </div>
-                                      <div className="font-mono font-extrabold text-[11px] text-emerald-700 text-right">
-                                        {formatMoney(m.paid.totalSum)}
-                                      </div>
-                                    </div>
-                                  )}
-                                  {mDebtPay > 0 && (
-                                    <div
-                                      className={`flex items-center justify-between gap-1.5 rounded-md bg-blue-50/80 border border-blue-200/70 px-1.5 py-0.5 ${
-                                        hasPaidProduct ? 'mt-1' : ''
-                                      }`}
-                                      title="Mahsulotga emas, eski qarzdorlikni yopish uchun to'langan summa"
-                                    >
-                                      <span className="text-[10px] font-semibold text-blue-700 shrink-0">
-                                        Eski qarzga:
-                                      </span>
-                                      <span className="font-mono font-extrabold text-[11px] text-blue-800">
-                                        {formatMoney(mDebtPay)}
-                                      </span>
-                                    </div>
-                                  )}
-                                </div>
-                              ) : '-'}
-                            </td>
-                          </React.Fragment>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot className="bg-rose-50/95 border-t-2 border-rose-200 font-bold sticky bottom-0 z-10">
-                <tr>
-                  <td colSpan={4} className="py-2.5 px-3.5 text-right text-neutral-900 uppercase tracking-wider text-[11px]">
-                    JAMI:
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono font-extrabold text-rose-800 bg-rose-100/70 align-top">
-                    {delivStats.grandCreditSum > 0 ? formatMoney(delivStats.grandCreditSum) : '-'}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono font-extrabold bg-emerald-100/70 align-top">
-                    <div className="space-y-1">
-                      <div className="text-emerald-800">
-                        {delivStats.grandPaidSum > 0 ? formatMoney(delivStats.grandPaidSum) : '-'}
-                      </div>
-                      {delivStats.grandDebtPaymentSum > 0 && (
-                        <div className="text-[10px] text-blue-800 pt-1 border-t border-dashed border-emerald-300">
-                          <span className="font-sans font-semibold mr-1">Eski qarz:</span>
-                          {formatMoney(delivStats.grandDebtPaymentSum)}
-                        </div>
-                      )}
-                    </div>
-                  </td>
-                  {MONTH_NAMES.map((name, mIdx) => {
-                    const mCredit = delivStats.monthlyCreditSums[mIdx];
-                    const mPaid = delivStats.monthlyPaidSums[mIdx];
-                    const mDebtPay = delivStats.monthlyDebtPaymentSums[mIdx];
-                    return (
+                    ))}
+                  </tr>
+                  <tr className="bg-rose-50 text-[10px] text-neutral-600 font-bold">
+                    {MONTH_NAMES.map((name) => (
                       <React.Fragment key={name}>
-                        <td className="py-2.5 px-2 text-right font-mono font-extrabold text-rose-800 border-l-2 border-rose-200/90 align-top">
-                          {mCredit > 0 ? formatMoney(mCredit) : '-'}
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono font-extrabold border-l border-rose-100 align-top">
-                          {mPaid > 0 || mDebtPay > 0 ? (
-                            <div className="space-y-1">
-                              {mPaid > 0 && <div className="text-emerald-800">{formatMoney(mPaid)}</div>}
-                              {mDebtPay > 0 && (
-                                <div className="text-[10px] text-blue-800 bg-blue-50/90 border border-blue-200/80 rounded px-1.5 py-0.5 flex items-center justify-between gap-1">
-                                  <span className="font-sans font-semibold">Eski qarzga:</span>
-                                  <span>{formatMoney(mDebtPay)}</span>
-                                </div>
-                              )}
-                            </div>
-                          ) : '-'}
-                        </td>
+                        <th className="py-1.5 px-2 text-right border-l-2 border-rose-200 text-rose-800 bg-rose-50 min-w-[110px]">
+                          Qarzga berilgan
+                        </th>
+                        <th className="py-1.5 px-2 text-right border-l border-rose-100 text-emerald-800 bg-emerald-50 min-w-[110px]">
+                          Qarzsiz berilgan
+                        </th>
+                        <th className="py-1.5 px-2 text-right border-l border-rose-100 text-blue-800 bg-blue-50 min-w-[110px]">
+                          Eski qarzga
+                        </th>
                       </React.Fragment>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black">
+                  {visibleBlock3Clients.map((item, index) => {
+                    const globalIndex =
+                      block3PageSize === 'all' ? index : (safeBlock3Page - 1) * block3PageSize + index;
+                    const c = item.client;
+                    const itemDebtPay = item.totalDebtPaymentSum || 0;
+                    const isOdd = index % 2 === 1;
+                    const stickyRowBg = isOdd ? 'bg-neutral-50' : 'bg-white';
+
+                    return (
+                      <tr
+                        key={c.id}
+                        className={`${isOdd ? 'bg-neutral-50/70' : 'bg-white'} border-b border-black`}
+                      >
+                        <td
+                          className={`py-2.5 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center font-mono text-neutral-400 border-r border-neutral-200 border-b border-black sticky left-0 z-10 ${stickyRowBg}`}
+                        >
+                          {globalIndex + 1}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 w-[165px] min-w-[165px] max-w-[165px] sm:w-[215px] sm:min-w-[215px] sm:max-w-[215px] font-bold text-neutral-900 border-r-2 border-rose-200 border-b border-black sticky left-[38px] z-10 overflow-hidden shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] ${stickyRowBg}`}
+                        >
+                          <div className="truncate" title={c.name}>{c.name}</div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold bg-rose-50/40 align-middle border-b border-black">
+                          {item.totalDeliveredCreditSum > 0 ? (
+                            <span className="text-rose-700 font-extrabold">{formatMoney(item.totalDeliveredCreditSum)}</span>
+                          ) : (
+                            <span className="text-neutral-300">-</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold bg-emerald-50/40 align-middle border-b border-black">
+                          {item.totalDeliveredPaidSum > 0 ? (
+                            <span className="text-emerald-700 font-extrabold">{formatMoney(item.totalDeliveredPaidSum)}</span>
+                          ) : (
+                            <span className="text-neutral-300">-</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold bg-blue-50/40 align-middle border-b border-black">
+                          {itemDebtPay > 0 ? (
+                            <span className="text-blue-700 font-extrabold">{formatMoney(itemDebtPay)}</span>
+                          ) : (
+                            <span className="text-neutral-300">-</span>
+                          )}
+                        </td>
+                        {item.months.map((m) => {
+                          const hasCredit = m.onCredit.totalSum > 0 || (m.onCredit.items && m.onCredit.items.length > 0);
+                          const hasPaid = m.paid.totalSum > 0 || (m.paid.items && m.paid.items.length > 0);
+                          const mDebtPay = m.debtPaymentSum || 0;
+                          const hasDebtPay = mDebtPay > 0 || (m.debtPayments && m.debtPayments.length > 0);
+
+                          return (
+                            <React.Fragment key={m.month}>
+                              <td className="py-2 px-2 border-l-2 border-neutral-200 border-b border-black text-right align-middle">
+                                {hasCredit ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedB3CellDetail({
+                                        client: c,
+                                        monthNumber: m.month,
+                                        monthName: m.monthName,
+                                        mode: 'credit',
+                                        monthData: m,
+                                      })
+                                    }
+                                    className="w-full text-right rounded-lg px-1.5 py-0.5 hover:bg-rose-100/80 transition cursor-pointer group"
+                                    title="Qarzga berilgan mahsulotlarni ko'rish uchun bosing"
+                                  >
+                                    <span className="font-mono font-extrabold text-[11px] text-rose-700 group-hover:underline decoration-rose-500 underline-offset-2">
+                                      {formatMoney(m.onCredit.totalSum)}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <span className="text-neutral-300">-</span>
+                                )}
+                              </td>
+                              <td className="py-2 px-2 border-l border-neutral-200 border-b border-black text-right align-middle">
+                                {hasPaid ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedB3CellDetail({
+                                        client: c,
+                                        monthNumber: m.month,
+                                        monthName: m.monthName,
+                                        mode: 'paid',
+                                        monthData: m,
+                                      })
+                                    }
+                                    className="w-full text-right rounded-lg px-1.5 py-0.5 hover:bg-emerald-100/80 transition cursor-pointer group"
+                                    title="Qarzsiz berilgan mahsulotlarni ko'rish uchun bosing"
+                                  >
+                                    <span className="font-mono font-extrabold text-[11px] text-emerald-700 group-hover:underline decoration-emerald-500 underline-offset-2">
+                                      {formatMoney(m.paid.totalSum)}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <span className="text-neutral-300">-</span>
+                                )}
+                              </td>
+                              <td className="py-2 px-2 border-l border-neutral-200 border-b border-black bg-blue-50/20 text-right align-middle">
+                                {hasDebtPay ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedB3CellDetail({
+                                        client: c,
+                                        monthNumber: m.month,
+                                        monthName: m.monthName,
+                                        mode: 'debt_payment',
+                                        monthData: m,
+                                      })
+                                    }
+                                    className="w-full text-right rounded-lg px-1.5 py-0.5 hover:bg-blue-100/80 transition cursor-pointer group"
+                                    title="Eski qarz uchun qilingan to'lovlarni ko'rish uchun bosing"
+                                  >
+                                    <span className="font-mono font-extrabold text-[11px] text-blue-700 group-hover:underline decoration-blue-500 underline-offset-2">
+                                      {formatMoney(mDebtPay)}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <span className="text-neutral-300">-</span>
+                                )}
+                              </td>
+                            </React.Fragment>
+                          );
+                        })}
+                      </tr>
                     );
                   })}
-                </tr>
-              </tfoot>
+                </tbody>
+                <tfoot className="bg-rose-100 border-t-2 border-rose-300 font-bold sticky bottom-0 z-20">
+                  <tr>
+                    <td
+                      colSpan={2}
+                      className="py-2.5 px-3 text-right text-rose-950 uppercase tracking-wider text-[11px] bg-rose-100 border-r-2 border-rose-300 sticky left-0 z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                    >
+                      JAMI ({delivStats.totalClients} ta mijoz):
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-extrabold text-rose-800 bg-rose-100 align-middle">
+                      {delivStats.grandCreditSum > 0 ? formatMoney(delivStats.grandCreditSum) : '-'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-extrabold text-emerald-800 bg-emerald-100 align-middle">
+                      {delivStats.grandPaidSum > 0 ? formatMoney(delivStats.grandPaidSum) : '-'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-extrabold text-blue-800 bg-blue-100 align-middle">
+                      {delivStats.grandDebtPaymentSum > 0 ? formatMoney(delivStats.grandDebtPaymentSum) : '-'}
+                    </td>
+                    {MONTH_NAMES.map((name, mIdx) => {
+                      const mCredit = delivStats.monthlyCreditSums[mIdx];
+                      const mPaid = delivStats.monthlyPaidSums[mIdx];
+                      const mDebtPay = delivStats.monthlyDebtPaymentSums[mIdx];
+                      return (
+                        <React.Fragment key={name}>
+                          <td className="py-2.5 px-2 text-right font-mono font-extrabold text-rose-800 border-l-2 border-rose-300 bg-rose-100 align-middle">
+                            {mCredit > 0 ? formatMoney(mCredit) : '-'}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono font-extrabold text-emerald-800 border-l border-rose-200 bg-emerald-100 align-middle">
+                            {mPaid > 0 ? formatMoney(mPaid) : '-'}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono font-extrabold text-blue-800 border-l border-rose-200 bg-blue-100 align-middle">
+                            {mDebtPay > 0 ? formatMoney(mDebtPay) : '-'}
+                          </td>
+                        </React.Fragment>
+                      );
+                    })}
+                  </tr>
+                </tfoot>
               </table>
             </StickyTableWrapper>
             {filteredDeliveryClients.length > 25 && (
@@ -5892,13 +6059,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
             {/* Quick KPI & Excel Export */}
             <div className="flex items-center gap-2 flex-wrap">
-              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
-                <div className="text-[10px] text-neutral-300 uppercase font-semibold">Jami amallar</div>
-                <div className="text-sm sm:text-base font-bold font-mono text-white">
-                  {actionStats.totalActions} ta
-                </div>
-              </div>
-
               {!isAgent && (
                 <>
                   <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
@@ -6406,13 +6566,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               >
                 <Activity className="w-3.5 h-3.5" />
                 <span>Barcha amallar alohida</span>
-                <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    actionViewMode === 'detailed' ? 'bg-white/20 text-white' : 'bg-neutral-200 text-neutral-800'
-                  }`}
-                >
-                  {filteredActionItems.length} ta
-                </span>
               </button>
             </div>
 
@@ -6437,13 +6590,17 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           ) : actionViewMode === 'consolidated' ? (
             /* CONSOLIDATED VIEW: Bitta mijozga belgilangan vaqt oralig'ida nechchi marta amal bajarilgani bitta qilib */
             <StickyTableWrapper>
-              <table className="w-full text-left text-xs whitespace-nowrap">
+              <table className="w-full text-left text-xs whitespace-nowrap border-collapse">
                 <thead className="bg-rose-50 text-neutral-800 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20 border-b border-rose-200">
                   <tr>
-                    <th className="py-3 px-3 w-10 text-center">#</th>
+                    <th className="py-3 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center bg-rose-50 border-r border-rose-200 sticky left-0 z-30">
+                      #
+                    </th>
+                    <th className="py-3 px-3 w-[165px] min-w-[165px] max-w-[165px] sm:w-[215px] sm:min-w-[215px] sm:max-w-[215px] bg-rose-50 border-r-2 border-rose-200 sticky left-[38px] z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]">
+                      Mijoz va Telefon
+                    </th>
                     <th className="py-3 px-3 min-w-[130px]">So'nggi amal vaqti</th>
                     <th className="py-3 px-3 min-w-[110px]">Agent(lar)</th>
-                    <th className="py-3 px-3.5 min-w-[170px]">Mijoz va Telefon</th>
                     <th className="py-3 px-3 min-w-[130px]">Hudud</th>
                     <th className="py-3 px-3 min-w-[190px] bg-rose-100/70 text-rose-950">
                       Amal turi va soni (Necha marta)
@@ -6465,24 +6622,45 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                   </tr>
                 </thead>
 
-                <tbody className="divide-y divide-neutral-150">
+                <tbody className="divide-y divide-black">
                   {consolidatedActionItems.map((item, index) => {
                     const isExpanded = expandedClientKeys.has(item.key);
+                    const isOdd = index % 2 === 1;
+                    const stickyRowBg = isExpanded ? 'bg-rose-50' : isOdd ? 'bg-neutral-50' : 'bg-white';
 
                     return (
                       <React.Fragment key={item.key}>
                         <tr
-                          className={`hover:bg-rose-50/40 transition-colors ${
-                            index % 2 === 1 ? 'bg-neutral-50/40' : 'bg-white'
-                          } ${isExpanded ? 'bg-rose-50/20' : ''}`}
+                          className={`hover:bg-rose-50/40 transition-colors border-b border-black ${
+                            isOdd ? 'bg-neutral-50/70' : 'bg-white'
+                          } ${isExpanded ? 'bg-rose-50/30' : ''}`}
                         >
                           {/* # */}
-                          <td className="py-2.5 px-3 text-center font-mono text-neutral-400">
+                          <td
+                            className={`py-2.5 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center font-mono text-neutral-400 border-r border-neutral-200 border-b border-black sticky left-0 z-10 ${stickyRowBg}`}
+                          >
                             {index + 1}
                           </td>
 
+                          {/* Mijoz va Telefon (sticky) */}
+                          <td
+                            className={`py-2.5 px-3 w-[165px] min-w-[165px] max-w-[165px] sm:w-[215px] sm:min-w-[215px] sm:max-w-[215px] border-r-2 border-rose-200 border-b border-black sticky left-[38px] z-10 overflow-hidden shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] ${stickyRowBg}`}
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-neutral-900 truncate" title={item.clientName}>
+                                {item.clientName}
+                              </span>
+                              {item.totalActionsCount > 1 && (
+                                <span className="text-[10px] font-black bg-rose-100 text-rose-900 px-1.5 py-0.2 rounded-full border border-rose-300 shrink-0">
+                                  {item.totalActionsCount}x
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono text-neutral-500 truncate">{item.clientPhone}</div>
+                          </td>
+
                           {/* So'nggi amal vaqti */}
-                          <td className="py-2.5 px-3">
+                          <td className="py-2.5 px-3 border-b border-black">
                             <div className="font-mono text-neutral-800 text-[11px] font-semibold">
                               {item.lastTimestamp ? item.lastTimestamp.replace('T', ' ').slice(0, 16) : '-'}
                             </div>
@@ -6494,7 +6672,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                           </td>
 
                           {/* Agent(lar) */}
-                          <td className="py-2.5 px-3">
+                          <td className="py-2.5 px-3 border-b border-black">
                             <div className="flex flex-wrap gap-1 max-w-[130px]">
                               {item.agents.map((ag) => (
                                 <span
@@ -6512,26 +6690,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                             )}
                           </td>
 
-                          {/* Mijoz va Telefon */}
-                          <td className="py-2.5 px-3.5">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-neutral-900">{item.clientName}</span>
-                              {item.totalActionsCount > 1 && (
-                                <span className="text-[10px] font-black bg-rose-100 text-rose-900 px-1.5 py-0.2 rounded-full border border-rose-300">
-                                  {item.totalActionsCount}x
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] font-mono text-neutral-500">{item.clientPhone}</div>
-                          </td>
-
                           {/* Hudud */}
-                          <td className="py-2.5 px-3 text-neutral-700 truncate max-w-[140px]" title={item.clientLocation}>
+                          <td className="py-2.5 px-3 text-neutral-700 truncate max-w-[140px] border-b border-black" title={item.clientLocation}>
                             {item.clientLocation}
                           </td>
 
                           {/* Amal turi va nechchi marta bajarilgani */}
-                          <td className="py-2.5 px-3">
+                          <td className="py-2.5 px-3 border-b border-black">
                             {item.totalActionsCount > 1 ? (
                               <div className="space-y-1">
                                 <div className="flex items-center gap-1.5">
@@ -6620,7 +6785,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                           </td>
 
                           {/* Tushumlar */}
-                          <td className="py-2.5 px-3.5 text-right font-mono bg-emerald-50/30">
+                          <td className="py-2.5 px-3.5 text-right font-mono bg-emerald-50/30 border-b border-black">
                             {item.totalReceipt > 0 ? (
                               <div className="space-y-0.5">
                                 <div className="font-extrabold text-emerald-800 text-xs">
@@ -6643,7 +6808,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                           </td>
 
                           {/* Berilgan mahsulotlar */}
-                          <td className="py-2.5 px-3.5 text-left bg-rose-50/20 max-w-[200px]">
+                          <td className="py-2.5 px-3.5 text-left bg-rose-50/20 max-w-[200px] border-b border-black">
                             {item.deliveredProductsDesc ? (
                               <div
                                 className="text-[11px] font-medium text-neutral-900 truncate"
@@ -6657,7 +6822,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                           </td>
 
                           {/* Qarzga berildi */}
-                          <td className="py-2.5 px-3.5 text-right font-mono font-bold">
+                          <td className="py-2.5 px-3.5 text-right font-mono font-bold border-b border-black">
                             {item.deliveredCreditSum > 0 ? (
                               <span className="text-rose-700 font-extrabold">
                                 {formatMoney(item.deliveredCreditSum)}
@@ -6668,7 +6833,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                           </td>
 
                           {/* To'langan */}
-                          <td className="py-2.5 px-3.5 text-right font-mono font-bold">
+                          <td className="py-2.5 px-3.5 text-right font-mono font-bold border-b border-black">
                             {item.deliveredPaidSum > 0 ? (
                               <span className="text-emerald-700 font-extrabold">
                                 {formatMoney(item.deliveredPaidSum)}
@@ -6679,7 +6844,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                           </td>
 
                           {/* Qaytgan mahsulotlar */}
-                          <td className="py-2.5 px-3 max-w-[160px]">
+                          <td className="py-2.5 px-3 max-w-[160px] border-b border-black">
                             {item.returnedProductsDesc ? (
                               <span
                                 className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 block truncate"
@@ -6693,7 +6858,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                           </td>
 
                           {/* Tafsilot tugmasi (Accordion toggle) */}
-                          <td className="py-2.5 px-3 text-center">
+                          <td className="py-2.5 px-3 text-center border-b border-black">
                             <button
                               type="button"
                               onClick={() => toggleClientExpand(item.key)}
@@ -6722,8 +6887,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
                         {/* Accordion Expanded Sub-Table */}
                         {isExpanded && (
-                          <tr className="bg-rose-50/30 border-y border-rose-200">
-                            <td colSpan={12} className="p-3 bg-neutral-50/80">
+                          <tr className="bg-rose-50/30 border-b border-black">
+                            <td colSpan={12} className="p-3 bg-neutral-50/80 border-b border-black">
                               <div className="rounded-xl border border-rose-200 bg-white p-3 shadow-xs space-y-2">
                                 <div className="flex items-center justify-between text-xs font-bold text-neutral-800 border-b border-neutral-200 pb-2">
                                   <span className="flex items-center gap-1.5 text-rose-900">
@@ -6739,7 +6904,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                 </div>
 
                                 <StickyTableWrapper maxHeightClassName="max-h-64">
-                                  <table className="w-full min-w-[760px] text-left text-xs">
+                                  <table className="w-full min-w-[760px] text-left text-xs border-collapse">
                                     <thead className="bg-neutral-100 text-neutral-700 text-[10px] uppercase font-bold border-b border-neutral-200 sticky top-0 z-20">
                                       <tr>
                                         <th className="py-2 px-2.5 w-8">#</th>
@@ -6754,18 +6919,18 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                         <th className="py-2 px-2.5">Hisobot izohi</th>
                                       </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-neutral-150">
+                                    <tbody className="divide-y divide-black">
                                       {item.rawItems.map((actItem, actIdx) => (
-                                        <tr key={actItem.id} className="hover:bg-neutral-50 text-[11px]">
-                                          <td className="py-2 px-2.5 text-neutral-400 font-mono">
+                                        <tr key={actItem.id} className="hover:bg-neutral-50 text-[11px] border-b border-black">
+                                          <td className="py-2 px-2.5 text-neutral-400 font-mono border-b border-black">
                                             {actIdx + 1}
                                           </td>
-                                          <td className="py-2 px-2.5 font-mono text-neutral-700">
+                                          <td className="py-2 px-2.5 font-mono text-neutral-700 border-b border-black">
                                             {actItem.timestamp
                                               ? actItem.timestamp.replace('T', ' ').slice(0, 16)
                                               : '-'}
                                           </td>
-                                          <td className="py-2 px-2.5 font-bold text-neutral-800">
+                                          <td className="py-2 px-2.5 font-bold text-neutral-800 border-b border-black">
                                             <div className="flex flex-wrap gap-1 max-w-[120px]">
                                               {actItem.agents && actItem.agents.length > 1 ? (
                                                 actItem.agents.map((ag) => (
@@ -6786,7 +6951,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                               </span>
                                             )}
                                           </td>
-                                          <td className="py-2 px-2.5 font-semibold text-neutral-800">
+                                          <td className="py-2 px-2.5 font-semibold text-neutral-800 border-b border-black">
                                             <span className="inline-block px-2 py-0.5 rounded bg-neutral-100 border border-neutral-200">
                                               {actItem.actionDone} (1 marta)
                                             </span>
@@ -6796,32 +6961,32 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                               </span>
                                             )}
                                           </td>
-                                          <td className="py-2 px-2.5 text-right font-mono font-bold text-emerald-800">
+                                          <td className="py-2 px-2.5 text-right font-mono font-bold text-emerald-800 border-b border-black">
                                             {actItem.totalReceipt > 0
                                               ? `+${formatMoney(actItem.totalReceipt)}`
                                               : '-'}
                                           </td>
                                           <td
-                                            className="py-2 px-2.5 text-neutral-700 max-w-[200px] truncate"
+                                            className="py-2 px-2.5 text-neutral-700 max-w-[200px] truncate border-b border-black"
                                             title={actItem.deliveredProductsDesc}
                                           >
                                             {actItem.deliveredProductsDesc || '-'}
                                           </td>
-                                          <td className="py-2 px-2.5 text-right font-mono text-rose-700 font-semibold">
+                                          <td className="py-2 px-2.5 text-right font-mono text-rose-700 font-semibold border-b border-black">
                                             {actItem.deliveredCreditSum > 0
                                               ? formatMoney(actItem.deliveredCreditSum)
                                               : '-'}
                                           </td>
-                                          <td className="py-2 px-2.5 text-right font-mono text-emerald-700 font-semibold">
+                                          <td className="py-2 px-2.5 text-right font-mono text-emerald-700 font-semibold border-b border-black">
                                             {actItem.deliveredPaidSum > 0
                                               ? formatMoney(actItem.deliveredPaidSum)
                                               : '-'}
                                           </td>
-                                          <td className="py-2 px-2.5 text-amber-800">
+                                          <td className="py-2 px-2.5 text-amber-800 border-b border-black">
                                             {actItem.returnedProductsDesc || '-'}
                                           </td>
                                           <td
-                                            className="py-2 px-2.5 text-neutral-600 max-w-[180px] truncate"
+                                            className="py-2 px-2.5 text-neutral-600 max-w-[180px] truncate border-b border-black"
                                             title={actItem.note}
                                           >
                                             {actItem.note || '-'}
@@ -6841,27 +7006,31 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 </tbody>
 
                 {/* Table Footer: Total Row */}
-                <tfoot className="bg-rose-50/90 border-t-2 border-rose-200 font-bold sticky bottom-0 z-10">
+                <tfoot className="bg-rose-100 border-t-2 border-rose-300 font-bold sticky bottom-0 z-20">
                   <tr>
-                    <td colSpan={6} className="py-3 px-3.5 text-right text-neutral-900 uppercase tracking-wider text-[11px]">
-                      JAMI ({consolidatedActionItems.length} ta mijoz, {filteredActionItems.length} ta amal):
+                    <td
+                      colSpan={2}
+                      className="py-3 px-3 text-right text-rose-950 uppercase tracking-wider text-[11px] bg-rose-100 border-r-2 border-rose-300 sticky left-0 z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                    >
+                      JAMI ({consolidatedActionItems.length} ta mijoz):
                     </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-emerald-950 font-extrabold bg-emerald-100/90">
+                    <td colSpan={4} className="py-3 px-3 bg-rose-100" />
+                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-emerald-950 font-extrabold bg-emerald-100">
                       +{formatMoney(actionStats.totalReceipts)}
                     </td>
-                    <td className="py-3 px-3.5 text-left text-[11px] text-neutral-700 font-normal">
+                    <td className="py-3 px-3.5 text-left text-[11px] text-neutral-700 font-normal bg-rose-100">
                       Jami mahsulot summasi: {formatMoney(actionStats.totalDeliveredSum)}
                     </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-rose-950 font-extrabold">
+                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-rose-950 font-extrabold bg-rose-100">
                       {formatMoney(actionStats.creditDelivSum)}
                     </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-emerald-950 font-extrabold">
+                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-emerald-950 font-extrabold bg-rose-100">
                       {formatMoney(actionStats.paidDelivSum)}
                     </td>
-                    <td className="py-3 px-3 text-neutral-800 font-mono text-[11px]">
+                    <td className="py-3 px-3 text-neutral-800 font-mono text-[11px] bg-rose-100">
                       {actionStats.returnedProductsCount > 0 ? `${actionStats.returnedProductsCount} dona qaytdi` : '-'}
                     </td>
-                    <td />
+                    <td className="bg-rose-100" />
                   </tr>
                 </tfoot>
               </table>
@@ -6869,13 +7038,17 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           ) : (
             /* DETAILED VIEW: Barcha amallar alohida */
             <StickyTableWrapper>
-              <table className="w-full text-left text-xs whitespace-nowrap">
+              <table className="w-full text-left text-xs whitespace-nowrap border-collapse">
                 <thead className="bg-rose-50 text-neutral-800 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20 border-b border-rose-200">
                   <tr>
-                    <th className="py-3 px-3 w-10 text-center">#</th>
+                    <th className="py-3 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center bg-rose-50 border-r border-rose-200 sticky left-0 z-30">
+                      #
+                    </th>
+                    <th className="py-3 px-3 w-[165px] min-w-[165px] max-w-[165px] sm:w-[215px] sm:min-w-[215px] sm:max-w-[215px] bg-rose-50 border-r-2 border-rose-200 sticky left-[38px] z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]">
+                      Mijoz va Telefon
+                    </th>
                     <th className="py-3 px-3 min-w-[125px]">Sana va Vaqt</th>
                     <th className="py-3 px-3 min-w-[100px]">Agent</th>
-                    <th className="py-3 px-3.5 min-w-[160px]">Mijoz va Telefon</th>
                     <th className="py-3 px-3 min-w-[130px]">Hudud</th>
                     <th className="py-3 px-3 min-w-[150px]">Amal turi</th>
                     <th className="py-3 px-3.5 text-right bg-emerald-50/80 text-emerald-950 min-w-[140px]">
@@ -6895,29 +7068,40 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                   </tr>
                 </thead>
 
-                <tbody className="divide-y divide-neutral-150">
+                <tbody className="divide-y divide-black">
                   {filteredActionItems.map((item, index) => {
                     const actLower = item.actionDone.toLowerCase();
                     const isCall = actLower.includes('telefon') && !actLower.includes('joyiga');
                     const isVisit = actLower.includes('joyiga') && !actLower.includes('telefon');
                     const isBoth = actLower.includes('telefon') && actLower.includes('joyiga');
+                    const isOdd = index % 2 === 1;
+                    const stickyRowBg = isOdd ? 'bg-neutral-50' : 'bg-white';
 
                     return (
                       <tr
                         key={item.id}
-                        className={`hover:bg-rose-50/30 transition-colors ${
-                          index % 2 === 1 ? 'bg-neutral-50/40' : 'bg-white'
+                        className={`hover:bg-rose-50/30 transition-colors border-b border-black ${
+                          isOdd ? 'bg-neutral-50/70' : 'bg-white'
                         }`}
                       >
-                        <td className="py-2.5 px-3 text-center font-mono text-neutral-400">
+                        <td
+                          className={`py-2.5 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center font-mono text-neutral-400 border-r border-neutral-200 border-b border-black sticky left-0 z-10 ${stickyRowBg}`}
+                        >
                           {index + 1}
                         </td>
 
-                        <td className="py-2.5 px-3 font-mono text-neutral-600 text-[11px]">
+                        <td
+                          className={`py-2.5 px-3 w-[165px] min-w-[165px] max-w-[165px] sm:w-[215px] sm:min-w-[215px] sm:max-w-[215px] border-r-2 border-rose-200 border-b border-black sticky left-[38px] z-10 overflow-hidden shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] ${stickyRowBg}`}
+                        >
+                          <div className="font-bold text-neutral-900 truncate" title={item.clientName}>{item.clientName}</div>
+                          <div className="text-[11px] font-mono text-neutral-500 truncate">{item.clientPhone}</div>
+                        </td>
+
+                        <td className="py-2.5 px-3 font-mono text-neutral-600 text-[11px] border-b border-black">
                           {item.timestamp ? item.timestamp.replace('T', ' ').slice(0, 16) : '-'}
                         </td>
 
-                        <td className="py-2.5 px-3 font-bold text-neutral-800">
+                        <td className="py-2.5 px-3 font-bold text-neutral-800 border-b border-black">
                           <div className="flex flex-wrap gap-1 max-w-[130px]">
                             {item.agents && item.agents.length > 1 ? (
                               item.agents.map((ag) => (
@@ -6939,17 +7123,12 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                           )}
                         </td>
 
-                        <td className="py-2.5 px-3.5">
-                          <div className="font-bold text-neutral-900">{item.clientName}</div>
-                          <div className="text-[11px] font-mono text-neutral-500">{item.clientPhone}</div>
-                        </td>
-
-                        <td className="py-2.5 px-3 text-neutral-700 truncate max-w-[140px]" title={item.clientLocation}>
+                        <td className="py-2.5 px-3 text-neutral-700 truncate max-w-[140px] border-b border-black" title={item.clientLocation}>
                           {item.clientLocation}
                         </td>
 
                         {/* Amal turi badge */}
-                        <td className="py-2.5 px-3">
+                        <td className="py-2.5 px-3 border-b border-black">
                           <div>
                             {isBoth ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-200">
@@ -6976,7 +7155,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         </td>
 
                         {/* Tushumlar to'lov turi bo'yicha */}
-                        <td className="py-2.5 px-3.5 text-right font-mono bg-emerald-50/30">
+                        <td className="py-2.5 px-3.5 text-right font-mono bg-emerald-50/30 border-b border-black">
                           {item.totalReceipt > 0 ? (
                             <div className="space-y-0.5">
                               <div className="font-extrabold text-emerald-800 text-xs">
@@ -6999,7 +7178,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         </td>
 
                         {/* Berilgan mahsulotlar */}
-                        <td className="py-2.5 px-3.5 text-left bg-rose-50/20 max-w-[200px]">
+                        <td className="py-2.5 px-3.5 text-left bg-rose-50/20 max-w-[200px] border-b border-black">
                           {item.deliveredProductsDesc ? (
                             <div className="text-[11px] font-medium text-neutral-900 truncate" title={item.deliveredProductsDesc}>
                               {item.deliveredProductsDesc}
@@ -7010,7 +7189,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         </td>
 
                         {/* Qarzga berildi summa */}
-                        <td className="py-2.5 px-3.5 text-right font-mono font-bold">
+                        <td className="py-2.5 px-3.5 text-right font-mono font-bold border-b border-black">
                           {item.deliveredCreditSum > 0 ? (
                             <span className="text-rose-700 font-extrabold">
                               {formatMoney(item.deliveredCreditSum)}
@@ -7021,7 +7200,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         </td>
 
                         {/* To'langan summa */}
-                        <td className="py-2.5 px-3.5 text-right font-mono font-bold">
+                        <td className="py-2.5 px-3.5 text-right font-mono font-bold border-b border-black">
                           {item.deliveredPaidSum > 0 ? (
                             <span className="text-emerald-700 font-extrabold">
                               {formatMoney(item.deliveredPaidSum)}
@@ -7032,7 +7211,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         </td>
 
                         {/* Qaytgan mahsulotlar */}
-                        <td className="py-2.5 px-3 max-w-[160px]">
+                        <td className="py-2.5 px-3 max-w-[160px] border-b border-black">
                           {item.returnedProductsDesc ? (
                             <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 block truncate" title={item.returnedProductsDesc}>
                               {item.returnedProductsDesc}
@@ -7043,7 +7222,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         </td>
 
                         {/* Izoh */}
-                        <td className="py-2.5 px-3 max-w-[160px] text-neutral-600 text-[11px] truncate" title={item.note}>
+                        <td className="py-2.5 px-3 max-w-[160px] text-neutral-600 text-[11px] truncate border-b border-black" title={item.note}>
                           {item.note || '-'}
                         </td>
                       </tr>
@@ -7052,27 +7231,31 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 </tbody>
 
                 {/* Table Footer: Total Row */}
-                <tfoot className="bg-rose-50/90 border-t-2 border-rose-200 font-bold sticky bottom-0 z-10">
+                <tfoot className="bg-rose-100 border-t-2 border-rose-300 font-bold sticky bottom-0 z-20">
                   <tr>
-                    <td colSpan={6} className="py-3 px-3.5 text-right text-neutral-900 uppercase tracking-wider text-[11px]">
-                      JAMI ({filteredActionItems.length} ta amal):
+                    <td
+                      colSpan={2}
+                      className="py-3 px-3 text-right text-rose-950 uppercase tracking-wider text-[11px] bg-rose-100 border-r-2 border-rose-300 sticky left-0 z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                    >
+                      JAMI:
                     </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-emerald-950 font-extrabold bg-emerald-100/90">
+                    <td colSpan={4} className="py-3 px-3 bg-rose-100" />
+                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-emerald-950 font-extrabold bg-emerald-100">
                       +{formatMoney(actionStats.totalReceipts)}
                     </td>
-                    <td className="py-3 px-3.5 text-left text-[11px] text-neutral-700 font-normal">
+                    <td className="py-3 px-3.5 text-left text-[11px] text-neutral-700 font-normal bg-rose-100">
                       Jami mahsulot summasi: {formatMoney(actionStats.totalDeliveredSum)}
                     </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-rose-950 font-extrabold">
+                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-rose-950 font-extrabold bg-rose-100">
                       {formatMoney(actionStats.creditDelivSum)}
                     </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-emerald-950 font-extrabold">
+                    <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-emerald-950 font-extrabold bg-rose-100">
                       {formatMoney(actionStats.paidDelivSum)}
                     </td>
-                    <td className="py-3 px-3 text-neutral-800 font-mono text-[11px]">
+                    <td className="py-3 px-3 text-neutral-800 font-mono text-[11px] bg-rose-100">
                       {actionStats.returnedProductsCount > 0 ? `${actionStats.returnedProductsCount} dona qaytdi` : '-'}
                     </td>
-                    <td />
+                    <td className="bg-rose-100" />
                   </tr>
                 </tfoot>
               </table>
@@ -7444,7 +7627,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             </div>
           ) : (
             <StickyTableWrapper>
-              <table className="w-full min-w-[1320px] text-left text-xs">
+              <table className="w-full min-w-[1040px] text-left text-xs">
                 <thead className="bg-amber-50 border-b border-amber-200 text-neutral-800 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20">
                   <tr>
                     <th className="py-3 px-3 w-12 text-center">#</th>
@@ -7461,8 +7644,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                       </div>
                     </th>
                     <th className="py-3 px-3.5 text-right text-emerald-950">Jami dollar qiymati</th>
-                    <th className="py-3 px-3 text-center">Kim qo'shgani</th>
-                    <th className="py-3 px-3">Izoh / Mahsulotlar</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-150">
@@ -7531,11 +7712,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                               </td>
                               <td className="py-3 px-3.5 text-right font-mono font-extrabold text-emerald-950 bg-emerald-100/70 text-xs sm:text-sm tabular-nums">
                                 {formatMoney(month.totalUsd)}
-                              </td>
-                              <td colSpan={2} className="py-3 px-3 text-right">
-                                <span className="text-[11px] font-bold text-amber-900">
-                                  Oy umumiysi • {isMonthOpen ? 'Yopish' : "Kunlarni ko'rish"}
-                                </span>
                               </td>
                             </tr>
 
@@ -7608,11 +7784,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                       </td>
                                       <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-emerald-900 bg-emerald-50/70 text-xs sm:text-sm tabular-nums">
                                         {formatMoney(day.totalUsd)}
-                                      </td>
-                                      <td colSpan={2} className="py-2.5 px-3 text-right">
-                                        <span className="text-[11px] font-semibold text-slate-600">
-                                          Kun umumiysi • {isDayOpen ? 'Yopish' : "Mijozlarni ko'rish"}
-                                        </span>
                                       </td>
                                     </tr>
 
@@ -7694,24 +7865,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                             </td>
                                             <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-emerald-800 bg-emerald-50/40 text-xs sm:text-sm tabular-nums">
                                               {formatMoney(item.amountUsd)}
-                                            </td>
-                                            <td className="py-2.5 px-3 text-center">
-                                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 text-rose-900 border border-rose-200 font-bold text-[11px]">
-                                                @{item.author}
-                                              </span>
-                                            </td>
-                                            <td className="py-2.5 px-3 max-w-[260px]">
-                                              {item.productsSummary && (
-                                                <div
-                                                  className="text-[11px] font-semibold text-purple-900 truncate"
-                                                  title={item.productsSummary}
-                                                >
-                                                  Mahsulot: {item.productsSummary}
-                                                </div>
-                                              )}
-                                              <div className="text-[11px] text-neutral-600 truncate" title={item.note}>
-                                                {item.note || '-'}
-                                              </div>
                                             </td>
                                           </tr>
                                         );
@@ -7799,24 +7952,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                             <td className="py-3 px-3.5 text-right font-mono font-extrabold text-emerald-800 bg-emerald-50/40 text-xs sm:text-sm tabular-nums">
                               {formatMoney(item.amountUsd)}
                             </td>
-                            <td className="py-3 px-3 text-center">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 text-rose-900 border border-rose-200 font-bold text-[11px]">
-                                @{item.author}
-                              </span>
-                            </td>
-                            <td className="py-3 px-3 max-w-[260px]">
-                              {item.productsSummary && (
-                                <div
-                                  className="text-[11px] font-semibold text-purple-900 truncate"
-                                  title={item.productsSummary}
-                                >
-                                  Mahsulot: {item.productsSummary}
-                                </div>
-                              )}
-                              <div className="text-[11px] text-neutral-600 truncate" title={item.note}>
-                                {item.note || '-'}
-                              </div>
-                            </td>
                           </tr>
                         );
                       })}
@@ -7837,9 +7972,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     </td>
                     <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-emerald-950 font-extrabold bg-emerald-100/90 tabular-nums">
                       {formatMoney(b5Stats.totalUsd)}
-                    </td>
-                    <td colSpan={2} className="py-3 px-3 text-right text-[11px] font-semibold text-neutral-600">
-                      Konv: {formatMoney(b5Stats.convertedUsd)} • Sof: {formatMoney(b5Stats.nonConvertedUsd)}
                     </td>
                   </tr>
                 </tfoot>
@@ -8613,16 +8745,10 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         const activeMonthObj = selectedB2PaymentDetail.months.find(
           (m) => m.month === selectedB2PaymentDetail.monthNumber
         );
-        const rowsToShow = selectedB2PaymentDetail.viewAllYear
-          ? selectedB2PaymentDetail.months
-              .flatMap((m) =>
-                (m.paymentDetails || []).map((pd) => ({ ...pd, monthName: m.monthName }))
-              )
-              .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
-          : (activeMonthObj?.paymentDetails || []).map((pd) => ({
-              ...pd,
-              monthName: selectedB2PaymentDetail.monthName,
-            }));
+        const rowsToShow = (activeMonthObj?.paymentDetails || []).map((pd) => ({
+          ...pd,
+          monthName: selectedB2PaymentDetail.monthName,
+        }));
 
         const totalShownUsd = rowsToShow.reduce((s, r) => s + (r.usdAmount || 0), 0);
         const totalProductUsd = rowsToShow
@@ -8642,13 +8768,10 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-900 via-teal-900 to-emerald-950 text-white flex items-start justify-between gap-3">
                 <div>
                   <div className="text-[11px] uppercase tracking-wider font-bold text-emerald-300">
-                    Mijoz to'lov kunlari batafsil
+                    Mijoz to&apos;lov kunlari batafsil
                   </div>
                   <h3 className="text-base sm:text-lg font-bold font-display text-white mt-0.5">
-                    {selectedB2PaymentDetail.client.name} —{' '}
-                    {selectedB2PaymentDetail.viewAllYear
-                      ? `${selectedYear}-yil (Barcha oylar)`
-                      : `${selectedB2PaymentDetail.monthName} (${selectedYear})`}
+                    {selectedB2PaymentDetail.client.name} — {selectedB2PaymentDetail.monthName} ({selectedYear})
                   </h3>
                   <div className="text-xs text-emerald-100/80 mt-0.5 font-mono">
                     {selectedB2PaymentDetail.client.phone}
@@ -8663,53 +8786,18 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 </button>
               </div>
 
-              <div className="p-4 bg-emerald-50/70 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <div className="px-3 py-1.5 rounded-xl bg-white border border-emerald-200">
-                    <span className="text-neutral-500 mr-1">Jami to'lov:</span>
-                    <strong className="font-mono text-emerald-800">{formatMoney(totalShownUsd)}</strong>
-                  </div>
-                  <div className="px-3 py-1.5 rounded-xl bg-white border border-emerald-200">
-                    <span className="text-neutral-500 mr-1">Mahsulot uchun:</span>
-                    <strong className="font-mono text-emerald-700">{formatMoney(totalProductUsd)}</strong>
-                  </div>
-                  <div className="px-3 py-1.5 rounded-xl bg-white border border-blue-200">
-                    <span className="text-neutral-500 mr-1">Shunchaki to'lov:</span>
-                    <strong className="font-mono text-blue-700">{formatMoney(totalPlainUsd)}</strong>
-                  </div>
+              <div className="p-4 bg-emerald-50/70 border-b border-emerald-200 flex flex-wrap items-center gap-2 text-xs">
+                <div className="px-3 py-1.5 rounded-xl bg-white border border-emerald-200">
+                  <span className="text-neutral-500 mr-1">Jami to&apos;lov:</span>
+                  <strong className="font-mono text-emerald-800">{formatMoney(totalShownUsd)}</strong>
                 </div>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSelectedB2PaymentDetail((prev) =>
-                        prev ? { ...prev, viewAllYear: false } : null
-                      )
-                    }
-                    className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                      !selectedB2PaymentDetail.viewAllYear
-                        ? 'bg-emerald-700 text-white'
-                        : 'bg-white text-neutral-700 border border-neutral-200'
-                    }`}
-                  >
-                    Faqat {selectedB2PaymentDetail.monthName}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSelectedB2PaymentDetail((prev) =>
-                        prev ? { ...prev, viewAllYear: true } : null
-                      )
-                    }
-                    className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                      selectedB2PaymentDetail.viewAllYear
-                        ? 'bg-emerald-700 text-white'
-                        : 'bg-white text-neutral-700 border border-neutral-200'
-                    }`}
-                  >
-                    Butun {selectedYear}-yil
-                  </button>
+                <div className="px-3 py-1.5 rounded-xl bg-white border border-emerald-200">
+                  <span className="text-neutral-500 mr-1">Mahsulot uchun:</span>
+                  <strong className="font-mono text-emerald-700">{formatMoney(totalProductUsd)}</strong>
+                </div>
+                <div className="px-3 py-1.5 rounded-xl bg-white border border-blue-200">
+                  <span className="text-neutral-500 mr-1">Shunchaki to&apos;lov:</span>
+                  <strong className="font-mono text-blue-700">{formatMoney(totalPlainUsd)}</strong>
                 </div>
               </div>
 
@@ -8795,6 +8883,232 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedB2PaymentDetail(null)}
+                  className="px-5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
+                >
+                  Yopish
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal: 3-Blok Oylik Qarzga / Qarzsiz mahsulotlar va Eski qarz to'lovlari batafsil */}
+      {selectedB3CellDetail && (() => {
+        const { client, monthName, mode, monthData } = selectedB3CellDetail;
+        const isCredit = mode === 'credit';
+        const isPaid = mode === 'paid';
+        const productItems: Block3ProductDetailItem[] = isCredit
+          ? monthData.onCredit.items || []
+          : isPaid
+          ? monthData.paid.items || []
+          : [];
+        const debtPaymentItems: Block3DebtPaymentDetailItem[] =
+          mode === 'debt_payment' ? monthData.debtPayments || [] : [];
+
+        const totalUsd = isCredit
+          ? monthData.onCredit.totalSum
+          : isPaid
+          ? monthData.paid.totalSum
+          : monthData.debtPaymentSum || 0;
+
+        const headerGradient = isCredit
+          ? 'from-rose-900 via-rose-800 to-neutral-900'
+          : isPaid
+          ? 'from-emerald-900 via-teal-900 to-emerald-950'
+          : 'from-blue-900 via-indigo-900 to-neutral-900';
+
+        const subtitleText = isCredit
+          ? 'Qarzga berilgan mahsulotlar'
+          : isPaid
+          ? 'Qarzsiz berilgan mahsulotlar'
+          : "Eski qarzdorlik uchun to'lovlar";
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150"
+          >
+            <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-neutral-200 overflow-hidden">
+              <div className={`p-4 sm:p-5 bg-gradient-to-r ${headerGradient} text-white flex items-start justify-between gap-3`}>
+                <div>
+                  <div className="text-[11px] uppercase tracking-wider font-bold text-white/80">
+                    {subtitleText}
+                  </div>
+                  <h3 className="text-base sm:text-lg font-bold font-display text-white mt-0.5">
+                    {client.name} — {monthName} ({delivYear})
+                  </h3>
+                  <div className="text-xs text-white/75 mt-0.5 font-mono">
+                    {client.phone}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedB3CellDetail(null)}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-4 bg-neutral-50 border-b border-neutral-200 flex flex-wrap items-center gap-2 text-xs">
+                <div className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200">
+                  <span className="text-neutral-500 mr-1">Jami summa:</span>
+                  <strong
+                    className={`font-mono ${
+                      isCredit ? 'text-rose-700' : isPaid ? 'text-emerald-700' : 'text-blue-700'
+                    }`}
+                  >
+                    {formatMoney(totalUsd)}
+                  </strong>
+                </div>
+                {mode !== 'debt_payment' ? (
+                  <div className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200">
+                    <span className="text-neutral-500 mr-1">Mahsulot yozuvlari:</span>
+                    <strong className="font-mono text-neutral-900">{productItems.length} ta</strong>
+                  </div>
+                ) : (
+                  <div className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200">
+                    <span className="text-neutral-500 mr-1">To&apos;lovlar soni:</span>
+                    <strong className="font-mono text-neutral-900">{debtPaymentItems.length} ta</strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+                {mode !== 'debt_payment' ? (
+                  productItems.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-neutral-500">
+                      Ushbu oy uchun berilgan mahsulotlar ma&apos;lumoti topilmadi.
+                    </div>
+                  ) : (
+                    productItems.map((pi, idx) => (
+                      <div
+                        key={pi.id || idx}
+                        className="p-3 rounded-2xl border border-neutral-200 bg-white hover:border-rose-300 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="w-6 h-6 rounded-lg bg-neutral-100 text-neutral-700 font-mono font-bold text-[11px] flex items-center justify-center shrink-0">
+                              {idx + 1}
+                            </span>
+                            <span className="font-bold text-neutral-900 text-sm">
+                              {pi.name}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-lg font-bold text-[10.5px] border ${
+                                isCredit
+                                  ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              }`}
+                            >
+                              {pi.paymentLabel || (isCredit ? 'Qarzga' : 'Qarzsiz')}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 flex-wrap text-[11px] text-neutral-600">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-neutral-100 font-mono font-semibold text-neutral-800">
+                              <Calendar className="w-3 h-3 text-neutral-500" />
+                              <span>{formatDate(pi.timestamp)}</span>
+                            </span>
+                            {pi.author && (
+                              <span className="font-semibold text-neutral-600">
+                                Agent: {getAgentDisplayName(pi.author)} (@{pi.author})
+                              </span>
+                            )}
+                          </div>
+                          {pi.note && (
+                            <div className="text-[11px] text-neutral-500 italic">
+                              Izoh: {pi.note}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="text-right shrink-0 font-mono">
+                          <div className="text-xs font-bold text-neutral-800">
+                            {formatNumber(pi.quantity)} {pi.unit} × {formatMoney(pi.unitPrice)}
+                          </div>
+                          <div
+                            className={`text-sm font-extrabold ${
+                              isCredit ? 'text-rose-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {formatMoney(pi.totalPrice)}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )
+                ) : debtPaymentItems.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-neutral-500">
+                    Ushbu oy uchun eski qarz to&apos;lovlari topilmadi.
+                  </div>
+                ) : (
+                  debtPaymentItems.map((dp, idx) => (
+                    <div
+                      key={dp.id || idx}
+                      className="p-3 rounded-2xl border border-neutral-200 bg-white hover:border-blue-300 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="w-6 h-6 rounded-lg bg-neutral-100 text-neutral-700 font-mono font-bold text-[11px] flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-neutral-100 text-neutral-900 font-mono font-bold">
+                            <Calendar className="w-3.5 h-3.5 text-blue-700" />
+                            <span>{formatDate(dp.timestamp)}</span>
+                          </span>
+                          {dp.paymentMethod && (
+                            <span className="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-900 border border-blue-200 font-semibold text-[10.5px]">
+                              {dp.paymentMethod}
+                            </span>
+                          )}
+                          {dp.author && (
+                            <span className="text-[11px] font-semibold text-neutral-600">
+                              Qabul qilgan: {getAgentDisplayName(dp.author)} (@{dp.author})
+                            </span>
+                          )}
+                        </div>
+                        {dp.paymentSplits && dp.paymentSplits.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {dp.paymentSplits.map((sp, sIdx) => (
+                              <span
+                                key={sIdx}
+                                className="px-2 py-0.5 rounded bg-neutral-100 border border-neutral-200 text-[10px] font-mono text-neutral-800"
+                              >
+                                {sp.methodLabel}: {formatMoney(sp.amount)}
+                                {sp.amountUzs ? ` (${formatNumber(sp.amountUzs)} so'm)` : ''}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {dp.note && (
+                          <div className="text-[11px] text-neutral-500 italic">
+                            Izoh: {dp.note}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <div className="text-sm font-extrabold font-mono text-blue-700">
+                          {formatMoney(dp.usdAmount)}
+                        </div>
+                        {dp.uzsAmount && dp.uzsAmount > 0 ? (
+                          <div className="text-[10.5px] font-mono text-neutral-500">
+                            {formatNumber(dp.uzsAmount)} so&apos;m
+                            {dp.exchangeRate ? ` (kurs: ${formatNumber(dp.exchangeRate)})` : ''}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="p-3.5 bg-neutral-50 border-t border-neutral-200 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSelectedB3CellDetail(null)}
                   className="px-5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
                 >
                   Yopish

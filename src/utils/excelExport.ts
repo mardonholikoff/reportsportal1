@@ -54,11 +54,10 @@ export async function exportClientsToXLSX(clients: Client[]): Promise<void> {
     { key: 'address', width: 32 },
     { key: 'currentDebt', width: 22 },
     { key: 'currentAdvance', width: 22 },
-    { key: 'author', width: 24 },
   ];
 
   const titleRow = worksheet.addRow(['MIJOZLAR VA QARZDORLIK / HAQDORLIK RO\'YXATI (1-BLOK)']);
-  worksheet.mergeCells('A1:G1');
+  worksheet.mergeCells('A1:F1');
   titleRow.height = 30;
   const titleCell = worksheet.getCell('A1');
   titleCell.font = { name: 'Arial', size: 14, bold: true, color: { argb: 'FF000000' } };
@@ -79,7 +78,7 @@ export async function exportClientsToXLSX(clients: Client[]): Promise<void> {
   }).format(new Date());
 
   const subRow = worksheet.addRow([`Hujjat yaratilgan sana: ${todayStr} | Jami mijozlar: ${clients.length} ta`]);
-  worksheet.mergeCells('A2:G2');
+  worksheet.mergeCells('A2:F2');
   subRow.height = 20;
   const subCell = worksheet.getCell('A2');
   subCell.font = { name: 'Arial', size: 9, italic: true, color: { argb: 'FF333333' } };
@@ -96,7 +95,6 @@ export async function exportClientsToXLSX(clients: Client[]): Promise<void> {
     'Manzili',
     'Joriy qarzdorlik (USD)',
     'Joriy haqdorlik / Avans (USD)',
-    'Qo\'shgan va sana',
   ];
 
   const headerRow = worksheet.addRow(headers);
@@ -121,7 +119,6 @@ export async function exportClientsToXLSX(clients: Client[]): Promise<void> {
 
     const fullAddress =
       [client.region, client.district].filter(Boolean).join(', ') || client.address || '-';
-    const authorText = `${getAgentDisplayName(client.createdBy || 'adminc')}\n${formatDate(client.createdAt)}`;
 
     const row = worksheet.addRow([
       idx + 1,
@@ -130,7 +127,6 @@ export async function exportClientsToXLSX(clients: Client[]): Promise<void> {
       fullAddress,
       client.currentDebt || 0,
       client.currentAdvance || 0,
-      authorText,
     ]);
 
     row.height = 28;
@@ -170,8 +166,6 @@ export async function exportClientsToXLSX(clients: Client[]): Promise<void> {
             fgColor: { argb: 'FFECFDF5' },
           };
         }
-      } else if (colNumber === 7) {
-        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
       }
     });
   });
@@ -183,7 +177,6 @@ export async function exportClientsToXLSX(clients: Client[]): Promise<void> {
     `${clients.length} ta mijoz bo'yicha jami`,
     grandDebtSum,
     grandAdvanceSum,
-    '',
   ]);
   totalRow.height = 30;
 
@@ -257,18 +250,16 @@ export async function exportClientProductAnalyticsToXLSX(
 
   worksheet.columns = [
     { key: 'index', width: 6 },
-    { key: 'name', width: 26 },
-    { key: 'phone', width: 16 },
-    { key: 'address', width: 26 },
-    { key: 'productsFreq', width: 46 },
+    { key: 'name', width: 28 },
+    { key: 'productsFreq', width: 52 },
     { key: 'totalQty', width: 16 },
-    { key: 'paidUsd', width: 20 },
-    { key: 'creditUsd', width: 20 },
-    { key: 'totalUsd', width: 20 },
+    { key: 'paidUsd', width: 22 },
+    { key: 'creditUsd', width: 22 },
+    { key: 'totalUsd', width: 22 },
   ];
 
   const titleRow = worksheet.addRow(['MAHSULOTLAR ASOSIDA MIJOZLAR TAHLILI (2-BLOK)']);
-  worksheet.mergeCells('A1:I1');
+  worksheet.mergeCells('A1:G1');
   titleRow.height = 30;
   const titleCell = worksheet.getCell('A1');
   titleCell.font = { name: 'Arial', size: 14, bold: true, color: { argb: 'FF000000' } };
@@ -281,7 +272,7 @@ export async function exportClientProductAnalyticsToXLSX(
   titleCell.border = blackThinBorder;
 
   const subRow = worksheet.addRow([`Davr: ${periodLabel} | Mijozlar soni: ${rows.length} ta`]);
-  worksheet.mergeCells('A2:I2');
+  worksheet.mergeCells('A2:G2');
   subRow.height = 20;
   const subCell = worksheet.getCell('A2');
   subCell.font = { name: 'Arial', size: 9.5, italic: true, color: { argb: 'FF333333' } };
@@ -294,8 +285,6 @@ export async function exportClientProductAnalyticsToXLSX(
   const headers = [
     '№',
     'Mijoz F.I.Sh.',
-    'Telefon raqami',
-    'Manzili',
     'Mahsulotlar va necha marta berilgani',
     'Jami miqdori',
     'Nasiyasiz sotilgan (USD)',
@@ -327,8 +316,6 @@ export async function exportClientProductAnalyticsToXLSX(
     sumCredit += r.creditSumUsd;
     sumTotal += r.totalSumUsd;
 
-    const fullAddress =
-      [r.client.region, r.client.district].filter(Boolean).join(', ') || r.client.address || '-';
     const priorNote =
       r.creditSumUsd > 0 && r.priorAdvanceAtCreditUsd && r.priorAdvanceAtCreditUsd > 0
         ? `\n(Oldingi haqdorligi bor edi: ${r.priorAdvanceAtCreditUsd} USD)`
@@ -338,8 +325,6 @@ export async function exportClientProductAnalyticsToXLSX(
     const row = worksheet.addRow([
       idx + 1,
       r.client.name,
-      r.client.phone || '-',
-      fullAddress,
       prodText,
       r.totalQuantity,
       r.paidSumUsd,
@@ -347,7 +332,7 @@ export async function exportClientProductAnalyticsToXLSX(
       r.totalSumUsd,
     ]);
 
-    row.height = Math.max(26, Math.max(r.productsSummaryLines.length, 2) * 17);
+    row.height = Math.max(26, Math.max(r.productsSummaryLines.length, 2) * 18);
 
     row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
       cell.font = { name: 'Arial', size: 9.5, color: { argb: 'FF000000' } };
@@ -359,13 +344,11 @@ export async function exportClientProductAnalyticsToXLSX(
         cell.alignment = { vertical: 'middle', horizontal: 'left' };
         cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF000000' } };
       } else if (colNumber === 3) {
-        cell.alignment = { vertical: 'middle', horizontal: 'center' };
-      } else if (colNumber === 4 || colNumber === 5) {
         cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
-      } else if (colNumber === 6) {
+      } else if (colNumber === 4) {
         cell.alignment = { vertical: 'middle', horizontal: 'right' };
         cell.numFmt = '#,##0.##';
-      } else if (colNumber >= 7 && colNumber <= 9) {
+      } else if (colNumber >= 5 && colNumber <= 7) {
         cell.alignment = { vertical: 'middle', horizontal: 'right' };
         cell.numFmt = '#,##0.00';
       }
@@ -375,8 +358,6 @@ export async function exportClientProductAnalyticsToXLSX(
   const totalRow = worksheet.addRow([
     '',
     'JAMI:',
-    '',
-    '',
     `${rows.length} ta mijoz bo'yicha jami`,
     sumQty,
     sumPaid,
@@ -396,9 +377,9 @@ export async function exportClientProductAnalyticsToXLSX(
 
     if (colNumber === 2) {
       cell.alignment = { vertical: 'middle', horizontal: 'right' };
-    } else if (colNumber >= 6 && colNumber <= 9) {
+    } else if (colNumber >= 4 && colNumber <= 7) {
       cell.alignment = { vertical: 'middle', horizontal: 'right' };
-      cell.numFmt = colNumber === 6 ? '#,##0.##' : '#,##0.00';
+      cell.numFmt = colNumber === 4 ? '#,##0.##' : '#,##0.00';
     } else {
       cell.alignment = { vertical: 'middle', horizontal: 'left' };
     }
@@ -427,6 +408,7 @@ export interface WarehouseExcelExportOptions {
   includeCostPrices?: boolean;
   includeMinSellingPrice?: boolean;
   filterSummary?: string;
+  compactExport?: boolean;
 }
 
 export async function exportWarehouseInventoryToXLSX(
@@ -439,6 +421,7 @@ export async function exportWarehouseInventoryToXLSX(
     includeCostPrices = false,
     includeMinSellingPrice = true,
     filterSummary = '',
+    compactExport = false,
   } = options;
 
   const workbook = new ExcelJS.Workbook();
@@ -486,36 +469,40 @@ export async function exportWarehouseInventoryToXLSX(
     { key: 'idx', header: '№', width: 6, align: 'center' },
     { key: 'brand', header: 'Brend', width: 16, align: 'left' },
     { key: 'name', header: 'Mahsulot nomi', width: 38, align: 'left' },
-    { key: 'mark', header: 'Marka / Kod', width: 18, align: 'left' },
-    { key: 'unitInfo', header: "Birlamchi o'lcham", width: 18, align: 'center' },
-    {
-      key: 'initialPieces',
-      header: 'Bosh qoldiq (dona)',
-      width: 17,
-      align: 'right',
-      numFmt: '#,##0.##',
-    },
-    {
-      key: 'restockedPieces',
-      header: 'Yangi keldi (dona)',
-      width: 17,
-      align: 'right',
-      numFmt: '#,##0.##',
-    },
-    {
-      key: 'soldPieces',
-      header: 'Sotilgan (dona)',
-      width: 15,
-      align: 'right',
-      numFmt: '#,##0.##',
-    },
-    {
-      key: 'returnedPieces',
-      header: 'Qaytgan (dona)',
-      width: 15,
-      align: 'right',
-      numFmt: '#,##0.##',
-    },
+    ...(!compactExport
+      ? [
+          { key: 'mark', header: 'Marka / Kod', width: 18, align: 'left' as const },
+          { key: 'unitInfo', header: "Birlamchi o'lcham", width: 18, align: 'center' as const },
+          {
+            key: 'initialPieces',
+            header: 'Bosh qoldiq (dona)',
+            width: 17,
+            align: 'right' as const,
+            numFmt: '#,##0.##',
+          },
+          {
+            key: 'restockedPieces',
+            header: 'Yangi keldi (dona)',
+            width: 17,
+            align: 'right' as const,
+            numFmt: '#,##0.##',
+          },
+          {
+            key: 'soldPieces',
+            header: 'Sotilgan (dona)',
+            width: 15,
+            align: 'right' as const,
+            numFmt: '#,##0.##',
+          },
+          {
+            key: 'returnedPieces',
+            header: 'Qaytgan (dona)',
+            width: 15,
+            align: 'right' as const,
+            numFmt: '#,##0.##',
+          },
+        ]
+      : []),
     {
       key: 'currentPieces',
       header: snapshotDate ? `${snapshotDate} qoldiq (dona)` : 'Joriy qoldiq (dona)',
@@ -524,7 +511,7 @@ export async function exportWarehouseInventoryToXLSX(
       numFmt: '#,##0.##',
     },
     { key: 'formattedStock', header: "Qadoq / Dona ko'rinishi", width: 24, align: 'left' },
-    { key: 'volume', header: 'Jami hajm', width: 16, align: 'right' },
+    ...(!compactExport ? [{ key: 'volume', header: 'Jami hajm', width: 16, align: 'right' as const }] : []),
   ];
 
   if (includeCostPrices) {

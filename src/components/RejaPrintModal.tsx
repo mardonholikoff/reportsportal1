@@ -33,11 +33,14 @@ interface RejaPrintModalProps {
 type ExportScopeType = 'current' | 'all' | 'open' | 'closed' | 'done';
 
 const formatPlannedActionLabel = (action?: string) => {
-  if (action === 'telefon' || action === 'telefon qilindi') return 'Telefon qilish';
-  if (action === 'joyiga borildi') return 'Joyiga borish';
-  if (action === 'ikkisi ham' || action === 'telefon qilindi + joyiga borildi')
-    return 'Telefon + Joyiga borish';
-  return action || 'Joyiga borish';
+  if (!action || !action.trim()) return '—';
+  const norm = action.toLowerCase().trim();
+  const hasTel = norm.includes('telefon') || norm.includes('ikkisi');
+  const hasVisit = norm.includes('joyiga') || norm.includes('ikkisi');
+  if (hasTel && hasVisit) return 'Telefon + Joyiga borish';
+  if (hasTel) return 'Telefon qilish';
+  if (hasVisit) return 'Joyiga borish';
+  return action;
 };
 
 const isPlanClosedWithoutAction = (item: DailyPlanItem): boolean => {
