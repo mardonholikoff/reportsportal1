@@ -1971,7 +1971,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
         if (effUnitPrice < minPrice - 0.01) {
           const msg = `"${wh.brand} - ${wh.name}" uchun yakuniy sotish narxi (${effUnitPrice.toFixed(2)} USD) eng kam sotish narxidan (${minPrice} USD / ${p.unit}) past!`;
           if (userRole !== 'admin') {
-            errors.push(`${msg} Chegirma/narxni to'g'rilang yoki adminga murojaat qiling.`);
+            warnings.push(`${msg} (Eng kam narxdan past narxda sotilmoqda)`);
           } else {
             warnings.push(`${msg} (Admin ruxsati bilan hisobot izohi talab etiladi)`);
             if (!reportNote.trim()) {

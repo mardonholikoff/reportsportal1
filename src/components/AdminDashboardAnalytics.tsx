@@ -75,7 +75,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Trash2,
-  Edit3,
   TrendingUp,
   Calculator,
   Coins,
@@ -94,11 +93,6 @@ interface Props {
   warehouseProducts?: WarehouseProduct[];
   systemLogs?: SystemLog[];
   onDeleteWarehouseProduct?: (id: string) => void;
-  onUpdateWarehouseMinSellingPrice?: (
-    id: string,
-    minSellingPrice: number,
-    minSellingPricingUnitType?: 'piece' | 'package'
-  ) => void;
   forcedBlockView?: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7';
   userRole?: 'admin' | 'agent';
 }
@@ -161,7 +155,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   warehouseProducts: propProducts,
   systemLogs: propSystemLogs,
   onDeleteWarehouseProduct,
-  onUpdateWarehouseMinSellingPrice,
   forcedBlockView,
   userRole = 'admin',
 }) => {
@@ -227,9 +220,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const [confirmDeleteWarehouseProduct, setConfirmDeleteWarehouseProduct] = useState<WarehouseProduct | null>(null);
   const [historyProduct, setHistoryProduct] = useState<WarehouseProduct | null>(null);
   const [block1SnapshotDate, setBlock1SnapshotDate] = useState<string>('');
-  const [editingBlock1MinPriceId, setEditingBlock1MinPriceId] = useState<string | null>(null);
-  const [editingBlock1MinPriceStr, setEditingBlock1MinPriceStr] = useState<string>('');
-  const [editingBlock1MinPriceUnit, setEditingBlock1MinPriceUnit] = useState<'piece' | 'package'>('piece');
 
   const block1ChronologyMap = useMemo(() => {
     if (effectiveBlockView !== 'block1') return new Map<string, ProductChronologyResult>();
@@ -4933,105 +4923,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                             </td>
 
                             {/* Minimal sotish narxi */}
-                            <td className="py-3 px-3 text-right font-mono text-xs" onClick={(e) => e.stopPropagation()}>
-                              {editingBlock1MinPriceId === p.id && onUpdateWarehouseMinSellingPrice ? (
-                                <div className="inline-flex flex-col items-end gap-1">
-                                  <div className="inline-flex items-center gap-1">
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="any"
-                                      autoFocus
-                                      value={editingBlock1MinPriceStr}
-                                      onChange={(e) =>
-                                        setEditingBlock1MinPriceStr(
-                                          sanitizeDecimalInputStr(e.target.value, {
-                                            max: 1_000_000_000,
-                                            maxDecimals: 2,
-                                          })
-                                        )
-                                      }
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                          e.preventDefault();
-                                          const val = parseFloat(editingBlock1MinPriceStr);
-                                          const cleanVal = !isNaN(val) && val >= 0 ? Math.round(val * 100) / 100 : 0;
-                                          onUpdateWarehouseMinSellingPrice(p.id, cleanVal, editingBlock1MinPriceUnit);
-                                          setEditingBlock1MinPriceId(null);
-                                        } else if (e.key === 'Escape') {
-                                          setEditingBlock1MinPriceId(null);
-                                        }
-                                      }}
-                                      className="w-20 px-2 py-1 rounded-lg border border-indigo-400 text-xs font-mono font-bold text-neutral-900 bg-white outline-none focus:border-indigo-600 text-right"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const val = parseFloat(editingBlock1MinPriceStr);
-                                        const cleanVal = !isNaN(val) && val >= 0 ? Math.round(val * 100) / 100 : 0;
-                                        onUpdateWarehouseMinSellingPrice(p.id, cleanVal, editingBlock1MinPriceUnit);
-                                        setEditingBlock1MinPriceId(null);
-                                      }}
-                                      className="p-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
-                                      title="Saqlash"
-                                    >
-                                      <Check className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingBlock1MinPriceId(null)}
-                                      className="p-1 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-700 cursor-pointer"
-                                      title="Bekor qilish"
-                                    >
-                                      <X className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                  {p.packageUnitName && p.packageUnitName.trim() && (
-                                    <select
-                                      value={editingBlock1MinPriceUnit}
-                                      onChange={(e) =>
-                                        setEditingBlock1MinPriceUnit(e.target.value as 'piece' | 'package')
-                                      }
-                                      className="px-1.5 py-0.5 rounded border border-indigo-200 bg-white text-[10px] font-sans font-semibold text-neutral-800 outline-none"
-                                    >
-                                      <option value="piece">1 {p.pieceUnitName || 'dona'}</option>
-                                      <option value="package">1 {p.packageUnitName}</option>
-                                    </select>
-                                  )}
-                                </div>
-                              ) : (
-                                <div className="inline-flex flex-col items-end">
-                                  <div className="inline-flex items-center gap-1">
-                                    <span className="font-bold text-indigo-950">
-                                      {formatMoney(p.minSellingPrice !== undefined ? p.minSellingPrice : p.price || 0)}
-                                    </span>
-                                    {!isAgent && onUpdateWarehouseMinSellingPrice && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const curVal =
-                                            p.minSellingPrice !== undefined ? p.minSellingPrice : p.price || 0;
-                                          const hasPkg = Boolean(p.packageUnitName && p.packageUnitName.trim());
-                                          const curUnit =
-                                            (p.minSellingPricingUnitType || p.pricingUnitType) === 'package' && hasPkg
-                                              ? 'package'
-                                              : 'piece';
-                                          setEditingBlock1MinPriceId(p.id);
-                                          setEditingBlock1MinPriceStr(String(curVal));
-                                          setEditingBlock1MinPriceUnit(curUnit);
-                                        }}
-                                        className="p-1 rounded text-indigo-500 hover:text-indigo-800 hover:bg-indigo-50 transition cursor-pointer"
-                                        title="Eng kam sotilish narxini cheklovsiz o'zgartirish"
-                                      >
-                                        <Edit3 className="w-3.5 h-3.5" />
-                                      </button>
-                                    )}
-                                  </div>
-                                  <div className="text-[10px] font-sans text-neutral-500">
-                                    1 {(p.minSellingPricingUnitType || p.pricingUnitType) === 'package' && p.packageUnitName ? p.packageUnitName : p.pieceUnitName || 'dona'}
-                                  </div>
-                                </div>
-                              )}
+                            <td className="py-3 px-3 text-right font-mono text-xs">
+                              <span className="font-bold text-indigo-950">
+                                {formatMoney(p.minSellingPrice && p.minSellingPrice > 0 ? p.minSellingPrice : p.price || 0)}
+                              </span>
+                              <div className="text-[10px] font-sans text-neutral-500">
+                                1 {(p.minSellingPricingUnitType || p.pricingUnitType) === 'package' && p.packageUnitName ? p.packageUnitName : p.pieceUnitName || 'dona'}
+                              </div>
                             </td>
                           </>
                         )}
