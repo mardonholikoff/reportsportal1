@@ -290,7 +290,10 @@ function mergeTwoStates(base: any, incoming: any) {
         const exHist = Array.isArray(ex.stockHistory) ? ex.stockHistory.length : 0;
         const incMs = getRecordTimestamp(w);
         const exMs = getRecordTimestamp(ex);
-        if (incEdits > exEdits || incHist > exHist || incMs >= exMs) {
+        if (
+          incMs > exMs ||
+          (incMs === exMs && (incEdits > exEdits || incHist >= exHist))
+        ) {
           whMap.set(w.id, w);
         }
       }

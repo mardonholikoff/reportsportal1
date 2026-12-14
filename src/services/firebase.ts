@@ -2590,7 +2590,12 @@ async function syncBidirectionalCloudAndRelay(
         const exEdits = existing.initialEditCount || 0;
         const newEdits = w.initialEditCount || 0;
         const mergedHist = mergeStockHistoryArrays(existing.stockHistory, w.stockHistory);
-        const pickNew = newUpd > exUpd || newEdits > exEdits;
+        const pickNew =
+          newUpd > exUpd ||
+          (newUpd === exUpd &&
+            (newEdits > exEdits ||
+              (Array.isArray(w.stockHistory) ? w.stockHistory.length : 0) >=
+                (Array.isArray(existing.stockHistory) ? existing.stockHistory.length : 0)));
         const winner = pickNew ? w : existing;
         const loser = pickNew ? existing : w;
         whMap.set(w.id, {

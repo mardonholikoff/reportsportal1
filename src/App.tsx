@@ -692,6 +692,102 @@ export default function App() {
     setEditingWarehouseProduct(null);
   };
 
+  // Update Only Minimum Selling Price for a Warehouse Product (Cheklovlarsiz, faqat adminlar)
+  const handleUpdateWarehouseMinSellingPrice = (
+    id: string,
+    minSellingPrice: number,
+    minSellingPricingUnitType?: 'piece' | 'package'
+  ) => {
+    const currentUsername = user?.username || 'adminc';
+    if (user?.role !== 'admin' && currentUsername !== 'adminc' && currentUsername !== 'adminc1') {
+      showToast("Faqat adminlar eng kam sotilish narxini o'zgartira oladi!");
+      return;
+    }
+
+    const res = storageService.updateWarehouseMinSellingPrice(
+      id,
+      { minSellingPrice, minSellingPricingUnitType },
+      currentUsername
+    );
+    if (!res) return;
+
+    const { updatedProduct, oldPrice, oldUnitType } = res;
+    setWarehouseProducts(storageService.getWarehouseProducts());
+    syncWarehouseProductToFirestore(updatedProduct);
+
+    const oldUnitLabel =
+      oldUnitType === 'package' && updatedProduct.packageUnitName
+        ? updatedProduct.packageUnitName
+        : updatedProduct.pieceUnitName || 'dona';
+    const newUnitLabel =
+      updatedProduct.minSellingPricingUnitType === 'package' && updatedProduct.packageUnitName
+        ? updatedProduct.packageUnitName
+        : updatedProduct.pieceUnitName || 'dona';
+
+    addSystemLog({
+      userId: currentUsername,
+      userRole: 'admin',
+      actionType: 'ombor_kirimi',
+      actionTitle: `Eng kam sotilish narxi o'zgartirildi: ${updatedProduct.brand} - ${updatedProduct.name}`,
+      details: `${oldPrice} USD (1 ${oldUnitLabel}) → ${updatedProduct.minSellingPrice} USD (1 ${newUnitLabel})`,
+      metadata: {
+        productId: updatedProduct.id,
+        oldMinSellingPrice: oldPrice,
+        newMinSellingPrice: updatedProduct.minSellingPrice,
+      },
+    });
+
+    showToast(
+      `"${updatedProduct.brand} - ${updatedProduct.name}" eng kam sotilish narxi ${updatedProduct.minSellingPrice} USD (1 ${newUnitLabel}) qilib saqlandi!`
+    );
+  };
+
+  // Bulk Update Minimum Selling Prices across multiple Warehouse Products (Cheklovlarsiz, faqat adminlar)
+  const handleBulkUpdateWarehouseMinSellingPrices = async (
+    updates: Array<{
+      id: string;
+      minSellingPrice: number;
+      minSellingPricingUnitType?: 'piece' | 'package';
+    }>
+  ) => {
+    const currentUsername = user?.username || 'adminc';
+    if (user?.role !== 'admin' && currentUsername !== 'adminc' && currentUsername !== 'adminc1') {
+      showToast("Faqat adminlar eng kam sotilish narxlarini o'zgartira oladi!");
+      return;
+    }
+
+    const results = storageService.bulkUpdateWarehouseMinSellingPrices(updates, currentUsername);
+    if (results.length === 0) {
+      showToast("O'zgartirilgan eng kam sotilish narxlari topilmadi.");
+      return;
+    }
+
+    setWarehouseProducts(storageService.getWarehouseProducts());
+    await syncWarehouseProductsBulkToFirestore(results.map((r) => r.updatedProduct));
+
+    addSystemLog({
+      userId: currentUsername,
+      userRole: 'admin',
+      actionType: 'ombor_kirimi',
+      actionTitle: `${results.length} ta mahsulotning eng kam sotilish narxi o'zgartirildi`,
+      details: results
+        .slice(0, 10)
+        .map(
+          (r) =>
+            `${r.updatedProduct.brand} - ${r.updatedProduct.name}: ${r.oldPrice} → ${r.updatedProduct.minSellingPrice} USD`
+        )
+        .join('; ') + (results.length > 10 ? ` ... (jami ${results.length} ta)` : ''),
+      metadata: {
+        updatedCount: results.length,
+        productIds: results.map((r) => r.updatedProduct.id),
+      },
+    });
+
+    showToast(
+      `${results.length} ta mahsulotning eng kam sotilish narxi muvaffaqiyatli yangilandi!`
+    );
+  };
+
   // Delete Warehouse Product
   const handleDeleteWarehouseProduct = async (id: string) => {
     const currentUsername = user?.username || 'adminc';
@@ -4336,6 +4432,7 @@ export default function App() {
                     dailyPlans={dailyPlans}
                     systemLogs={systemLogs}
                     onDeleteWarehouseProduct={handleDeleteWarehouseProduct}
+                    onUpdateWarehouseMinSellingPrice={handleUpdateWarehouseMinSellingPrice}
                     userRole={user.role}
                   />
                 </section>
@@ -4832,6 +4929,7 @@ export default function App() {
           onSave={handleSaveWarehouseProduct}
           onBulkImport={handleBulkImportWarehouseProducts}
           onUpdate={handleUpdateWarehouseProduct}
+          onUpdateMinSellingPrice={handleUpdateWarehouseMinSellingPrice}
           editingProduct={editingWarehouseProduct}
           currentUsername={user.username}
         />
@@ -4849,6 +4947,8 @@ export default function App() {
             setIsWarehouseModalOpen(true);
           }}
           onDeleteProduct={handleDeleteWarehouseProduct}
+          onUpdateMinSellingPrice={handleUpdateWarehouseMinSellingPrice}
+          onBulkUpdateMinSellingPrices={handleBulkUpdateWarehouseMinSellingPrices}
           onOpenIntakeModal={() => {
             setEditingWarehouseProduct(null);
             setIsWarehouseModalOpen(true);

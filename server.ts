@@ -664,9 +664,9 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
         const incomingHist = Array.isArray(w.stockHistory) ? w.stockHistory.length : 0;
         const existingHist = Array.isArray(existing.stockHistory) ? existing.stockHistory.length : 0;
         if (
-          incomingEdits > existingEdits ||
-          incomingHist > existingHist ||
-          incomingMs >= existingMs
+          incomingMs > existingMs ||
+          (incomingMs === existingMs &&
+            (incomingEdits > existingEdits || incomingHist >= existingHist))
         ) {
           sharedState.warehouseProducts[w.id] = w;
         }

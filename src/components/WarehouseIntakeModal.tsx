@@ -34,6 +34,11 @@ interface Props {
   onBulkImport?: (products: ImportedWarehouseProductPayload[]) => void;
   onUpdate?: (id: string, product: Omit<WarehouseProduct, 'id' | 'createdAt'>) => void;
   editingProduct?: WarehouseProduct | null;
+  onUpdateMinSellingPrice?: (
+    id: string,
+    minSellingPrice: number,
+    minSellingPricingUnitType?: 'piece' | 'package'
+  ) => void;
   currentUsername: string;
   initialMode?: 'single' | 'excel';
 }
@@ -45,6 +50,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
   onBulkImport,
   onUpdate,
   editingProduct,
+  onUpdateMinSellingPrice,
   currentUsername,
   initialMode = 'single',
 }) => {
@@ -136,11 +142,11 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
       );
       setMinSellingPrice(
         String(
-          editingProduct.minSellingPrice !== undefined && editingProduct.minSellingPrice > 0
+          editingProduct.minSellingPrice !== undefined
             ? editingProduct.minSellingPrice
-            : editingProduct.price && editingProduct.price > 0
+            : editingProduct.price !== undefined && editingProduct.price > 0
             ? editingProduct.price
-            : 35
+            : 0
         )
       );
     } else {
@@ -242,7 +248,9 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
   // Agar 2.2-kichik blok tashlab ketilgan bo'lsa, narx va kirim birligi avtomatik 'piece' (dona/idish) bo'ladi
   const effectivePricingUnitType: 'piece' | 'package' = hasPackageUnit ? pricingUnitType : 'piece';
   const effectiveIntakeUnitType: 'package' | 'piece' = hasPackageUnit ? intakeUnitType : 'piece';
-  const effectiveMinSellingUnitType: 'piece' | 'package' = hasPackageUnit
+  const canUsePackageForMinSelling =
+    hasPackageUnit || (Boolean(editingProduct) && !skipSubBlock22 && Boolean(packageUnitName.trim()));
+  const effectiveMinSellingUnitType: 'piece' | 'package' = canUsePackageForMinSelling
     ? minSellingPricingUnitType
     : 'piece';
 
@@ -257,8 +265,8 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
   const parsedVolumePerPiece = parseFloat(volumePerPiece) || 0;
   const parsedMinSellingPrice = Math.max(0, parseFloat(minSellingPrice) || 0);
 
-  // 5-blok 4-blok ochilganda va kirim soni (0 yoki undan katta) kiritilganda ochiladi
-  const isBlock5Unlocked = isBlock4Unlocked && hasValidIntakeQty;
+  // 5-blok: Tahrirlash rejimida cheklovlarsiz doim ochiq; yangi mahsulotda 4-blokdan keyin ochiladi
+  const isBlock5Unlocked = Boolean(editingProduct) || (isBlock4Unlocked && hasValidIntakeQty);
   const isBlock5Valid = useMemo(() => {
     if (!isBlock5Unlocked) return false;
     const val = parseFloat(minSellingPrice);
@@ -427,11 +435,18 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
       return;
     }
     const effectiveIntakeDate = intakeDate || todayStr;
-    if (effectiveIntakeDate > todayStr) {
+    const initialEditingDate = editingProduct?.intakeDate || todayStr;
+    const isIntakeDateModified = !editingProduct || effectiveIntakeDate !== initialEditingDate;
+    if (isIntakeDateModified && effectiveIntakeDate > todayStr) {
       setFormError(`Kelajakdagi sanaga (${effectiveIntakeDate}) ombor kirimi qilib bo'lmaydi!`);
       return;
     }
-    if (editingProduct && editingEarliestSaleDate && effectiveIntakeDate > editingEarliestSaleDate) {
+    if (
+      editingProduct &&
+      isIntakeDateModified &&
+      editingEarliestSaleDate &&
+      effectiveIntakeDate > editingEarliestSaleDate
+    ) {
       setFormError(
         `Ushbu mahsulot bo'yicha ${editingEarliestSaleDate} sanasida sotuv mavjud — kirim sanasini (${effectiveIntakeDate}) sotuvdan keyingi sanaga o'zgartirib bo'lmaydi!`
       );
@@ -1490,7 +1505,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                   <option value="piece">
                     1 {pieceUnitName || 'dona'} uchun eng kam sotilish narxi
                   </option>
-                  {hasPackageUnit && (
+                  {canUsePackageForMinSelling && (
                     <option value="package">
                       1 {packageUnitName || 'korobka'} uchun eng kam sotilish narxi
                     </option>
@@ -1534,6 +1549,31 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
               </div>
             </div>
 
+            {editingProduct && onUpdateMinSellingPrice && (
+              <div className="mt-3 p-3 rounded-xl bg-indigo-50/90 border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="text-[11px] text-indigo-950 leading-snug">
+                  <span className="font-bold">Admin tezkor saqlash (cheklovsiz):</span>{' '}
+                  Sana, qoldiq yoki yuqoridagi bloklarga qaramay faqat eng kam sotilish narxini darhol yangilang.
+                </div>
+                <button
+                  type="button"
+                  disabled={!isBlock5Valid}
+                  onClick={() => {
+                    if (!isBlock5Valid || !editingProduct) return;
+                    onUpdateMinSellingPrice(
+                      editingProduct.id,
+                      parsedMinSellingPrice,
+                      effectiveMinSellingUnitType
+                    );
+                    onClose();
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:bg-neutral-300 disabled:cursor-not-allowed text-white text-xs font-bold shadow-xs transition shrink-0 cursor-pointer"
+                >
+                  Faqat sotilish narxini saqlash
+                </button>
+              </div>
+            )}
+
             {/* Dynamic Calculation breakdown for Block 5 */}
             {isBlock5Valid && (
               <>
@@ -1550,7 +1590,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                       {parsedMinSellingPrice.toLocaleString()} {currency}
                     </span>
                   </div>
-                  {hasPackageUnit && (
+                  {canUsePackageForMinSelling && (
                     <div className="text-[11px] font-mono text-indigo-700 font-semibold">
                       {effectiveMinSellingUnitType === 'piece'
                         ? `(1 ${packageUnitName || 'korobka'} = ${(Math.round(parsedMinSellingPrice * parsedPiecesPerPkg * 100) / 100).toLocaleString()} ${currency})`

@@ -15,10 +15,14 @@ import {
   History,
   FileSpreadsheet,
   PackageCheck,
+  Check,
+  DollarSign,
+  Save,
 } from 'lucide-react';
 import { WarehouseProduct } from '../types';
 import { storageService } from '../services/storage';
 import { formatWarehouseStock, calculateProfitMargin } from '../utils/format';
+import { sanitizeDecimalInputStr } from '../utils/inputSanitizers';
 import { buildWarehouseChronologyMap, ProductChronologyResult } from '../utils/warehouseChronology';
 import { exportWarehouseInventoryToXLSX } from '../utils/excelExport';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
@@ -29,6 +33,18 @@ interface Props {
   products: WarehouseProduct[];
   onEditProduct: (product: WarehouseProduct) => void;
   onDeleteProduct: (id: string) => void;
+  onUpdateMinSellingPrice?: (
+    id: string,
+    minSellingPrice: number,
+    minSellingPricingUnitType?: 'piece' | 'package'
+  ) => void;
+  onBulkUpdateMinSellingPrices?: (
+    updates: Array<{
+      id: string;
+      minSellingPrice: number;
+      minSellingPricingUnitType?: 'piece' | 'package';
+    }>
+  ) => Promise<void> | void;
   onOpenIntakeModal: () => void;
   onOpenInflowsModal?: () => void;
 }
@@ -39,6 +55,8 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
   products,
   onEditProduct,
   onDeleteProduct,
+  onUpdateMinSellingPrice,
+  onBulkUpdateMinSellingPrices,
   onOpenIntakeModal,
   onOpenInflowsModal,
 }) => {
@@ -49,6 +67,16 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
   const [selectedProductForHistory, setSelectedProductForHistory] = useState<WarehouseProduct | null>(null);
   const [showAllPrices, setShowAllPrices] = useState(false);
   const [revealedPriceIds, setRevealedPriceIds] = useState<Record<string, boolean>>({});
+  const [editingMinPriceId, setEditingMinPriceId] = useState<string | null>(null);
+  const [editingMinPriceStr, setEditingMinPriceStr] = useState<string>('');
+  const [editingMinPriceUnit, setEditingMinPriceUnit] = useState<'piece' | 'package'>('piece');
+  const [isBulkPriceMode, setIsBulkPriceMode] = useState(false);
+  const [bulkDrafts, setBulkDrafts] = useState<
+    Record<string, { priceStr: string; unitType: 'piece' | 'package' }>
+  >({});
+  const [batchOpType, setBatchOpType] = useState<'add_usd' | 'sub_usd' | 'add_pct' | 'sub_pct' | 'set_usd'>('add_usd');
+  const [batchOpValue, setBatchOpValue] = useState<string>('');
+  const [isSavingBulkPrices, setIsSavingBulkPrices] = useState(false);
 
   const formatYMD = (d: Date): string => {
     const year = d.getFullYear();
@@ -124,6 +152,116 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
   }, [filteredProducts, snapshotDate, chronologyMap]);
 
   const [isExportingExcel, setIsExportingExcel] = useState(false);
+
+  const getProductCurrentMinPrice = (p: WarehouseProduct): number =>
+    p.minSellingPrice !== undefined ? p.minSellingPrice : p.price || 0;
+
+  const getProductCurrentMinUnit = (p: WarehouseProduct): 'piece' | 'package' => {
+    const hasPkg = Boolean(p.packageUnitName && p.packageUnitName.trim());
+    const u = p.minSellingPricingUnitType || p.pricingUnitType || 'piece';
+    return u === 'package' && hasPkg ? 'package' : 'piece';
+  };
+
+  const startSingleMinPriceEdit = (p: WarehouseProduct) => {
+    setEditingMinPriceId(p.id);
+    setEditingMinPriceStr(String(getProductCurrentMinPrice(p)));
+    setEditingMinPriceUnit(getProductCurrentMinUnit(p));
+    setRevealedPriceIds((prev) => ({ ...prev, [p.id]: true }));
+  };
+
+  const saveSingleMinPriceEdit = (p: WarehouseProduct) => {
+    if (!onUpdateMinSellingPrice) return;
+    const val = parseFloat(editingMinPriceStr);
+    const cleanVal = !isNaN(val) && val >= 0 ? Math.round(val * 100) / 100 : 0;
+    onUpdateMinSellingPrice(p.id, cleanVal, editingMinPriceUnit);
+    setEditingMinPriceId(null);
+  };
+
+  const enterBulkPriceMode = () => {
+    const initialDrafts: Record<string, { priceStr: string; unitType: 'piece' | 'package' }> = {};
+    products.forEach((p) => {
+      initialDrafts[p.id] = {
+        priceStr: String(getProductCurrentMinPrice(p)),
+        unitType: getProductCurrentMinUnit(p),
+      };
+    });
+    setBulkDrafts(initialDrafts);
+    setEditingMinPriceId(null);
+    setShowAllPrices(true);
+    setIsBulkPriceMode(true);
+  };
+
+  const exitBulkPriceMode = () => {
+    setIsBulkPriceMode(false);
+    setBulkDrafts({});
+    setBatchOpValue('');
+  };
+
+  const applyBatchAdjustmentToFiltered = () => {
+    const num = parseFloat(batchOpValue);
+    if (isNaN(num) || num < 0) return;
+
+    setBulkDrafts((prev) => {
+      const next = { ...prev };
+      filteredProducts.forEach((p) => {
+        const curDraft = next[p.id] || {
+          priceStr: String(getProductCurrentMinPrice(p)),
+          unitType: getProductCurrentMinUnit(p),
+        };
+        const base = Math.max(0, parseFloat(curDraft.priceStr) || 0);
+        let updated = base;
+        if (batchOpType === 'add_usd') updated = base + num;
+        else if (batchOpType === 'sub_usd') updated = Math.max(0, base - num);
+        else if (batchOpType === 'add_pct') updated = base * (1 + num / 100);
+        else if (batchOpType === 'sub_pct') updated = Math.max(0, base * (1 - num / 100));
+        else if (batchOpType === 'set_usd') updated = num;
+        next[p.id] = {
+          ...curDraft,
+          priceStr: String(Math.round(updated * 100) / 100),
+        };
+      });
+      return next;
+    });
+  };
+
+  const changedBulkUpdates = useMemo(() => {
+    if (!isBulkPriceMode) return [];
+    const list: Array<{
+      id: string;
+      minSellingPrice: number;
+      minSellingPricingUnitType: 'piece' | 'package';
+    }> = [];
+    products.forEach((p) => {
+      const d = bulkDrafts[p.id];
+      if (!d) return;
+      const parsed = parseFloat(d.priceStr);
+      if (d.priceStr.trim() === '' || isNaN(parsed) || parsed < 0) return;
+      const clean = Math.round(parsed * 100) / 100;
+      const curPrice = getProductCurrentMinPrice(p);
+      const curUnit = getProductCurrentMinUnit(p);
+      if (clean !== curPrice || d.unitType !== curUnit) {
+        list.push({
+          id: p.id,
+          minSellingPrice: clean,
+          minSellingPricingUnitType: d.unitType,
+        });
+      }
+    });
+    return list;
+  }, [isBulkPriceMode, bulkDrafts, products]);
+
+  const handleSaveBulkPrices = async () => {
+    if (!onBulkUpdateMinSellingPrices || changedBulkUpdates.length === 0 || isSavingBulkPrices) {
+      return;
+    }
+    setIsSavingBulkPrices(true);
+    try {
+      await onBulkUpdateMinSellingPrices(changedBulkUpdates);
+      exitBulkPriceMode();
+    } finally {
+      setIsSavingBulkPrices(false);
+    }
+  };
 
   const handleExportWarehouseExcel = async () => {
     if (isExportingExcel || filteredProducts.length === 0) return;
@@ -250,6 +388,26 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap shrink-0 text-xs font-semibold">
+              {onBulkUpdateMinSellingPrices && products.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => (isBulkPriceMode ? exitBulkPriceMode() : enterBulkPriceMode())}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-bold transition cursor-pointer shadow-2xs ${
+                    isBulkPriceMode
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border-indigo-200'
+                  }`}
+                  title="Bazadagi barcha mahsulotlarning eng kam sotilish narxlarini cheklovsiz ommaviy o'zgartirish"
+                >
+                  <DollarSign className="w-3.5 h-3.5" />
+                  <span>
+                    {isBulkPriceMode
+                      ? 'Ommaviy narxlashdan chiqish'
+                      : "Sotilish narxlarini o'zgartirish"}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setShowAllPrices((prev) => !prev)}
@@ -282,6 +440,77 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
               )}
             </div>
           </div>
+
+          {isBulkPriceMode && onBulkUpdateMinSellingPrices && (
+            <div className="p-3 rounded-2xl bg-indigo-50/90 border border-indigo-300 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+              <div className="space-y-1">
+                <div className="font-extrabold text-indigo-950 flex items-center gap-1.5">
+                  <DollarSign className="w-4 h-4 text-indigo-700" />
+                  <span>
+                    Barcha mahsulotlarning eng kam sotilish narxlarini tahrirlash (cheklovsiz)
+                  </span>
+                </div>
+                <p className="text-[11px] text-indigo-800">
+                  Har bir mahsulot narxini alohida yozing yoki filtrdagi {filteredProducts.length} ta mahsulotga birdaniga qo&apos;llang.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={batchOpType}
+                  onChange={(e) => setBatchOpType(e.target.value as any)}
+                  className="px-2.5 py-1.5 rounded-xl border border-indigo-300 bg-white text-indigo-950 font-bold outline-none"
+                >
+                  <option value="add_usd">+ Qo&apos;shish (USD)</option>
+                  <option value="sub_usd">- Kamaytirish (USD)</option>
+                  <option value="add_pct">+ Oshirish (%)</option>
+                  <option value="sub_pct">- Kamaytirish (%)</option>
+                  <option value="set_usd">= Aniq narx (USD)</option>
+                </select>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={batchOpValue}
+                  onChange={(e) =>
+                    setBatchOpValue(
+                      sanitizeDecimalInputStr(e.target.value, { max: 1_000_000_000, maxDecimals: 2 })
+                    )
+                  }
+                  placeholder="Qiymat..."
+                  className="w-24 px-2.5 py-1.5 rounded-xl border border-indigo-300 bg-white font-mono font-bold text-neutral-900 outline-none focus:border-indigo-600"
+                />
+                <button
+                  type="button"
+                  disabled={!batchOpValue.trim() || filteredProducts.length === 0}
+                  onClick={applyBatchAdjustmentToFiltered}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 disabled:opacity-50 text-indigo-900 border border-indigo-300 font-bold transition cursor-pointer"
+                >
+                  {filteredProducts.length} tasiga qo&apos;llash
+                </button>
+                <button
+                  type="button"
+                  disabled={changedBulkUpdates.length === 0 || isSavingBulkPrices}
+                  onClick={handleSaveBulkPrices}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-neutral-300 disabled:cursor-not-allowed text-white font-bold shadow-xs transition cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>
+                    {isSavingBulkPrices
+                      ? 'Saqlanmoqda...'
+                      : `Barchasini saqlash (${changedBulkUpdates.length} ta)`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={exitBulkPriceMode}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-neutral-100 text-neutral-700 border border-neutral-300 font-semibold cursor-pointer"
+                >
+                  Bekor qilish
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Sana bo'yicha ombor qoldig'ini ko'rish paneli */}
           <div className="p-2.5 rounded-2xl bg-teal-50/70 border border-teal-200 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -561,25 +790,159 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                           </div>
 
                           {/* 5. Eng kam sotilish narxi */}
-                          <div>
+                          <div onClick={(e) => e.stopPropagation()}>
                             <div className="flex items-center gap-1">
                               <span className="text-indigo-700 font-semibold block text-[11px]">
                                 Eng kam sotilish:
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => toggleProductPriceVisibility(p.id)}
-                                className="text-indigo-400 hover:text-indigo-800 p-0.5 rounded cursor-pointer"
-                                title="Ko'rish / Yashirish"
-                              >
-                                {isPriceVisible ? (
-                                  <EyeOff className="w-3 h-3" />
-                                ) : (
-                                  <Eye className="w-3 h-3" />
-                                )}
-                              </button>
+                              {!isBulkPriceMode && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleProductPriceVisibility(p.id)}
+                                  className="text-indigo-400 hover:text-indigo-800 p-0.5 rounded cursor-pointer"
+                                  title="Ko'rish / Yashirish"
+                                >
+                                  {isPriceVisible ? (
+                                    <EyeOff className="w-3 h-3" />
+                                  ) : (
+                                    <Eye className="w-3 h-3" />
+                                  )}
+                                </button>
+                              )}
+                              {onUpdateMinSellingPrice && !isBulkPriceMode && editingMinPriceId !== p.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => startSingleMinPriceEdit(p)}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold transition cursor-pointer"
+                                  title="Eng kam sotilish narxini cheklovsiz o'zgartirish"
+                                >
+                                  <Edit3 className="w-2.5 h-2.5" />
+                                  <span>O&apos;zgartirish</span>
+                                </button>
+                              )}
                             </div>
-                            {isPriceVisible ? (
+
+                            {isBulkPriceMode ? (() => {
+                              const draft = bulkDrafts[p.id] || {
+                                priceStr: String(getProductCurrentMinPrice(p)),
+                                unitType: getProductCurrentMinUnit(p),
+                              };
+                              const hasPkg = Boolean(p.packageUnitName && p.packageUnitName.trim());
+                              const parsedDraft = parseFloat(draft.priceStr);
+                              const isModified =
+                                !isNaN(parsedDraft) &&
+                                (Math.round(parsedDraft * 100) / 100 !== getProductCurrentMinPrice(p) ||
+                                  draft.unitType !== getProductCurrentMinUnit(p));
+                              return (
+                                <div className="mt-1 space-y-1">
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      value={draft.priceStr}
+                                      onChange={(e) => {
+                                        const val = sanitizeDecimalInputStr(e.target.value, {
+                                          max: 1_000_000_000,
+                                          maxDecimals: 2,
+                                        });
+                                        setBulkDrafts((prev) => ({
+                                          ...prev,
+                                          [p.id]: { ...draft, priceStr: val },
+                                        }));
+                                      }}
+                                      className={`w-24 px-2 py-1 rounded-lg border text-xs font-mono font-bold bg-white outline-none ${
+                                        isModified
+                                          ? 'border-emerald-500 ring-1 ring-emerald-300 text-emerald-950'
+                                          : 'border-indigo-300 text-indigo-950 focus:border-indigo-600'
+                                      }`}
+                                    />
+                                    <span className="text-[10px] font-mono font-bold text-indigo-900">USD</span>
+                                  </div>
+                                  {hasPkg ? (
+                                    <select
+                                      value={draft.unitType}
+                                      onChange={(e) => {
+                                        const u = e.target.value as 'piece' | 'package';
+                                        setBulkDrafts((prev) => ({
+                                          ...prev,
+                                          [p.id]: { ...draft, unitType: u },
+                                        }));
+                                      }}
+                                      className="w-full max-w-[140px] px-1.5 py-0.5 rounded-md border border-indigo-200 bg-white text-[10px] font-semibold text-neutral-800 outline-none"
+                                    >
+                                      <option value="piece">1 {p.pieceUnitName || 'dona'}</option>
+                                      <option value="package">1 {p.packageUnitName}</option>
+                                    </select>
+                                  ) : (
+                                    <span className="text-[10px] text-neutral-500 block">
+                                      (1 {p.pieceUnitName || 'dona'})
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })() : editingMinPriceId === p.id ? (
+                              <div className="mt-1 space-y-1.5">
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    autoFocus
+                                    value={editingMinPriceStr}
+                                    onChange={(e) =>
+                                      setEditingMinPriceStr(
+                                        sanitizeDecimalInputStr(e.target.value, {
+                                          max: 1_000_000_000,
+                                          maxDecimals: 2,
+                                        })
+                                      )
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        saveSingleMinPriceEdit(p);
+                                      } else if (e.key === 'Escape') {
+                                        setEditingMinPriceId(null);
+                                      }
+                                    }}
+                                    className="w-24 px-2 py-1 rounded-lg border border-indigo-400 text-xs font-mono font-bold text-neutral-900 bg-white outline-none focus:border-indigo-600"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => saveSingleMinPriceEdit(p)}
+                                    className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                                    title="Saqlash"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingMinPriceId(null)}
+                                    className="p-1.5 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-700 cursor-pointer"
+                                    title="Bekor qilish"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                                {p.packageUnitName && p.packageUnitName.trim() ? (
+                                  <select
+                                    value={editingMinPriceUnit}
+                                    onChange={(e) =>
+                                      setEditingMinPriceUnit(e.target.value as 'piece' | 'package')
+                                    }
+                                    className="w-full max-w-[140px] px-1.5 py-0.5 rounded-md border border-indigo-200 bg-white text-[10px] font-semibold text-neutral-800 outline-none"
+                                  >
+                                    <option value="piece">1 {p.pieceUnitName || 'dona'}</option>
+                                    <option value="package">1 {p.packageUnitName}</option>
+                                  </select>
+                                ) : (
+                                  <span className="text-[10px] text-neutral-500 block">
+                                    (1 {p.pieceUnitName || 'dona'})
+                                  </span>
+                                )}
+                              </div>
+                            ) : isPriceVisible ? (
                               <>
                                 <span className="font-bold font-mono text-indigo-900">
                                   {(p.minSellingPrice !== undefined
@@ -604,7 +967,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                                 className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-semibold text-[11px] border border-indigo-200 cursor-pointer"
                               >
                                 <Eye className="w-3 h-3 text-indigo-700" />
-                                <span>Ko'rish</span>
+                                <span>Ko&apos;rish</span>
                               </button>
                             )}
                           </div>
