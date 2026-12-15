@@ -22,6 +22,7 @@ import {
   DailyPlanChangeRecord,
   DailyPlanChangeDetail,
   UserDeviceSession,
+  WarehouseZakupIntake,
 } from '../types';
 import {
   mergeDeviceSessionsLists,
@@ -66,12 +67,14 @@ const FIREBASE_CONFIG_KEY = 'savdo_firebase_config_v1';
 const SYNC_TIMESTAMP_KEY = 'savdo_last_synced_at';
 const DAILY_PLANS_KEY = 'savdo_daily_plans_v1';
 const WAREHOUSE_KEY = 'savdo_warehouse_products_v1';
+const ZAKUP_INTAKES_KEY = 'savdo_warehouse_zakup_intakes_v1';
 const MONTHLY_PLANS_KEY = 'savdo_monthly_plans_v1';
 const AGENT_MONTHLY_PLAN_PERMISSION_KEY = 'savdo_agent_monthly_plan_permission_v1';
 export const MANAGED_PROFILES_KEY = 'savdo_managed_profiles_v1';
 export const DEVICE_SESSIONS_KEY = 'savdo_device_sessions_v1';
 export const DELETED_CLIENT_IDS_KEY = 'savdo_deleted_client_ids_v1';
 export const DELETED_WAREHOUSE_IDS_KEY = 'savdo_deleted_warehouse_ids_v1';
+export const DELETED_ZAKUP_IDS_KEY = 'savdo_deleted_zakup_ids_v1';
 export const DELETED_PLAN_IDS_KEY = 'savdo_deleted_plan_ids_v1';
 export const APP_INITIALIZED_KEY = 'savdo_app_initialized_v1';
 
@@ -288,6 +291,32 @@ export function markWarehouseProductAsDeleted(productId: string): void {
 }
 
 let deletedPlanIdsCache: Set<string> | null = null;
+let deletedZakupIdsCache: Set<string> | null = null;
+
+export function getDeletedZakupIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  if (deletedZakupIdsCache) return deletedZakupIdsCache;
+  try {
+    const raw = localStorage.getItem(DELETED_ZAKUP_IDS_KEY);
+    deletedZakupIdsCache = raw ? new Set(JSON.parse(raw)) : new Set();
+    return deletedZakupIdsCache;
+  } catch {
+    deletedZakupIdsCache = new Set();
+    return deletedZakupIdsCache;
+  }
+}
+
+export function markZakupIntakeAsDeleted(zakupId: string): void {
+  if (typeof window === 'undefined' || !zakupId) return;
+  try {
+    const ids = getDeletedZakupIds();
+    if (ids.has(zakupId)) return;
+    ids.add(zakupId);
+    localStorage.setItem(DELETED_ZAKUP_IDS_KEY, JSON.stringify(Array.from(ids)));
+  } catch (e) {
+    console.error('Failed to mark zakup intake as deleted', e);
+  }
+}
 
 export function getDeletedPlanIds(): Set<string> {
   if (typeof window === 'undefined') return new Set();
@@ -336,6 +365,7 @@ class StorageService {
   private clientsMapCache: Map<string, Client> | null = null;
   private plansCache: DailyPlanItem[] | null = null;
   private warehouseCache: WarehouseProduct[] | null = null;
+  private zakupIntakesCache: WarehouseZakupIntake[] | null = null;
   private monthlyPlansCache: MonthlyPlan[] | null = null;
   private agentMonthlyPlanPermissionCache: AgentMonthlyPlanPermission | null = null;
   private managedProfilesCache: ManagedUserProfile[] | null = null;
@@ -351,9 +381,11 @@ class StorageService {
         localStorage.setItem(STORAGE_KEY, '[]');
         localStorage.setItem(DAILY_PLANS_KEY, '[]');
         localStorage.setItem(WAREHOUSE_KEY, '[]');
+        localStorage.setItem(ZAKUP_INTAKES_KEY, '[]');
         localStorage.setItem(MONTHLY_PLANS_KEY, '[]');
         localStorage.removeItem(DELETED_CLIENT_IDS_KEY);
         localStorage.removeItem(DELETED_WAREHOUSE_IDS_KEY);
+        localStorage.removeItem(DELETED_ZAKUP_IDS_KEY);
         localStorage.removeItem(DELETED_PLAN_IDS_KEY);
         localStorage.setItem('savdo_system_logs_v1', '[]');
         localStorage.removeItem('savdo_system_archives_v1');
@@ -416,12 +448,15 @@ class StorageService {
     this.clientsMapCache = null;
     this.plansCache = null;
     this.warehouseCache = null;
+    this.zakupIntakesCache = null;
     this.monthlyPlansCache = null;
     this.agentMonthlyPlanPermissionCache = null;
     this.managedProfilesCache = null;
     this.deviceSessionsCache = null;
     deletedClientIdsCache = null;
     deletedWarehouseIdsCache = null;
+    deletedZakupIdsCache = null;
+    deletedPlanIdsCache = null;
   }
 
   public subscribe(cb: () => void): () => void {
@@ -5191,6 +5226,155 @@ class StorageService {
       localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(updated));
     } catch (e) {
       console.error('Failed to delete warehouse product from localStorage:', e);
+    }
+    this.notify();
+  }
+
+  // ==========================================
+  // SEPARATE ZAKUP INTAKES DATABASE (Asosiy ombor zaxirasiga ta'sir qilmaydi)
+  // ==========================================
+  public getZakupIntakes(): WarehouseZakupIntake[] {
+    if (typeof window === 'undefined') return [];
+    if (this.zakupIntakesCache) return this.zakupIntakesCache;
+    try {
+      const raw = localStorage.getItem(ZAKUP_INTAKES_KEY);
+      if (!raw) {
+        this.zakupIntakesCache = [];
+        return [];
+      }
+      const deletedIds = getDeletedZakupIds();
+      const parsed = JSON.parse(raw);
+      const list: WarehouseZakupIntake[] = Array.isArray(parsed)
+        ? parsed
+            .filter(
+              (z): z is WarehouseZakupIntake =>
+                Boolean(z && typeof z === 'object' && z.id && !deletedIds.has(z.id) && !isLegacyWipedRecord(z.id))
+            )
+            .map((z) => {
+              const qty = Math.max(0, Number(z.quantity) || 0);
+              const price = Math.max(0, Number(z.purchasePrice) || 0);
+              const totalPieces = Math.max(0, Number(z.totalPieces) || qty);
+              const totalSum =
+                Number.isFinite(Number(z.totalSum)) && Number(z.totalSum) >= 0
+                  ? Math.round(Number(z.totalSum) * 100) / 100
+                  : Math.round(qty * price * 100) / 100;
+              return {
+                ...z,
+                unitType: (z.unitType === 'package' ? 'package' : 'piece') as 'package' | 'piece',
+                unitLabel: String(z.unitLabel || z.pieceUnitName || 'dona'),
+                quantity: qty,
+                totalPieces,
+                currency: String(z.currency || 'USD'),
+                purchasePrice: Math.round(price * 100) / 100,
+                totalSum,
+                intakeDate: toLocalDateKey(z.intakeDate) || toLocalDateKey(z.createdAt) || toLocalDateKey(new Date()),
+              };
+            })
+            .sort((a, b) => {
+              if (b.intakeDate !== a.intakeDate) return b.intakeDate.localeCompare(a.intakeDate);
+              return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+            })
+        : [];
+      this.zakupIntakesCache = list;
+      return list;
+    } catch {
+      this.zakupIntakesCache = [];
+      return [];
+    }
+  }
+
+  public saveZakupIntakes(items: WarehouseZakupIntake[]): void {
+    const deletedIds = getDeletedZakupIds();
+    const cleaned = Array.isArray(items)
+      ? items
+          .filter(
+            (z): z is WarehouseZakupIntake =>
+              Boolean(z && typeof z === 'object' && z.id && !deletedIds.has(z.id) && !isLegacyWipedRecord(z.id))
+          )
+          .sort((a, b) => {
+            if (b.intakeDate !== a.intakeDate) return b.intakeDate.localeCompare(a.intakeDate);
+            return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+          })
+      : [];
+    this.zakupIntakesCache = cleaned;
+    try {
+      localStorage.setItem(ZAKUP_INTAKES_KEY, JSON.stringify(cleaned));
+    } catch (e) {
+      console.error('Failed to save zakup intakes to localStorage:', e);
+    }
+    this.notify();
+  }
+
+  public addZakupIntake(
+    data: {
+      product: WarehouseProduct;
+      quantity: number;
+      unitType: 'package' | 'piece';
+      purchasePrice: number;
+      intakeDate: string;
+      note?: string;
+    },
+    author: string
+  ): WarehouseZakupIntake {
+    const nowIso = new Date().toISOString();
+    const hasPkg = Boolean(
+      data.product.packageUnitName &&
+        data.product.packageUnitName.trim() &&
+        (data.product.piecesPerPackage || 1) > 1
+    );
+    const piecesPerPkg = hasPkg && data.product.piecesPerPackage ? data.product.piecesPerPackage : 1;
+    const unitType: 'package' | 'piece' = hasPkg && data.unitType === 'package' ? 'package' : 'piece';
+    const unitLabel =
+      unitType === 'package' && data.product.packageUnitName
+        ? data.product.packageUnitName.trim()
+        : data.product.pieceUnitName || 'dona';
+    const quantity = Math.max(0, Math.round((Number(data.quantity) || 0) * 100) / 100);
+    const totalPieces =
+      unitType === 'package'
+        ? Math.round(quantity * piecesPerPkg * 100) / 100
+        : quantity;
+    const purchasePrice = Math.max(0, Math.round((Number(data.purchasePrice) || 0) * 100) / 100);
+    const totalSum = Math.round(quantity * purchasePrice * 100) / 100;
+    const intakeDate = toLocalDateKey(data.intakeDate) || toLocalDateKey(nowIso);
+
+    const record: WarehouseZakupIntake = {
+      id: `zakup_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      warehouseProductId: data.product.id,
+      brand: data.product.brand || 'Umumiy',
+      productName: data.product.name,
+      mark1: data.product.mark1 || '',
+      unitType,
+      unitLabel,
+      pieceUnitName: data.product.pieceUnitName || 'dona',
+      piecesPerPackage: piecesPerPkg,
+      quantity,
+      totalPieces,
+      currency: data.product.currency || 'USD',
+      purchasePrice,
+      totalSum,
+      intakeDate,
+      note: data.note?.trim() || undefined,
+      createdBy: author || 'adminc',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const existing = this.getZakupIntakes();
+    this.saveZakupIntakes([record, ...existing]);
+    return record;
+  }
+
+  public deleteZakupIntake(id: string): void {
+    if (!id) return;
+    markZakupIntakeAsDeleted(id);
+    try {
+      const current = this.getZakupIntakes();
+      const deletedIds = getDeletedZakupIds();
+      const updated = current.filter((z) => z && z.id !== id && !deletedIds.has(z.id));
+      this.zakupIntakesCache = updated;
+      localStorage.setItem(ZAKUP_INTAKES_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.error('Failed to delete zakup intake from localStorage:', e);
     }
     this.notify();
   }

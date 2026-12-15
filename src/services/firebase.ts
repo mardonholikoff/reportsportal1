@@ -24,6 +24,7 @@ import {
   ManagedUserProfile,
   AuthUser,
   UserDeviceSession,
+  WarehouseZakupIntake,
 } from '../types';
 import {
   mergeManagedProfilesLists,
@@ -42,6 +43,8 @@ import {
   markClientAsDeleted,
   getDeletedWarehouseIds,
   markWarehouseProductAsDeleted,
+  getDeletedZakupIds,
+  markZakupIntakeAsDeleted,
   getDeletedPlanIds,
   markPlanAsDeleted,
   isClosedPlanExpired7Days,
@@ -390,6 +393,7 @@ const LEGACY_AGENT_MONTHLY_PLAN_PERM_DOC_ID = 'app_setting_agent_monthly_plan';
 const AGENT_MONTHLY_PLAN_PERM_DOC_ID = 'sync_snap_v2_agent_monthly_plan_perm';
 const MANAGED_PROFILES_DOC_ID = 'sync_snap_v2_managed_profiles';
 const DEVICE_SESSIONS_DOC_ID = 'sync_snap_v2_device_sessions';
+const ZAKUP_INTAKES_DOC_ID = 'sync_snap_v2_zakup_intakes';
 const FIRESTORE_REST_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
 
 let hasCleanedLegacyPermDoc = false;
@@ -542,6 +546,7 @@ export async function pushToServerRelay(payload: Record<string, any>): Promise<a
 interface CloudStatePayload {
   clients: Client[];
   warehouseProducts: WarehouseProduct[];
+  zakupIntakes?: WarehouseZakupIntake[];
   dailyPlans: any[];
   systemLogs: SystemLog[];
   monthlyPlans?: MonthlyPlan[];
@@ -550,6 +555,7 @@ interface CloudStatePayload {
   deviceSessions?: UserDeviceSession[];
   deletedClientIds: string[];
   deletedWarehouseIds: string[];
+  deletedZakupIds?: string[];
   deletedPlanIds: string[];
   updatedAt: string;
   _metaClientChunks?: number;
@@ -670,6 +676,8 @@ function parseMonthlySnapshotDocs(
     let standalonePerm: AgentMonthlyPlanPermission | undefined;
     let standaloneProfiles: ManagedUserProfile[] | undefined;
     let standaloneDeviceSessions: UserDeviceSession[] | undefined;
+    let standaloneZakupIntakes: WarehouseZakupIntake[] | undefined;
+    let standaloneDeletedZakupIds: string[] = [];
     let monthlyIndex: MonthlyPlansIndexDoc | null = null;
     const standaloneMonthlyPlans: MonthlyPlan[] = [];
 
@@ -708,6 +716,16 @@ function parseMonthlySnapshotDocs(
         } else if (parsedDev && Array.isArray(parsedDev.sessions)) {
           standaloneDeviceSessions = parsedDev.sessions as UserDeviceSession[];
         }
+      } else if (d.id === ZAKUP_INTAKES_DOC_ID && typeof data.payloadJson === 'string') {
+        const parsedZakup = JSON.parse(data.payloadJson);
+        if (Array.isArray(parsedZakup)) {
+          standaloneZakupIntakes = parsedZakup as WarehouseZakupIntake[];
+        } else if (parsedZakup && Array.isArray(parsedZakup.items)) {
+          standaloneZakupIntakes = parsedZakup.items as WarehouseZakupIntake[];
+          if (Array.isArray(parsedZakup.deletedIds)) {
+            standaloneDeletedZakupIds = parsedZakup.deletedIds;
+          }
+        }
       } else if (d.id.startsWith('sync_snap_v2_clients_') && typeof data.payloadJson === 'string') {
         const idx = Number(d.id.replace('sync_snap_v2_clients_', ''));
         const parsed = JSON.parse(data.payloadJson);
@@ -741,6 +759,7 @@ function parseMonthlySnapshotDocs(
       standalonePerm ||
       standaloneProfiles ||
       standaloneDeviceSessions ||
+      standaloneZakupIntakes ||
       clientChunks.size > 0 ||
       whChunks.size > 0 ||
       planChunks.size > 0 ||
@@ -829,9 +848,17 @@ function parseMonthlySnapshotDocs(
             ])
           : undefined;
 
+      const deletedZakupIdsSet = new Set<string>([
+        ...(Array.isArray(meta?.deletedZakupIds) ? meta.deletedZakupIds : []),
+        ...standaloneDeletedZakupIds,
+      ]);
+
       return {
         clients,
         warehouseProducts,
+        zakupIntakes: (standaloneZakupIntakes || []).filter(
+          (z) => z && z.id && !deletedZakupIdsSet.has(z.id) && !isLegacyWipedRecord(z.id)
+        ),
         dailyPlans,
         monthlyPlans:
           Array.isArray(meta?.monthlyPlans) ||
@@ -847,6 +874,7 @@ function parseMonthlySnapshotDocs(
         deletedWarehouseIds: Array.isArray(meta?.deletedWarehouseIds)
           ? meta.deletedWarehouseIds
           : [],
+        deletedZakupIds: Array.from(deletedZakupIdsSet),
         deletedPlanIds: Array.from(deletedPlanIdsSet),
         updatedAt: latestUpdatedAt,
         _metaClientChunks: Number(meta?.clientChunksCount) || 0,
@@ -866,6 +894,7 @@ let lastReadFirestoreMetaUpdatedAt = '';
 let lastReadMonthlyIndexUpdatedAt = '';
 let lastReadManagedProfilesUpdatedAt = '';
 let lastReadDeviceSessionsUpdatedAt = '';
+let lastReadZakupIntakesUpdatedAt = '';
 let cachedFirestoreSnapshot: CloudStatePayload | null = null;
 let lastReadCloudWasUnchanged = false;
 
@@ -875,12 +904,13 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
   lastReadCloudWasUnchanged = false;
   let restResult: CloudStatePayload | null = null;
   try {
-    // 1. Try reading chunked v2 metadata + dedicated monthly plans index + managed profiles + device sessions via REST in parallel
-    const [meta, monthlyIndex, profilesDoc, devicesDoc] = await Promise.all([
+    // 1. Try reading chunked v2 metadata + dedicated monthly plans index + managed profiles + device sessions + zakup intakes via REST in parallel
+    const [meta, monthlyIndex, profilesDoc, devicesDoc, zakupDoc] = await Promise.all([
       readFirestoreDocJson(SNAP_META_DOC_ID),
       readFirestoreDocJson(MONTHLY_PLANS_INDEX_DOC_ID),
       readFirestoreDocJson(MANAGED_PROFILES_DOC_ID),
       readFirestoreDocJson(DEVICE_SESSIONS_DOC_ID),
+      readFirestoreDocJson(ZAKUP_INTAKES_DOC_ID),
     ]);
     const indexUpdatedAt =
       monthlyIndex && typeof monthlyIndex.updatedAt === 'string' ? monthlyIndex.updatedAt : '';
@@ -888,6 +918,8 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
       profilesDoc && typeof profilesDoc.updatedAt === 'string' ? profilesDoc.updatedAt : '';
     const devicesUpdatedAt =
       devicesDoc && typeof devicesDoc.updatedAt === 'string' ? devicesDoc.updatedAt : '';
+    const zakupUpdatedAt =
+      zakupDoc && typeof zakupDoc.updatedAt === 'string' ? zakupDoc.updatedAt : '';
     const standaloneProfilesList = Array.isArray(profilesDoc)
       ? profilesDoc
       : Array.isArray(profilesDoc?.profiles)
@@ -898,6 +930,14 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
       : Array.isArray(devicesDoc?.sessions)
       ? devicesDoc.sessions
       : undefined;
+    const standaloneZakupList: WarehouseZakupIntake[] = Array.isArray(zakupDoc)
+      ? zakupDoc
+      : Array.isArray(zakupDoc?.items)
+      ? zakupDoc.items
+      : [];
+    const standaloneDeletedZakupIds: string[] = Array.isArray(zakupDoc?.deletedIds)
+      ? zakupDoc.deletedIds
+      : [];
 
     if (meta && typeof meta === 'object') {
       const metaUpdatedAt = typeof meta.updatedAt === 'string' ? meta.updatedAt : '';
@@ -907,12 +947,14 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
       const indexUnchanged = indexUpdatedAt === lastReadMonthlyIndexUpdatedAt;
       const profilesUnchanged = profilesUpdatedAt === lastReadManagedProfilesUpdatedAt;
       const devicesUnchanged = devicesUpdatedAt === lastReadDeviceSessionsUpdatedAt;
+      const zakupUnchanged = zakupUpdatedAt === lastReadZakupIntakesUpdatedAt;
       if (
         !forceFull &&
         metaUnchanged &&
         indexUnchanged &&
         profilesUnchanged &&
         devicesUnchanged &&
+        zakupUnchanged &&
         cachedFirestoreSnapshot
       ) {
         lastReadCloudWasUnchanged = true;
@@ -1073,9 +1115,17 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
             ])
           : undefined;
 
+      const deletedZakupSet = new Set<string>([
+        ...(Array.isArray(meta.deletedZakupIds) ? meta.deletedZakupIds : []),
+        ...standaloneDeletedZakupIds,
+      ]);
+
       restResult = {
         clients,
         warehouseProducts,
+        zakupIntakes: standaloneZakupList.filter(
+          (z) => z && z.id && !deletedZakupSet.has(z.id) && !isLegacyWipedRecord(z.id)
+        ),
         dailyPlans,
         monthlyPlans:
           Array.isArray(meta.monthlyPlans) ||
@@ -1092,6 +1142,7 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
         systemLogs,
         deletedClientIds: Array.isArray(meta.deletedClientIds) ? meta.deletedClientIds : [],
         deletedWarehouseIds: Array.isArray(meta.deletedWarehouseIds) ? meta.deletedWarehouseIds : [],
+        deletedZakupIds: Array.from(deletedZakupSet),
         deletedPlanIds: Array.from(deletedPlanIdsSet),
         updatedAt: meta.updatedAt || indexUpdatedAt || new Date().toISOString(),
         _metaClientChunks: metaClientChunks,
@@ -1124,10 +1175,14 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
             )
           : [];
 
-      if (c0 || w0 || p0 || fetchedStandalone.length > 0 || monthlyIndex) {
+      if (c0 || w0 || p0 || fetchedStandalone.length > 0 || monthlyIndex || standaloneZakupList.length > 0) {
+        const deletedZakupSet = new Set<string>(standaloneDeletedZakupIds);
         restResult = {
           clients: Array.isArray(c0?.items) ? c0.items : [],
           warehouseProducts: Array.isArray(w0?.items) ? w0.items : [],
+          zakupIntakes: standaloneZakupList.filter(
+            (z) => z && z.id && !deletedZakupSet.has(z.id) && !isLegacyWipedRecord(z.id)
+          ),
           dailyPlans: Array.isArray(p0?.items) ? p0.items : [],
           monthlyPlans:
             fetchedStandalone.length > 0 || Boolean(monthlyIndex)
@@ -1136,8 +1191,9 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
           systemLogs: [],
           deletedClientIds: [],
           deletedWarehouseIds: [],
+          deletedZakupIds: Array.from(deletedZakupSet),
           deletedPlanIds: Array.from(deletedFromIndex),
-          updatedAt: indexUpdatedAt || new Date().toISOString(),
+          updatedAt: indexUpdatedAt || zakupUpdatedAt || new Date().toISOString(),
           _metaClientChunks: 0,
           _metaWarehouseChunks: 0,
           _metaPlanChunks: 0,
@@ -1161,6 +1217,7 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
       restHasExpectedPlans &&
       (restResult.clients.length > 0 ||
         restResult.warehouseProducts.length > 0 ||
+        (restResult.zakupIntakes && restResult.zakupIntakes.length > 0) ||
         restResult.dailyPlans.length > 0 ||
         (restResult.monthlyPlans && restResult.monthlyPlans.length > 0))
     ) {
@@ -1172,6 +1229,7 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
       lastReadMonthlyIndexUpdatedAt = indexUpdatedAt;
       lastReadManagedProfilesUpdatedAt = profilesUpdatedAt;
       lastReadDeviceSessionsUpdatedAt = devicesUpdatedAt;
+      lastReadZakupIntakesUpdatedAt = zakupUpdatedAt;
       cachedFirestoreSnapshot = restResult;
       return restResult;
     }
@@ -1231,6 +1289,11 @@ function mergeTwoCloudPayloads(
     ...(baseSnap?.deletedWarehouseIds || []),
     ...(overlayPayload.deletedWarehouseIds || []),
     ...Array.from(getDeletedWarehouseIds()),
+  ]);
+  const deletedZakupSet = new Set<string>([
+    ...(baseSnap?.deletedZakupIds || []),
+    ...(overlayPayload.deletedZakupIds || []),
+    ...Array.from(getDeletedZakupIds()),
   ]);
   const deletedPlanSet = new Set<string>([
     ...(baseSnap?.deletedPlanIds || []),
@@ -1377,9 +1440,32 @@ function mergeTwoCloudPayloads(
 
   const { products: normalizedMergedWh } = ensureWarehouseYukXatiNames(Array.from(whMap.values()));
 
+  const zakupMap = new Map<string, WarehouseZakupIntake>();
+  const addZakup = (z: WarehouseZakupIntake) => {
+    if (!z || !z.id || deletedZakupSet.has(z.id) || isLegacyWipedRecord(z.id)) return;
+    const ex = zakupMap.get(z.id);
+    if (!ex) {
+      zakupMap.set(z.id, z);
+      return;
+    }
+    const exMs = new Date(ex.updatedAt || ex.createdAt || 0).getTime();
+    const newMs = new Date(z.updatedAt || z.createdAt || 0).getTime();
+    if (newMs >= exMs) {
+      zakupMap.set(z.id, z);
+    }
+  };
+  (baseSnap?.zakupIntakes || []).forEach(addZakup);
+  (overlayPayload.zakupIntakes || []).forEach(addZakup);
+
+  const mergedZakupIntakes = Array.from(zakupMap.values()).sort((a, b) => {
+    if (b.intakeDate !== a.intakeDate) return b.intakeDate.localeCompare(a.intakeDate);
+    return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+  });
+
   return {
     clients: Array.from(clientsMap.values()),
     warehouseProducts: normalizedMergedWh,
+    zakupIntakes: mergedZakupIntakes,
     dailyPlans: Array.from(plansMap.values()).map((p) => preparePlanPayloadForFirestore(p)),
     monthlyPlans: Array.from(mpMap.values()),
     agentMonthlyPlanPermission: mergedPerm,
@@ -1390,9 +1476,21 @@ function mergeTwoCloudPayloads(
     ),
     deletedClientIds: Array.from(deletedClientSet),
     deletedWarehouseIds: Array.from(deletedWhSet),
+    deletedZakupIds: Array.from(deletedZakupSet),
     deletedPlanIds: Array.from(deletedPlanSet),
     updatedAt: new Date().toISOString(),
   };
+}
+
+function computeZakupIntakesSliceSig(items?: WarehouseZakupIntake[]): string {
+  if (!Array.isArray(items) || items.length === 0) return '';
+  return items
+    .map(
+      (z) =>
+        `${z.id}:${z.warehouseProductId}:${z.quantity}:${z.purchasePrice}:${z.totalSum}:${z.intakeDate}:${z.updatedAt || z.createdAt || ''}`
+    )
+    .sort()
+    .join('|');
 }
 
 function computeManagedProfilesSliceSig(items?: ManagedUserProfile[]): string {
@@ -1442,6 +1540,7 @@ function computeStateSignature(state: CloudStatePayload): string {
   const delSig = [
     ...(state.deletedClientIds || []),
     ...(state.deletedWarehouseIds || []),
+    ...(state.deletedZakupIds || []),
     ...(state.deletedPlanIds || []),
   ]
     .sort()
@@ -1458,7 +1557,8 @@ function computeStateSignature(state: CloudStatePayload): string {
     : '';
   const profSig = computeManagedProfilesSliceSig(state.managedProfiles);
   const devSig = computeDeviceSessionsSliceSig(state.deviceSessions);
-  return `${cSig}#${wSig}#${pSig}#${delSig}#${mpSig}#${permSig}#${profSig}#${devSig}`;
+  const zakupSig = computeZakupIntakesSliceSig(state.zakupIntakes);
+  return `${cSig}#${wSig}#${pSig}#${delSig}#${mpSig}#${permSig}#${profSig}#${devSig}#${zakupSig}`;
 }
 
 async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<boolean> {
@@ -1498,6 +1598,7 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
         !hasCompletedInitialCloudMerge &&
         currentPayload.clients.length === 0 &&
         currentPayload.warehouseProducts.length === 0 &&
+        (currentPayload.zakupIntakes?.length || 0) === 0 &&
         currentPayload.dailyPlans.length === 0
       ) {
         lastSuccess = false;
@@ -1671,6 +1772,26 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
           lastReadDeviceSessionsUpdatedAt = newUpdatedAt;
         }
       }
+      if (
+        (Array.isArray(currentPayload.zakupIntakes) && currentPayload.zakupIntakes.length > 0) ||
+        (Array.isArray(currentPayload.deletedZakupIds) && currentPayload.deletedZakupIds.length > 0)
+      ) {
+        const zakupSt = await patchFirestoreDocJson(
+          ZAKUP_INTAKES_DOC_ID,
+          JSON.stringify({
+            items: cleanFirestoreData(currentPayload.zakupIntakes || []),
+            deletedIds: currentPayload.deletedZakupIds || [],
+            updatedAt: newUpdatedAt,
+          })
+        );
+        if (zakupSt === 'quota') {
+          lastSuccess = false;
+          break;
+        }
+        if (zakupSt === 'ok') {
+          lastReadZakupIntakesUpdatedAt = newUpdatedAt;
+        }
+      }
 
       const baseMetaObj = cleanFirestoreData({
         clientChunksCount: clientChunks.length,
@@ -1689,6 +1810,7 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
           : null,
         deletedClientIds: currentPayload.deletedClientIds || [],
         deletedWarehouseIds: currentPayload.deletedWarehouseIds || [],
+        deletedZakupIds: currentPayload.deletedZakupIds || [],
         deletedPlanIds: currentPayload.deletedPlanIds || [],
         updatedAt: newUpdatedAt,
       });
@@ -1732,6 +1854,7 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
 function buildLocalCloudStatePayload(): CloudStatePayload {
   const deletedClientIds = getDeletedClientIds();
   const deletedWhIds = getDeletedWarehouseIds();
+  const deletedZakupIds = getDeletedZakupIds();
   const deletedPlanIds = getDeletedPlanIds();
 
   const localClients = storageService
@@ -1740,6 +1863,9 @@ function buildLocalCloudStatePayload(): CloudStatePayload {
   const localWarehouse = storageService
     .getWarehouseProducts()
     .filter((w) => w && w.id && !deletedWhIds.has(w.id) && !isLegacyWipedRecord(w.id));
+  const localZakupIntakes = storageService
+    .getZakupIntakes()
+    .filter((z) => z && z.id && !deletedZakupIds.has(z.id) && !isLegacyWipedRecord(z.id));
   const localPlans = storageService
     .getDailyPlans()
     .filter(
@@ -1763,6 +1889,7 @@ function buildLocalCloudStatePayload(): CloudStatePayload {
   return {
     clients: localClients,
     warehouseProducts: localWarehouse,
+    zakupIntakes: localZakupIntakes,
     dailyPlans: localPlans,
     monthlyPlans: localMonthlyPlans,
     agentMonthlyPlanPermission: localAgentMonthlyPlanPerm,
@@ -1771,6 +1898,7 @@ function buildLocalCloudStatePayload(): CloudStatePayload {
     systemLogs: localLogs,
     deletedClientIds: Array.from(deletedClientIds),
     deletedWarehouseIds: Array.from(deletedWhIds),
+    deletedZakupIds: Array.from(deletedZakupIds),
     deletedPlanIds: Array.from(deletedPlanIds),
     updatedAt: new Date().toISOString(),
   };
@@ -1790,6 +1918,7 @@ export function scheduleCloudStatePush(delayMs = 150): void {
       !hasCompletedInitialCloudMerge &&
       payload.clients.length === 0 &&
       payload.warehouseProducts.length === 0 &&
+      (payload.zakupIntakes?.length || 0) === 0 &&
       payload.dailyPlans.length === 0
     ) {
       return;
@@ -2066,6 +2195,44 @@ export async function deleteWarehouseProductFromFirestore(productId: string): Pr
   scheduleCloudStatePush(50);
 }
 
+// Sync Separate Zakup Intakes (Alohida Zakup bazasi)
+export async function syncZakupIntakeToFirestore(intake: WarehouseZakupIntake): Promise<void> {
+  const cleanIntake = cleanFirestoreData(intake);
+  await pushToServerRelay({ zakupIntakes: [cleanIntake] });
+  const deletedZakupIds = Array.from(getDeletedZakupIds());
+  const allZakup = cleanFirestoreData(storageService.getZakupIntakes());
+  const updatedAt = new Date().toISOString();
+  lastReadZakupIntakesUpdatedAt = updatedAt;
+  patchFirestoreDocJson(
+    ZAKUP_INTAKES_DOC_ID,
+    JSON.stringify({
+      items: allZakup,
+      deletedIds: deletedZakupIds,
+      updatedAt,
+    })
+  );
+  scheduleCloudStatePush(100);
+}
+
+export async function deleteZakupIntakeFromFirestore(zakupId: string): Promise<void> {
+  if (!zakupId) return;
+  markZakupIntakeAsDeleted(zakupId);
+  await pushToServerRelay({ deletedZakupIds: [zakupId] });
+  const deletedZakupIds = Array.from(getDeletedZakupIds());
+  const allZakup = cleanFirestoreData(storageService.getZakupIntakes());
+  const updatedAt = new Date().toISOString();
+  lastReadZakupIntakesUpdatedAt = updatedAt;
+  patchFirestoreDocJson(
+    ZAKUP_INTAKES_DOC_ID,
+    JSON.stringify({
+      items: allZakup,
+      deletedIds: deletedZakupIds,
+      updatedAt,
+    })
+  );
+  scheduleCloudStatePush(50);
+}
+
 // Sync Monthly Plans (direct immediate per-plan doc + lightweight index, so plans NEVER vanish!)
 const recentMonthlyPlanPushCache = new Map<string, { sig: string; at: number }>();
 
@@ -2333,6 +2500,7 @@ export async function revokeRemoteDeviceSession(
 const lastAppliedSliceSigs = {
   clients: '',
   warehouse: '',
+  zakupIntakes: '',
   plans: '',
   monthlyPlans: '',
   agentMonthlyPlanPermission: '',
@@ -2395,6 +2563,7 @@ function applyIncomingStateToCallbacks(
     onClientsChange?: (clients: Client[]) => void;
     onPlansChange?: (plans: DailyPlanItem[]) => void;
     onWarehouseChange?: (products: WarehouseProduct[]) => void;
+    onZakupIntakesChange?: (items: WarehouseZakupIntake[]) => void;
     onLogsChange?: (logs: SystemLog[]) => void;
     onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
     onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
@@ -2412,12 +2581,16 @@ function applyIncomingStateToCallbacks(
   if (Array.isArray(data.deletedWarehouseIds)) {
     data.deletedWarehouseIds.forEach((id: string) => markWarehouseProductAsDeleted(id));
   }
+  if (Array.isArray(data.deletedZakupIds)) {
+    data.deletedZakupIds.forEach((id: string) => markZakupIntakeAsDeleted(id));
+  }
   if (Array.isArray(data.deletedPlanIds)) {
     data.deletedPlanIds.forEach((id: string) => markPlanAsDeleted(id));
   }
 
   const deletedIds = getDeletedClientIds();
   const deletedWhIds = getDeletedWarehouseIds();
+  const deletedZakupIds = getDeletedZakupIds();
   const deletedPlanIds = getDeletedPlanIds();
 
   if (callbacks.onClientsChange && Array.isArray(data.clients)) {
@@ -2440,6 +2613,18 @@ function applyIncomingStateToCallbacks(
     if (forceApply || sig !== lastAppliedSliceSigs.warehouse) {
       lastAppliedSliceSigs.warehouse = sig;
       callbacks.onWarehouseChange(cleanWh);
+      anyChanged = true;
+    }
+  }
+
+  if (callbacks.onZakupIntakesChange && Array.isArray(data.zakupIntakes)) {
+    const cleanZakup = (data.zakupIntakes as WarehouseZakupIntake[]).filter(
+      (z) => z && z.id && !deletedZakupIds.has(z.id) && !isLegacyWipedRecord(z.id)
+    );
+    const sig = computeZakupIntakesSliceSig(cleanZakup);
+    if (forceApply || sig !== lastAppliedSliceSigs.zakupIntakes) {
+      lastAppliedSliceSigs.zakupIntakes = sig;
+      callbacks.onZakupIntakesChange(cleanZakup);
       anyChanged = true;
     }
   }
@@ -2563,6 +2748,7 @@ export function subscribeToFirestoreData(callbacks: {
   onClientsChange?: (clients: Client[]) => void;
   onPlansChange?: (plans: DailyPlanItem[]) => void;
   onWarehouseChange?: (products: WarehouseProduct[]) => void;
+  onZakupIntakesChange?: (items: WarehouseZakupIntake[]) => void;
   onLogsChange?: (logs: SystemLog[]) => void;
   onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
   onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
@@ -2634,6 +2820,29 @@ export function subscribeToFirestoreData(callbacks: {
           }
           return;
         }
+        if (d.id === ZAKUP_INTAKES_DOC_ID) {
+          const docData = d.data();
+          if (docData && typeof docData.payloadJson === 'string') {
+            try {
+              const parsed = JSON.parse(docData.payloadJson);
+              const zakupList = Array.isArray(parsed)
+                ? parsed
+                : Array.isArray(parsed?.items)
+                ? parsed.items
+                : null;
+              const delIds = Array.isArray(parsed?.deletedIds) ? parsed.deletedIds : [];
+              if (zakupList) {
+                applyIncomingStateToCallbacks(
+                  { zakupIntakes: zakupList, deletedZakupIds: delIds },
+                  callbacks
+                );
+              }
+            } catch {
+              // ignore malformed JSON
+            }
+          }
+          return;
+        }
         if (
           d.id === SNAP_META_DOC_ID ||
           d.id === MONTHLY_PLANS_INDEX_DOC_ID ||
@@ -2665,6 +2874,7 @@ export function subscribeToFirestoreData(callbacks: {
           directSnap &&
           (directSnap.clients.length > 0 ||
             directSnap.warehouseProducts.length > 0 ||
+            (directSnap.zakupIntakes && directSnap.zakupIntakes.length > 0) ||
             directSnap.dailyPlans.length > 0 ||
             Boolean(directSnap.agentMonthlyPlanPermission) ||
             (directSnap.managedProfiles && directSnap.managedProfiles.length > 0) ||
@@ -2750,6 +2960,7 @@ async function syncBidirectionalCloudAndRelay(
     onClientsChange?: (clients: Client[]) => void;
     onPlansChange?: (plans: DailyPlanItem[]) => void;
     onWarehouseChange?: (products: WarehouseProduct[]) => void;
+    onZakupIntakesChange?: (items: WarehouseZakupIntake[]) => void;
     onLogsChange?: (logs: SystemLog[]) => void;
     onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
     onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
@@ -2797,7 +3008,7 @@ async function syncBidirectionalCloudAndRelay(
         lastReadCloudWasUnchanged &&
         relayUnchanged
       ) {
-        const localNowSig = `${storageService.getClients().length}:${storageService.getWarehouseProducts().length}:${storageService.getDailyPlans().length}:${getLocalSystemLogs().length}:${computeMonthlyPlansSliceSig(storageService.getMonthlyPlans())}:${computeManagedProfilesSliceSig(storageService.getManagedProfiles())}:${computeDeviceSessionsSliceSig(storageService.getDeviceSessions())}`;
+        const localNowSig = `${storageService.getClients().length}:${storageService.getWarehouseProducts().length}:${storageService.getZakupIntakes().length}:${storageService.getDailyPlans().length}:${getLocalSystemLogs().length}:${computeMonthlyPlansSliceSig(storageService.getMonthlyPlans())}:${computeManagedProfilesSliceSig(storageService.getManagedProfiles())}:${computeDeviceSessionsSliceSig(storageService.getDeviceSessions())}`;
         if (localNowSig === lastMergedLocalSig) {
           return true;
         }
@@ -2806,6 +3017,7 @@ async function syncBidirectionalCloudAndRelay(
       // 2. Union deleted IDs across Local + Cloud Snapshot + Server Relay
       const allDeletedClients = new Set<string>(getDeletedClientIds());
       const allDeletedWh = new Set<string>(getDeletedWarehouseIds());
+      const allDeletedZakup = new Set<string>(getDeletedZakupIds());
       const allDeletedPlans = new Set<string>(getDeletedPlanIds());
 
       for (const src of [cloudSnap, relayData]) {
@@ -2820,6 +3032,12 @@ async function syncBidirectionalCloudAndRelay(
           src.deletedWarehouseIds.forEach((id: string) => {
             allDeletedWh.add(id);
             markWarehouseProductAsDeleted(id);
+          });
+        }
+        if (Array.isArray(src.deletedZakupIds)) {
+          src.deletedZakupIds.forEach((id: string) => {
+            allDeletedZakup.add(id);
+            markZakupIntakeAsDeleted(id);
           });
         }
         if (Array.isArray(src.deletedPlanIds)) {
@@ -2990,8 +3208,30 @@ async function syncBidirectionalCloudAndRelay(
         storageService.getDeviceSessions(),
       ]);
 
+      const zakupMap = new Map<string, WarehouseZakupIntake>();
+      const mergeZakupItem = (z: WarehouseZakupIntake) => {
+        if (!z || !z.id || allDeletedZakup.has(z.id) || isLegacyWipedRecord(z.id)) return;
+        const ex = zakupMap.get(z.id);
+        if (!ex) {
+          zakupMap.set(z.id, z);
+          return;
+        }
+        const exMs = new Date(ex.updatedAt || ex.createdAt || 0).getTime();
+        const newMs = new Date(z.updatedAt || z.createdAt || 0).getTime();
+        if (newMs >= exMs) {
+          zakupMap.set(z.id, z);
+        }
+      };
+      (cloudSnap?.zakupIntakes || []).forEach(mergeZakupItem);
+      (relayData?.zakupIntakes || []).forEach(mergeZakupItem);
+      storageService.getZakupIntakes().forEach(mergeZakupItem);
+
       const mergedClients = Array.from(clientsMap.values());
       const { products: mergedWh } = ensureWarehouseYukXatiNames(Array.from(whMap.values()));
+      const mergedZakupIntakes = Array.from(zakupMap.values()).sort((a, b) => {
+        if (b.intakeDate !== a.intakeDate) return b.intakeDate.localeCompare(a.intakeDate);
+        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+      });
       const mergedPlans = Array.from(plansMap.values());
       const mergedMonthlyPlans = Array.from(monthlyPlansMap.values()).sort(
         (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
@@ -3003,6 +3243,7 @@ async function syncBidirectionalCloudAndRelay(
       const mergedPayload: CloudStatePayload = {
         clients: mergedClients,
         warehouseProducts: mergedWh,
+        zakupIntakes: mergedZakupIntakes,
         dailyPlans: mergedPlans.map((p) => preparePlanPayloadForFirestore(p)),
         monthlyPlans: mergedMonthlyPlans,
         agentMonthlyPlanPermission: mergedPerm,
@@ -3011,6 +3252,7 @@ async function syncBidirectionalCloudAndRelay(
         systemLogs: mergedLogs.slice(0, 2500),
         deletedClientIds: Array.from(allDeletedClients),
         deletedWarehouseIds: Array.from(allDeletedWh),
+        deletedZakupIds: Array.from(allDeletedZakup),
         deletedPlanIds: Array.from(allDeletedPlans),
         updatedAt: new Date().toISOString(),
       };
@@ -3028,6 +3270,13 @@ async function syncBidirectionalCloudAndRelay(
         if (forceFull || wSig !== lastAppliedSliceSigs.warehouse) {
           lastAppliedSliceSigs.warehouse = wSig;
           storageService.saveWarehouseProducts(mergedWh);
+        }
+      }
+      if (!callbacks.onZakupIntakesChange) {
+        const zSig = computeZakupIntakesSliceSig(mergedZakupIntakes);
+        if (forceFull || zSig !== lastAppliedSliceSigs.zakupIntakes) {
+          lastAppliedSliceSigs.zakupIntakes = zSig;
+          storageService.saveZakupIntakes(mergedZakupIntakes);
         }
       }
       if (!callbacks.onPlansChange) {
@@ -3074,7 +3323,7 @@ async function syncBidirectionalCloudAndRelay(
       }
       applyIncomingStateToCallbacks(mergedPayload, callbacks, forceFull);
       hasCompletedInitialCloudMerge = true;
-      lastMergedLocalSig = `${mergedClients.length}:${mergedWh.length}:${mergedPlans.length}:${mergedPayload.systemLogs.length}:${computeMonthlyPlansSliceSig(mergedMonthlyPlans)}:${computeManagedProfilesSliceSig(mergedManagedProfiles)}:${computeDeviceSessionsSliceSig(mergedDeviceSessions)}`;
+      lastMergedLocalSig = `${mergedClients.length}:${mergedWh.length}:${mergedZakupIntakes.length}:${mergedPlans.length}:${mergedPayload.systemLogs.length}:${computeMonthlyPlansSliceSig(mergedMonthlyPlans)}:${computeManagedProfilesSliceSig(mergedManagedProfiles)}:${computeDeviceSessionsSliceSig(mergedDeviceSessions)}`;
 
       // 8. Check if our merged state has data missing from Firestore Cloud Snapshot or if meta was zeroed
       const snapSig = cloudSnap ? computeStateSignature(cloudSnap) : '';
@@ -3091,6 +3340,7 @@ async function syncBidirectionalCloudAndRelay(
         (mergedSig !== snapSig || metaNeedsRepair) &&
         (mergedClients.length > 0 ||
           mergedWh.length > 0 ||
+          mergedZakupIntakes.length > 0 ||
           mergedPlans.length > 0 ||
           mergedMonthlyPlans.length > 0 ||
           Boolean(mergedPerm.updatedAt) ||
@@ -3098,13 +3348,20 @@ async function syncBidirectionalCloudAndRelay(
           mergedDeviceSessions.length > 0 ||
           allDeletedClients.size > 0 ||
           allDeletedWh.size > 0 ||
+          allDeletedZakup.size > 0 ||
           allDeletedPlans.size > 0)
       ) {
         pushToServerRelay(mergedPayload);
         writeFirestoreCloudSnapshot(mergedPayload);
       }
 
-      const syncedOk = Boolean(cloudSnap || relayData || mergedClients.length > 0 || mergedWh.length > 0);
+      const syncedOk = Boolean(
+        cloudSnap ||
+          relayData ||
+          mergedClients.length > 0 ||
+          mergedWh.length > 0 ||
+          mergedZakupIntakes.length > 0
+      );
       if (syncedOk) {
         recordSuccessfulSyncTimestamp();
       }
@@ -3124,6 +3381,7 @@ export async function pullAllFromFirestoreServer(callbacks: {
   onClientsChange?: (clients: Client[]) => void;
   onPlansChange?: (plans: DailyPlanItem[]) => void;
   onWarehouseChange?: (products: WarehouseProduct[]) => void;
+  onZakupIntakesChange?: (items: WarehouseZakupIntake[]) => void;
   onLogsChange?: (logs: SystemLog[]) => void;
   onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
   onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
@@ -3138,6 +3396,7 @@ export async function forceCloudSyncNow(callbacks?: {
   onClientsChange?: (clients: Client[]) => void;
   onPlansChange?: (plans: DailyPlanItem[]) => void;
   onWarehouseChange?: (products: WarehouseProduct[]) => void;
+  onZakupIntakesChange?: (items: WarehouseZakupIntake[]) => void;
   onLogsChange?: (logs: SystemLog[]) => void;
   onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
   onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;

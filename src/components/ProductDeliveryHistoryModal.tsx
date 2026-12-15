@@ -25,10 +25,11 @@ import {
   Plus,
   Minus,
   PackagePlus,
+  ShoppingBag,
 } from 'lucide-react';
 import { WarehouseProduct, DailyPlanItem, Client, ProductItem, WarehouseStockChangeLog } from '../types';
 import { storageService, getPlanDateKey, getClosedDateKey } from '../services/storage';
-import { syncWarehouseProductToFirestore, addSystemLog } from '../services/firebase';
+import { syncWarehouseProductToFirestore, syncZakupIntakeToFirestore, addSystemLog } from '../services/firebase';
 import { formatMoney, formatDateDMY, getAgentDisplayName } from '../utils/format';
 import { sanitizeDecimalInputStr, sanitizeTextSafe } from '../utils/inputSanitizers';
 import {
@@ -196,10 +197,12 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
     setEditInitError(null);
   }, [isOpen, activeProduct?.id, chronology?.initialPieces, hasPackageForInit, piecesPerPkgForInit]);
 
-  // Yangi keldi (omborga qo'shimcha kirim) holatlari (Faqat adminlar)
+  // Yangi keldi (omborga qo'shimcha kirim yoki alohida Zakup) holatlari (Faqat adminlar)
   const [isRestockPanelOpen, setIsRestockPanelOpen] = useState(false);
+  const [restockMode, setRestockMode] = useState<'normal' | 'zakup'>('normal');
   const [restockUnitType, setRestockUnitType] = useState<'package' | 'piece'>('piece');
   const [restockQtyStr, setRestockQtyStr] = useState<string>('');
+  const [zakupPriceStr, setZakupPriceStr] = useState<string>('');
   const [restockDate, setRestockDate] = useState<string>(() => formatYMD(new Date()));
   const [restockNote, setRestockNote] = useState<string>('');
   const [restockSuccessMsg, setRestockSuccessMsg] = useState<string | null>(null);
@@ -216,10 +219,12 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
   useEffect(() => {
     if (!isOpen || !activeProduct) return;
     setIsRestockPanelOpen(false);
+    setRestockMode('normal');
     setRestockUnitType(
       hasPackageForInit && activeProduct.intakeUnitType === 'package' ? 'package' : 'piece'
     );
     setRestockQtyStr('');
+    setZakupPriceStr('');
     setRestockDate(todayYmd);
     setRestockNote('');
     setRestockSuccessMsg(null);
@@ -385,6 +390,16 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
     !isNaN(parseFloat(restockQtyStr)) &&
     parseFloat(restockQtyStr) >= 0;
   const parsedRestockQty = hasValidRestockQty ? Math.max(0, parseFloat(restockQtyStr)) : 0;
+
+  const hasValidZakupPrice =
+    zakupPriceStr.trim() !== '' &&
+    !isNaN(parseFloat(zakupPriceStr)) &&
+    parseFloat(zakupPriceStr) >= 0;
+  const parsedZakupPrice = hasValidZakupPrice ? Math.max(0, parseFloat(zakupPriceStr)) : 0;
+  const previewZakupTotalSum = useMemo(() => {
+    return Math.round(parsedRestockQty * parsedZakupPrice * 100) / 100;
+  }, [parsedRestockQty, parsedZakupPrice]);
+
   const previewRestockAddedPieces = useMemo(() => {
     if (!activeProduct || !hasValidRestockQty) return 0;
     if (restockUnitType === 'package' && hasPackageForInit) {
@@ -405,13 +420,71 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
 
   const handleSaveRestock = () => {
     if (!isAdmin || !activeProduct || !chronology) return;
-    if (!hasValidRestockQty) {
-      setRestockErrorMsg("Kirim miqdorini 0 yoki undan katta son qilib kiriting.");
-      return;
-    }
     const effRestockDate = restockDate || todayYmd;
     if (effRestockDate > todayYmd) {
       setRestockErrorMsg(`Kelajakdagi sanaga (${effRestockDate}) kirim qo'shib bo'lmaydi.`);
+      return;
+    }
+
+    const editorUsername = user?.username || 'adminc';
+    const selectedUnitType: 'package' | 'piece' = hasPackageForInit ? restockUnitType : 'piece';
+    const unitLabel =
+      selectedUnitType === 'package' && activeProduct.packageUnitName
+        ? activeProduct.packageUnitName
+        : activeProduct.pieceUnitName || 'dona';
+
+    if (restockMode === 'zakup') {
+      if (!hasValidRestockQty || parsedRestockQty <= 0) {
+        setRestockErrorMsg("Zakup miqdorini 0 dan katta son qilib kiriting.");
+        return;
+      }
+      if (!hasValidZakupPrice) {
+        setRestockErrorMsg("Zakup uchun kirim narxini kiriting.");
+        return;
+      }
+      setRestockErrorMsg(null);
+
+      const createdZakup = storageService.addZakupIntake(
+        {
+          product: activeProduct,
+          quantity: parsedRestockQty,
+          unitType: selectedUnitType,
+          purchasePrice: parsedZakupPrice,
+          intakeDate: effRestockDate,
+          note: restockNote.trim() || undefined,
+        },
+        editorUsername
+      );
+      syncZakupIntakeToFirestore(createdZakup);
+
+      addSystemLog({
+        userId: editorUsername,
+        userRole: 'admin',
+        actionType: 'ombor_kirimi',
+        actionTitle: `Zakup kirimi (alohida baza): ${activeProduct.brand} - ${activeProduct.name}`,
+        details: `${createdZakup.quantity} ${createdZakup.unitLabel} (${createdZakup.totalPieces} dona) | Kirim narxi: ${formatMoney(createdZakup.purchasePrice)} / ${createdZakup.unitLabel} | Jami summa: ${formatMoney(createdZakup.totalSum)} | Sana: ${createdZakup.intakeDate}. Asosiy ombor zaxirasiga ta'sir qilmadi.${createdZakup.note ? ` Izoh: ${createdZakup.note}` : ''}`,
+        metadata: {
+          productId: activeProduct.id,
+          zakupId: createdZakup.id,
+          isZakup: true,
+          purchasePrice: createdZakup.purchasePrice,
+          totalSum: createdZakup.totalSum,
+          intakeDate: createdZakup.intakeDate,
+        },
+      });
+
+      setStorageTick((t) => t + 1);
+      setRestockQtyStr('');
+      setZakupPriceStr('');
+      setRestockNote('');
+      setRestockSuccessMsg(
+        `Zakup alohida bazaga saqlandi: ${createdZakup.quantity} ${createdZakup.unitLabel} × ${formatMoney(createdZakup.purchasePrice)} = ${formatMoney(createdZakup.totalSum)}. Asosiy ombor zaxirasi o'zgarmadi.`
+      );
+      return;
+    }
+
+    if (!hasValidRestockQty) {
+      setRestockErrorMsg("Kirim miqdorini 0 yoki undan katta son qilib kiriting.");
       return;
     }
     if (chronology.initialDate && effRestockDate < chronology.initialDate) {
@@ -421,13 +494,12 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
       return;
     }
     setRestockErrorMsg(null);
-    const editorUsername = user?.username || 'adminc';
     const updated = storageService.addWarehouseProductRestock(
       activeProduct.id,
       {
         quantity: parsedRestockQty,
-        unitType: hasPackageForInit ? restockUnitType : 'piece',
-        intakeDate: restockDate || todayYmd,
+        unitType: selectedUnitType,
+        intakeDate: effRestockDate,
         note: restockNote.trim() || undefined,
         baseInitialPiecesOverride: chronology.initialPieces,
         currentPiecesOverride: chronology.currentPieces,
@@ -440,20 +512,16 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
     }
 
     syncWarehouseProductToFirestore(updated);
-    const unitLabel =
-      hasPackageForInit && restockUnitType === 'package' && activeProduct.packageUnitName
-        ? activeProduct.packageUnitName
-        : activeProduct.pieceUnitName || 'dona';
     addSystemLog({
       userId: editorUsername,
       userRole: 'admin',
       actionType: 'ombor_kirimi',
       actionTitle: `Omborga yangi keldi (kirim): ${updated.brand} - ${updated.name}`,
-      details: `+${parsedRestockQty} ${unitLabel} (+${previewRestockAddedPieces} dona) omborga qo'shildi. Sana: ${restockDate || todayYmd}. Yangi joriy qoldiq: ${updated.totalPieces} dona (${updated.totalVolume} ${updated.baseUnit}).${restockNote.trim() ? ` Izoh: ${restockNote.trim()}` : ''}`,
+      details: `+${parsedRestockQty} ${unitLabel} (+${previewRestockAddedPieces} dona) omborga qo'shildi. Sana: ${effRestockDate}. Yangi joriy qoldiq: ${updated.totalPieces} dona (${updated.totalVolume} ${updated.baseUnit}).${restockNote.trim() ? ` Izoh: ${restockNote.trim()}` : ''}`,
       metadata: {
         productId: updated.id,
         addedPieces: previewRestockAddedPieces,
-        intakeDate: restockDate || todayYmd,
+        intakeDate: effRestockDate,
       },
     });
 
@@ -1232,17 +1300,37 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
           {/* Dastlabki qoldiq, Tanlangan sanadagi qoldiq va Joriy holat panellari */}
           {chronology && activeProduct && (
             <div className="p-3.5 sm:p-4 bg-gradient-to-r from-slate-50 via-neutral-50 to-rose-50/40 border-b border-neutral-200 space-y-2.5">
-              {/* YANGI KELDI (OMBORGA KIRIM) PANELI — FAQAT ADMINLAR UCHUN */}
+              {/* YANGI KELDI (OMBORGA KIRIM YOKI ALOHIDA ZAKUP) PANELI — FAQAT ADMINLAR UCHUN */}
               {isAdmin && (isRestockPanelOpen || restockSuccessMsg) && (
-                <div className="p-3 sm:p-3.5 rounded-2xl bg-emerald-50/90 border border-emerald-300 shadow-2xs space-y-2.5 animate-in fade-in duration-150">
+                <div
+                  className={`p-3 sm:p-3.5 rounded-2xl border shadow-2xs space-y-2.5 animate-in fade-in duration-150 ${
+                    restockMode === 'zakup'
+                      ? 'bg-violet-50/90 border-violet-300'
+                      : 'bg-emerald-50/90 border-emerald-300'
+                  }`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-md bg-emerald-700 text-white text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
-                        <PackagePlus className="w-3 h-3" />
-                        <span>Yangi keldi</span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-white text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 ${
+                          restockMode === 'zakup' ? 'bg-violet-700' : 'bg-emerald-700'
+                        }`}
+                      >
+                        {restockMode === 'zakup' ? (
+                          <ShoppingBag className="w-3 h-3" />
+                        ) : (
+                          <PackagePlus className="w-3 h-3" />
+                        )}
+                        <span>{restockMode === 'zakup' ? 'Yangi keldi • Zakup' : 'Yangi keldi'}</span>
                       </span>
-                      <span className="text-xs font-bold text-emerald-950">
-                        Omborga yangi partiya kirim qilish
+                      <span
+                        className={`text-xs font-bold ${
+                          restockMode === 'zakup' ? 'text-violet-950' : 'text-emerald-950'
+                        }`}
+                      >
+                        {restockMode === 'zakup'
+                          ? "Alohida baza (ombor zaxirasiga ta'sir qilmaydi)"
+                          : 'Omborga yangi partiya kirim qilish'}
                       </span>
                     </div>
                     <button
@@ -1252,22 +1340,83 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                         setRestockSuccessMsg(null);
                         setRestockErrorMsg(null);
                       }}
-                      className="text-xs font-bold text-emerald-800 hover:text-emerald-950 px-2 py-0.5 rounded-lg hover:bg-emerald-100 cursor-pointer"
+                      className={`text-xs font-bold px-2 py-0.5 rounded-lg cursor-pointer ${
+                        restockMode === 'zakup'
+                          ? 'text-violet-800 hover:text-violet-950 hover:bg-violet-100'
+                          : 'text-emerald-800 hover:text-emerald-950 hover:bg-emerald-100'
+                      }`}
                     >
                       Yopish ✕
                     </button>
                   </div>
 
+                  {isRestockPanelOpen && (
+                    <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-xl bg-white/85 border border-neutral-200/80">
+                      <span className="text-[11px] font-bold text-neutral-600 px-1.5">
+                        Kirim turi:
+                      </span>
+                      <div className="grid grid-cols-2 gap-1.5 flex-1 sm:flex-none sm:min-w-[260px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRestockMode('normal');
+                            setRestockErrorMsg(null);
+                            setRestockSuccessMsg(null);
+                          }}
+                          className={`py-1.5 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                            restockMode === 'normal'
+                              ? 'bg-emerald-700 text-white shadow-2xs'
+                              : 'bg-neutral-100 text-neutral-700 hover:bg-emerald-50 hover:text-emerald-900'
+                          }`}
+                        >
+                          <PackagePlus className="w-3.5 h-3.5" />
+                          <span>Zakup emas</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRestockMode('zakup');
+                            setRestockErrorMsg(null);
+                            setRestockSuccessMsg(null);
+                          }}
+                          className={`py-1.5 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                            restockMode === 'zakup'
+                              ? 'bg-violet-700 text-white shadow-2xs'
+                              : 'bg-neutral-100 text-neutral-700 hover:bg-violet-50 hover:text-violet-900'
+                          }`}
+                        >
+                          <ShoppingBag className="w-3.5 h-3.5" />
+                          <span>Zakup</span>
+                        </button>
+                      </div>
+                      {restockMode === 'zakup' && (
+                        <span className="text-[11px] font-semibold text-violet-800 px-1">
+                          Alohida zakup bazasida saqlanadi — asosiy ombor soniga qo&apos;shilmaydi
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   {restockSuccessMsg && (
-                    <div className="p-2 rounded-xl bg-emerald-100 border border-emerald-400 text-emerald-950 text-xs font-bold flex items-center justify-between gap-2">
+                    <div
+                      className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+                        restockMode === 'zakup'
+                          ? 'bg-violet-100 border-violet-400 text-violet-950'
+                          : 'bg-emerald-100 border-emerald-400 text-emerald-950'
+                      }`}
+                    >
                       <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                        <CheckCircle2
+                          className={`w-4 h-4 shrink-0 ${
+                            restockMode === 'zakup' ? 'text-violet-700' : 'text-emerald-700'
+                          }`}
+                        />
                         <span>{restockSuccessMsg}</span>
                       </div>
                       <button
                         type="button"
                         onClick={() => setRestockSuccessMsg(null)}
-                        className="text-emerald-800 hover:text-emerald-950 px-1.5 py-0.5 text-xs font-bold cursor-pointer"
+                        className="px-1.5 py-0.5 text-xs font-bold cursor-pointer hover:opacity-75"
                       >
                         ✕
                       </button>
@@ -1285,17 +1434,29 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-end">
                         {/* 1. Birlik tanlash */}
                         {hasPackageForInit && (
-                          <div className="lg:col-span-3">
-                            <label className="block text-[10.5px] font-bold text-emerald-900 mb-1">
+                          <div className={restockMode === 'zakup' ? 'lg:col-span-2' : 'lg:col-span-3'}>
+                            <label
+                              className={`block text-[10.5px] font-bold mb-1 ${
+                                restockMode === 'zakup' ? 'text-violet-900' : 'text-emerald-900'
+                              }`}
+                            >
                               Kirim birligi
                             </label>
-                            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-white border border-emerald-200">
+                            <div
+                              className={`grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-white border ${
+                                restockMode === 'zakup' ? 'border-violet-200' : 'border-emerald-200'
+                              }`}
+                            >
                               <button
                                 type="button"
                                 onClick={() => setRestockUnitType('package')}
                                 className={`py-1.5 px-2 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
                                   restockUnitType === 'package'
-                                    ? 'bg-emerald-700 text-white shadow-2xs'
+                                    ? restockMode === 'zakup'
+                                      ? 'bg-violet-700 text-white shadow-2xs'
+                                      : 'bg-emerald-700 text-white shadow-2xs'
+                                    : restockMode === 'zakup'
+                                    ? 'text-violet-900 hover:bg-violet-50'
                                     : 'text-emerald-900 hover:bg-emerald-50'
                                 }`}
                               >
@@ -1306,7 +1467,11 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                                 onClick={() => setRestockUnitType('piece')}
                                 className={`py-1.5 px-2 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
                                   restockUnitType === 'piece'
-                                    ? 'bg-emerald-700 text-white shadow-2xs'
+                                    ? restockMode === 'zakup'
+                                      ? 'bg-violet-700 text-white shadow-2xs'
+                                      : 'bg-emerald-700 text-white shadow-2xs'
+                                    : restockMode === 'zakup'
+                                    ? 'text-violet-900 hover:bg-violet-50'
                                     : 'text-emerald-900 hover:bg-emerald-50'
                                 }`}
                               >
@@ -1317,9 +1482,27 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                         )}
 
                         {/* 2. Kelgan miqdor */}
-                        <div className={hasPackageForInit ? 'lg:col-span-3' : 'lg:col-span-4'}>
-                          <label className="block text-[10.5px] font-bold text-emerald-900 mb-1">
-                            Kelgan miqdor ({hasPackageForInit && restockUnitType === 'package' ? activeProduct.packageUnitName : activeProduct.pieceUnitName || 'dona'})
+                        <div
+                          className={
+                            restockMode === 'zakup'
+                              ? hasPackageForInit
+                                ? 'lg:col-span-2'
+                                : 'lg:col-span-3'
+                              : hasPackageForInit
+                              ? 'lg:col-span-3'
+                              : 'lg:col-span-4'
+                          }
+                        >
+                          <label
+                            className={`block text-[10.5px] font-bold mb-1 ${
+                              restockMode === 'zakup' ? 'text-violet-900' : 'text-emerald-900'
+                            }`}
+                          >
+                            Kelgan miqdor (
+                            {hasPackageForInit && restockUnitType === 'package'
+                              ? activeProduct.packageUnitName
+                              : activeProduct.pieceUnitName || 'dona'}
+                            )
                           </label>
                           <div className="flex items-center gap-1">
                             <button
@@ -1329,7 +1512,11 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                                 setRestockQtyStr(String(next));
                                 setRestockErrorMsg(null);
                               }}
-                              className="w-9 h-9 rounded-xl bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
+                              className={`w-9 h-9 rounded-xl bg-white border font-bold flex items-center justify-center transition cursor-pointer shrink-0 ${
+                                restockMode === 'zakup'
+                                  ? 'hover:bg-violet-100 border-violet-300 text-violet-900'
+                                  : 'hover:bg-emerald-100 border-emerald-300 text-emerald-900'
+                              }`}
                             >
                               <Minus className="w-3.5 h-3.5" />
                             </button>
@@ -1355,7 +1542,11 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                                   handleSaveRestock();
                                 }
                               }}
-                              className="w-full h-9 px-2.5 rounded-xl border border-emerald-400 bg-white font-mono font-extrabold text-sm text-emerald-950 text-center focus:outline-none focus:border-emerald-700"
+                              className={`w-full h-9 px-2.5 rounded-xl border bg-white font-mono font-extrabold text-sm text-center focus:outline-none ${
+                                restockMode === 'zakup'
+                                  ? 'border-violet-400 text-violet-950 focus:border-violet-700'
+                                  : 'border-emerald-400 text-emerald-950 focus:border-emerald-700'
+                              }`}
                             />
                             <button
                               type="button"
@@ -1364,16 +1555,61 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                                 setRestockQtyStr(String(next));
                                 setRestockErrorMsg(null);
                               }}
-                              className="w-9 h-9 rounded-xl bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
+                              className={`w-9 h-9 rounded-xl bg-white border font-bold flex items-center justify-center transition cursor-pointer shrink-0 ${
+                                restockMode === 'zakup'
+                                  ? 'hover:bg-violet-100 border-violet-300 text-violet-900'
+                                  : 'hover:bg-emerald-100 border-emerald-300 text-emerald-900'
+                              }`}
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         </div>
 
+                        {/* 2b. Zakup kirim narxi (faqat Zakup tanlanganda) */}
+                        {restockMode === 'zakup' && (
+                          <div className={hasPackageForInit ? 'lg:col-span-2' : 'lg:col-span-3'}>
+                            <label className="block text-[10.5px] font-bold text-violet-900 mb-1">
+                              Kirim narxi (1{' '}
+                              {hasPackageForInit && restockUnitType === 'package'
+                                ? activeProduct.packageUnitName
+                                : activeProduct.pieceUnitName || 'dona'}
+                              , {activeProduct.currency || 'USD'})
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              placeholder="0.00"
+                              value={zakupPriceStr}
+                              onChange={(e) => {
+                                setZakupPriceStr(
+                                  sanitizeDecimalInputStr(e.target.value, {
+                                    max: 1_000_000_000,
+                                    maxDecimals: 2,
+                                  })
+                                );
+                                setRestockErrorMsg(null);
+                                setRestockSuccessMsg(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSaveRestock();
+                                }
+                              }}
+                              className="w-full h-9 px-2.5 rounded-xl border border-violet-400 bg-white font-mono font-extrabold text-sm text-violet-950 text-center focus:outline-none focus:border-violet-700"
+                            />
+                          </div>
+                        )}
+
                         {/* 3. Kirim sanasi */}
                         <div className="lg:col-span-2">
-                          <label className="block text-[10.5px] font-bold text-emerald-900 mb-1">
+                          <label
+                            className={`block text-[10.5px] font-bold mb-1 ${
+                              restockMode === 'zakup' ? 'text-violet-900' : 'text-emerald-900'
+                            }`}
+                          >
                             Kirim sanasi
                           </label>
                           <input
@@ -1384,13 +1620,29 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                               setRestockDate(e.target.value || todayYmd);
                               setRestockErrorMsg(null);
                             }}
-                            className="w-full h-9 px-2 rounded-xl border border-emerald-300 bg-white font-mono font-bold text-xs text-emerald-950 focus:outline-none focus:border-emerald-700"
+                            className={`w-full h-9 px-2 rounded-xl border bg-white font-mono font-bold text-xs focus:outline-none ${
+                              restockMode === 'zakup'
+                                ? 'border-violet-300 text-violet-950 focus:border-violet-700'
+                                : 'border-emerald-300 text-emerald-950 focus:border-emerald-700'
+                            }`}
                           />
                         </div>
 
                         {/* 4. Izoh */}
-                        <div className={hasPackageForInit ? 'lg:col-span-2' : 'lg:col-span-3'}>
-                          <label className="block text-[10.5px] font-bold text-emerald-900 mb-1">
+                        <div
+                          className={
+                            restockMode === 'zakup'
+                              ? 'lg:col-span-2'
+                              : hasPackageForInit
+                              ? 'lg:col-span-2'
+                              : 'lg:col-span-3'
+                          }
+                        >
+                          <label
+                            className={`block text-[10.5px] font-bold mb-1 ${
+                              restockMode === 'zakup' ? 'text-violet-900' : 'text-emerald-900'
+                            }`}
+                          >
                             Izoh (ixtiyoriy)
                           </label>
                           <input
@@ -1398,42 +1650,92 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                             placeholder="Partiya / yetkazuvchi..."
                             value={restockNote}
                             onChange={(e) => setRestockNote(sanitizeTextSafe(e.target.value, 500))}
-                            className="w-full h-9 px-2.5 rounded-xl border border-emerald-300 bg-white text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-emerald-700"
+                            className={`w-full h-9 px-2.5 rounded-xl border bg-white text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none ${
+                              restockMode === 'zakup'
+                                ? 'border-violet-300 focus:border-violet-700'
+                                : 'border-emerald-300 focus:border-emerald-700'
+                            }`}
                           />
                         </div>
 
                         {/* 5. Tasdiqlash tugmasi */}
-                        <div className={hasPackageForInit ? 'lg:col-span-2' : 'lg:col-span-3'}>
+                        <div
+                          className={
+                            restockMode === 'zakup'
+                              ? 'lg:col-span-2'
+                              : hasPackageForInit
+                              ? 'lg:col-span-2'
+                              : 'lg:col-span-3'
+                          }
+                        >
                           <button
                             type="button"
                             onClick={handleSaveRestock}
-                            className="w-full h-9 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
+                            className={`w-full h-9 px-3 rounded-xl text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer ${
+                              restockMode === 'zakup'
+                                ? 'bg-violet-700 hover:bg-violet-800 active:bg-violet-900'
+                                : 'bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900'
+                            }`}
                           >
-                            <PackagePlus className="w-3.5 h-3.5 shrink-0" />
-                            <span>Omborga qo&apos;shish</span>
+                            {restockMode === 'zakup' ? (
+                              <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <PackagePlus className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>
+                              {restockMode === 'zakup' ? 'Zakupga saqlash' : "Omborga qo'shish"}
+                            </span>
                           </button>
                         </div>
                       </div>
 
                       {/* Jonli natija ko'rinishi */}
-                      <div className="px-3 py-2 rounded-xl bg-white border border-emerald-200 text-[11px] flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 flex-wrap font-mono">
-                          <span className="text-neutral-600">
-                            Hozirgi:{' '}
-                            <strong className="text-neutral-900">
-                              {chronology.currentPieces} dona
-                            </strong>
-                          </span>
-                          <span className="text-emerald-700 font-bold">+</span>
-                          <span className="text-emerald-800 font-bold">
-                            Yangi keldi: +{previewRestockAddedPieces} dona
-                          </span>
-                          <ArrowRight className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span className="text-emerald-950 font-extrabold">
-                            Yangi qoldiq: {previewAfterRestockFormatted.primary} ({previewAfterRestockPieces} dona)
+                      {restockMode === 'zakup' ? (
+                        <div className="px-3 py-2 rounded-xl bg-white border border-violet-200 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap font-mono">
+                            <span className="text-neutral-600">
+                              Miqdor:{' '}
+                              <strong className="text-violet-900">
+                                {parsedRestockQty}{' '}
+                                {hasPackageForInit && restockUnitType === 'package'
+                                  ? activeProduct.packageUnitName
+                                  : activeProduct.pieceUnitName || 'dona'}
+                              </strong>{' '}
+                              ({previewRestockAddedPieces} dona)
+                            </span>
+                            <span className="text-violet-700 font-bold">×</span>
+                            <span className="text-violet-800 font-bold">
+                              Narx: {formatMoney(parsedZakupPrice)}
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+                            <span className="text-violet-950 font-extrabold">
+                              Jami zakup summasi: {formatMoney(previewZakupTotalSum)}
+                            </span>
+                          </div>
+                          <span className="text-[10.5px] font-semibold text-violet-700">
+                            Asosiy ombor qoldig&apos;i ({chronology.currentPieces} dona) o&apos;zgarmaydi
                           </span>
                         </div>
-                      </div>
+                      ) : (
+                        <div className="px-3 py-2 rounded-xl bg-white border border-emerald-200 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap font-mono">
+                            <span className="text-neutral-600">
+                              Hozirgi:{' '}
+                              <strong className="text-neutral-900">
+                                {chronology.currentPieces} dona
+                              </strong>
+                            </span>
+                            <span className="text-emerald-700 font-bold">+</span>
+                            <span className="text-emerald-800 font-bold">
+                              Yangi keldi: +{previewRestockAddedPieces} dona
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span className="text-emerald-950 font-extrabold">
+                              Yangi qoldiq: {previewAfterRestockFormatted.primary} ({previewAfterRestockPieces} dona)
+                            </span>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

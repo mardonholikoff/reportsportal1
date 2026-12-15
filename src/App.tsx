@@ -12,6 +12,7 @@ import {
   markClientAsDeleted,
   getDeletedWarehouseIds,
   markWarehouseProductAsDeleted,
+  getDeletedZakupIds,
   getDeletedPlanIds,
   getPlanDateKey,
   getClosedDateKey,
@@ -26,6 +27,7 @@ import {
   FinancialPaymentSplit,
   ProductItem,
   WarehouseProduct,
+  WarehouseZakupIntake,
   DeliveryPaymentInfo,
   SystemLog,
   SystemLogMonthlyArchiveRecord,
@@ -94,6 +96,7 @@ import {
   syncWarehouseProductToFirestore,
   syncWarehouseProductsBulkToFirestore,
   deleteWarehouseProductFromFirestore,
+  deleteZakupIntakeFromFirestore,
   syncMonthlyPlanToFirestore,
   deleteMonthlyPlanFromFirestore,
   syncAgentMonthlyPlanPermissionToFirestore,
@@ -227,6 +230,9 @@ export default function App() {
   // Warehouse state (Ombor zaxirasi)
   const [warehouseProducts, setWarehouseProducts] = useState<WarehouseProduct[]>(() =>
     storageService.getWarehouseProducts()
+  );
+  const [zakupIntakes, setZakupIntakes] = useState<WarehouseZakupIntake[]>(() =>
+    storageService.getZakupIntakes()
   );
   const [isWarehouseModalOpen, setIsWarehouseModalOpen] = useState(false);
   const [editingWarehouseProduct, setEditingWarehouseProduct] = useState<WarehouseProduct | null>(
@@ -742,6 +748,36 @@ export default function App() {
     );
   };
 
+  // Delete Zakup Intake (alohida zakup bazasidan)
+  const handleDeleteZakupIntake = async (id: string) => {
+    const currentUsername = user?.username || 'adminc';
+    const target = zakupIntakes.find((z) => z.id === id);
+
+    storageService.deleteZakupIntake(id);
+    setZakupIntakes(storageService.getZakupIntakes());
+
+    await deleteZakupIntakeFromFirestore(id);
+
+    addSystemLog({
+      userId: currentUsername,
+      userRole: user?.role || 'admin',
+      actionType: 'ombor_ochirish',
+      actionTitle: `Zakup kirimi o'chirildi: ${target ? `${target.brand} - ${target.productName}` : id}`,
+      details: target
+        ? `${target.quantity} ${target.unitLabel} × ${formatMoney(target.purchasePrice)} = ${formatMoney(target.totalSum)} (Sana: ${target.intakeDate})`
+        : `ID: ${id}`,
+      metadata: {
+        zakupId: id,
+        isZakup: true,
+      },
+    });
+    showToast(
+      target
+        ? `"${target.productName}" zakup yozuvi alohida bazadan o'chirildi.`
+        : "Zakup yozuvi o'chirildi."
+    );
+  };
+
   // Purge system audit logs after Excel transition (15 kunlik yoki oylik)
   const handlePurgeLogs = async (
     logIds: string[],
@@ -1189,6 +1225,42 @@ export default function App() {
           setWarehouseProducts([...storageService.getWarehouseProducts()]);
         }
       },
+      onZakupIntakesChange: (remoteZakup: WarehouseZakupIntake[]) => {
+        if (remoteZakup) {
+          const deletedIds = getDeletedZakupIds();
+          const zMap = new Map<string, WarehouseZakupIntake>();
+
+          storageService.getZakupIntakes().forEach((lz) => {
+            if (lz && lz.id && !deletedIds.has(lz.id)) {
+              zMap.set(lz.id, lz);
+            }
+          });
+
+          remoteZakup
+            .filter((rz) => rz && rz.id && !deletedIds.has(rz.id))
+            .forEach((rz) => {
+              const lz = zMap.get(rz.id);
+              if (!lz) {
+                zMap.set(rz.id, rz);
+                return;
+              }
+              const lTime = new Date(lz.updatedAt || lz.createdAt || 0).getTime();
+              const rTime = new Date(rz.updatedAt || rz.createdAt || 0).getTime();
+              if (rTime >= lTime) {
+                zMap.set(rz.id, rz);
+              }
+            });
+
+          const merged = Array.from(zMap.values())
+            .filter((z) => !deletedIds.has(z.id))
+            .sort(
+              (a, b) =>
+                new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+            );
+          storageService.saveZakupIntakes(merged);
+          setZakupIntakes([...storageService.getZakupIntakes()]);
+        }
+      },
       onLogsChange: (remoteLogs: SystemLog[]) => {
         if (remoteLogs) {
           if (remoteLogs.length > 0) {
@@ -1354,6 +1426,7 @@ export default function App() {
 
     let lastClientsRef: Client[] | null = null;
     let lastWarehouseRef: WarehouseProduct[] | null = null;
+    let lastZakupRef: WarehouseZakupIntake[] | null = null;
     let lastMonthlyRef: MonthlyPlan[] | null = null;
     let lastPlansSig = '';
     let lastLogsSig = '';
@@ -1389,6 +1462,12 @@ export default function App() {
       if (freshWarehouse !== lastWarehouseRef) {
         lastWarehouseRef = freshWarehouse;
         setWarehouseProducts([...freshWarehouse]);
+      }
+
+      const freshZakup = storageService.getZakupIntakes();
+      if (freshZakup !== lastZakupRef) {
+        lastZakupRef = freshZakup;
+        setZakupIntakes([...freshZakup]);
       }
 
       const pendingCnt = storageService.getSyncQueue().length;
@@ -4963,7 +5042,7 @@ export default function App() {
         />
       )}
 
-      {/* Admin: Warehouse Inflows Modal (Omborga kirimlar: dastlabki, keyingi kirimlar, qaytishlar) */}
+      {/* Admin: Warehouse Inflows Modal (Omborga kirimlar: dastlabki, keyingi kirimlar, qaytishlar, zakup) */}
       {isAdmin && isWarehouseInflowsModalOpen && (
         <WarehouseInflowsModal
           isOpen={isWarehouseInflowsModalOpen}
@@ -4971,6 +5050,8 @@ export default function App() {
           products={warehouseProducts}
           dailyPlans={dailyPlans}
           clients={clients}
+          zakupIntakes={zakupIntakes}
+          onDeleteZakupIntake={handleDeleteZakupIntake}
           onOpenWarehouseInventory={() => setIsWarehouseInventoryModalOpen(true)}
           onOpenIntakeModal={() => {
             setEditingWarehouseProduct(null);

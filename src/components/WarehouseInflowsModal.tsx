@@ -13,8 +13,16 @@ import {
   User,
   Filter,
   FileSpreadsheet,
+  ShoppingBag,
+  Trash2,
 } from 'lucide-react';
-import { WarehouseProduct, DailyPlanItem, Client, ProductItem } from '../types';
+import {
+  WarehouseProduct,
+  DailyPlanItem,
+  Client,
+  ProductItem,
+  WarehouseZakupIntake,
+} from '../types';
 import { getPlanDateKey, getClosedDateKey } from '../services/storage';
 import { formatMoney, formatNumber } from '../utils/format';
 import {
@@ -34,6 +42,8 @@ interface Props {
   products: WarehouseProduct[];
   dailyPlans: DailyPlanItem[];
   clients: Client[];
+  zakupIntakes?: WarehouseZakupIntake[];
+  onDeleteZakupIntake?: (id: string) => void;
   onOpenWarehouseInventory?: () => void;
   onOpenIntakeModal?: () => void;
 }
@@ -44,7 +54,7 @@ type InflowCategory =
   | 'return_in_warehouse'
   | 'return_not_in_warehouse';
 
-type ActiveTab = 'all' | 'initial' | 'restock' | 'returns';
+type ActiveTab = 'all' | 'initial' | 'restock' | 'returns' | 'zakup';
 type ReturnSplitFilter = 'both' | 'in_warehouse' | 'not_in_warehouse';
 
 interface InflowRecord {
@@ -96,6 +106,8 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
   products,
   dailyPlans,
   clients,
+  zakupIntakes = [],
+  onDeleteZakupIntake,
   onOpenWarehouseInventory,
   onOpenIntakeModal,
 }) => {
@@ -109,6 +121,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
   const [selectedProductForHistory, setSelectedProductForHistory] =
     useState<WarehouseProduct | null>(null);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [confirmDeleteZakupId, setConfirmDeleteZakupId] = useState<string | null>(null);
 
   const todayYmd = useMemo(() => formatYmdLocal(new Date()), []);
   const yesterdayYmd = useMemo(() => {
@@ -477,6 +490,35 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
     return combined;
   }, [filteredInitial, filteredRestocks, filteredReturnsInWh, filteredReturnsNotInWh]);
 
+  const filteredZakup = useMemo(() => {
+    const filtered = (zakupIntakes || []).filter((z) => {
+      if (!z) return false;
+      const d = z.intakeDate || '';
+      if (startDate && d < startDate) return false;
+      if (endDate && d > endDate) return false;
+      if (deferredSearch.trim()) {
+        const hay = [
+          z.brand || '',
+          z.productName || '',
+          z.mark1 || '',
+          z.unitLabel || '',
+          z.createdBy || '',
+          z.note || '',
+        ].join(' ');
+        if (!matchesMultiWordSearch(hay, deferredSearch)) return false;
+      }
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      if (b.intakeDate !== a.intakeDate) {
+        return (b.intakeDate || '').localeCompare(a.intakeDate || '');
+      }
+      return (
+        new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+    });
+  }, [zakupIntakes, startDate, endDate, deferredSearch]);
+
   const stats = useMemo(() => {
     const sumPieces = (arr: InflowRecord[]) =>
       Math.round(arr.reduce((acc, r) => acc + (r.pieces || 0), 0) * 100) / 100;
@@ -487,6 +529,11 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
     const restockPieces = sumPieces(filteredRestocks);
     const retInPieces = sumPieces(filteredReturnsInWh);
     const retOutPieces = sumPieces(filteredReturnsNotInWh);
+    const zakupTotalPieces =
+      Math.round(filteredZakup.reduce((acc, z) => acc + (Number(z.totalPieces) || 0), 0) * 100) /
+      100;
+    const zakupTotalSum =
+      Math.round(filteredZakup.reduce((acc, z) => acc + (Number(z.totalSum) || 0), 0) * 100) / 100;
 
     return {
       initCount: filteredInitial.length,
@@ -499,6 +546,9 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
       retOutCount: filteredReturnsNotInWh.length,
       retOutPieces,
       retOutValue: sumValue(filteredReturnsNotInWh),
+      zakupCount: filteredZakup.length,
+      zakupTotalPieces,
+      zakupTotalSum,
       totalPieces: Math.round((initPieces + restockPieces + retInPieces + retOutPieces) * 100) / 100,
       totalRecords:
         filteredInitial.length +
@@ -506,7 +556,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
         filteredReturnsInWh.length +
         filteredReturnsNotInWh.length,
     };
-  }, [filteredInitial, filteredRestocks, filteredReturnsInWh, filteredReturnsNotInWh]);
+  }, [filteredInitial, filteredRestocks, filteredReturnsInWh, filteredReturnsNotInWh, filteredZakup]);
 
   const hasActiveFilters = Boolean(searchQuery.trim() || startDate || endDate);
 
@@ -527,6 +577,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
         restockItems: filteredRestocks,
         returnsInWhItems: filteredReturnsInWh,
         returnsNotInWhItems: filteredReturnsNotInWh,
+        zakupItems: filteredZakup,
         startDate,
         endDate,
         searchQuery,
@@ -597,7 +648,10 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={handleExportInflowsExcel}
-              disabled={isExportingExcel || stats.totalRecords === 0}
+              disabled={
+                isExportingExcel ||
+                (activeTab === 'zakup' ? filteredZakup.length === 0 : stats.totalRecords === 0)
+              }
               className="flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
               title="Jadvalni qora chegarali Excel (.xlsx) faylga yuklab olish"
             >
@@ -641,9 +695,9 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Return Summary Cards + Filters */}
+        {/* Return & Zakup Summary Cards + Filters */}
         <div className="px-4 sm:px-5 pt-4 pb-3 bg-neutral-50/90 border-b border-neutral-200 shrink-0 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {/* 1. Qaytish: Omborda bor */}
             <button
               type="button"
@@ -695,6 +749,30 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </div>
               <div className="text-[11px] text-neutral-500 mt-0.5">
                 {stats.retOutCount} ta qaytish • {formatMoney(stats.retOutValue)}
+              </div>
+            </button>
+
+            {/* 3. Zakup (Alohida baza) */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('zakup')}
+              className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                activeTab === 'zakup'
+                  ? 'bg-violet-50 border-violet-400 ring-2 ring-violet-200 shadow-xs'
+                  : 'bg-white border-neutral-200 hover:border-violet-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <span className="text-[11px] font-bold text-violet-900 uppercase tracking-wide">
+                  3. Zakup (Alohida baza)
+                </span>
+                <ShoppingBag className="w-4 h-4 text-violet-600 shrink-0" />
+              </div>
+              <div className="text-base sm:text-lg font-extrabold font-mono text-violet-950 tabular-nums">
+                {formatMoney(stats.zakupTotalSum)}
+              </div>
+              <div className="text-[11px] text-neutral-500 mt-0.5">
+                {stats.zakupCount} ta zakup • {formatNumber(stats.zakupTotalPieces)} dona
               </div>
             </button>
           </div>
@@ -905,6 +983,29 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                   <span>
                     Mahsulot qaytishlari ({stats.retInCount + stats.retOutCount})
                   </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('zakup')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                    activeTab === 'zakup'
+                      ? 'bg-violet-700 text-white shadow-xs'
+                      : 'bg-violet-50 text-violet-900 hover:bg-violet-100'
+                  }`}
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  <span>Zakup ({stats.zakupCount})</span>
+                  {stats.zakupTotalSum > 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] ${
+                        activeTab === 'zakup'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-violet-200/70 text-violet-950'
+                      }`}
+                    >
+                      {formatMoney(stats.zakupTotalSum)}
+                    </span>
+                  )}
                 </button>
               </div>
             </div>
@@ -1446,6 +1547,188 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* TAB 5: ZAKUP KIRIMLARI (ALOHIDA BAZA + UMUMIY SUMMALAR)    */}
+          {/* ========================================================= */}
+          {activeTab === 'zakup' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-violet-950 flex items-center gap-1.5">
+                    <ShoppingBag className="w-4 h-4 text-violet-600" />
+                    <span>Zakup kirimlari (Alohida baza)</span>
+                  </h3>
+                  <p className="text-[11px] text-neutral-500">
+                    &quot;Yangi keldi&quot; oynasida Zakup sifatida kiritilgan barcha kirimlar. Asosiy ombor zaxirasi soniga ta&apos;sir qilmaydi.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-3 py-1 rounded-xl bg-violet-50 border border-violet-200 text-xs font-mono font-bold text-violet-900">
+                    {stats.zakupCount} ta zakup • {formatNumber(stats.zakupTotalPieces)} dona
+                  </span>
+                  <span className="px-3 py-1 rounded-xl bg-violet-700 text-white text-xs font-mono font-extrabold shadow-xs">
+                    Umumiy summa: {formatMoney(stats.zakupTotalSum)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-violet-200 overflow-hidden">
+                <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
+                  <table className="w-full min-w-[900px] text-left text-xs">
+                    <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                      <tr>
+                        <th className="py-3 px-3 w-10 text-center">№</th>
+                        <th className="py-3 px-3 w-28">Kirim sanasi</th>
+                        <th className="py-3 px-3">Brend / Mahsulot nomi</th>
+                        <th className="py-3 px-3 text-right">Miqdor</th>
+                        <th className="py-3 px-3 text-right">Kirim narxi</th>
+                        <th className="py-3 px-3 text-right">Jami summa</th>
+                        <th className="py-3 px-3">Kim kiritdi</th>
+                        <th className="py-3 px-3">Izoh</th>
+                        {onDeleteZakupIntake && (
+                          <th className="py-3 px-3 w-28 text-center">Amal</th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200 bg-white">
+                      {filteredZakup.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={onDeleteZakupIntake ? 9 : 8}
+                            className="py-10 text-center text-neutral-500 text-xs"
+                          >
+                            Tanlangan sana va qidiruv bo&apos;yicha zakup kirimlari topilmadi.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredZakup.map((z, idx) => {
+                          const matchedWh = products.find((p) => p.id === z.warehouseProductId);
+                          const isConfirming = confirmDeleteZakupId === z.id;
+                          return (
+                            <tr
+                              key={z.id}
+                              onClick={() => {
+                                if (matchedWh) {
+                                  setSelectedProductForHistory(matchedWh);
+                                }
+                              }}
+                              className={`hover:bg-violet-50/40 transition ${
+                                matchedWh ? 'cursor-pointer' : ''
+                              }`}
+                            >
+                              <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                                {idx + 1}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                                {z.intakeDate || '-'}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="font-bold text-neutral-900">
+                                  {z.brand && z.brand !== 'Umumiy' ? (
+                                    <span className="text-violet-800">{z.brand} — </span>
+                                  ) : null}
+                                  {z.productName}
+                                </div>
+                                {z.mark1 && (
+                                  <div className="text-[10px] text-neutral-500 font-mono">
+                                    Marka: {z.mark1}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono">
+                                <span className="font-extrabold text-violet-900">
+                                  {formatNumber(z.quantity)} {z.unitLabel || 'dona'}
+                                </span>
+                                {z.totalPieces !== z.quantity && (
+                                  <div className="text-[10px] text-neutral-500">
+                                    ({formatNumber(z.totalPieces)} {z.pieceUnitName || 'dona'})
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                                {formatMoney(z.purchasePrice)}
+                                <span className="text-[10px] text-neutral-500 font-sans">
+                                  {' '}
+                                  / {z.unitLabel || 'dona'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-extrabold text-violet-950 whitespace-nowrap">
+                                {formatMoney(z.totalSum)}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-700">
+                                @{z.createdBy || 'admin'}
+                              </td>
+                              <td
+                                className="py-2.5 px-3 text-[11px] text-neutral-600 max-w-[220px] truncate"
+                                title={z.note}
+                              >
+                                {z.note || '-'}
+                              </td>
+                              {onDeleteZakupIntake && (
+                                <td
+                                  className="py-2.5 px-3 text-center"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {isConfirming ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onDeleteZakupIntake(z.id);
+                                          setConfirmDeleteZakupId(null);
+                                        }}
+                                        className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
+                                      >
+                                        O&apos;chirish
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteZakupId(null)}
+                                        className="px-2 py-1 rounded-lg bg-neutral-200 hover:bg-neutral-300 text-neutral-800 text-[10px] font-bold cursor-pointer"
+                                      >
+                                        Yo&apos;q
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteZakupId(z.id)}
+                                      className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                      title="Zakup yozuvini o'chirish"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                    {filteredZakup.length > 0 && (
+                      <tfoot className="bg-violet-50 border-t-2 border-violet-300 font-bold text-xs">
+                        <tr>
+                          <td colSpan={3} className="py-3 px-3 text-right text-violet-950 uppercase">
+                            UMUMIY JAMI ({filteredZakup.length} ta zakup):
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono font-extrabold text-violet-950 whitespace-nowrap">
+                            {formatNumber(stats.zakupTotalPieces)} dona
+                          </td>
+                          <td className="py-3 px-3 text-right text-neutral-500">—</td>
+                          <td className="py-3 px-3 text-right font-mono font-extrabold text-violet-950 text-sm whitespace-nowrap">
+                            {formatMoney(stats.zakupTotalSum)}
+                          </td>
+                          <td colSpan={onDeleteZakupIntake ? 3 : 2}></td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </StickyTableWrapper>
+              </div>
             </div>
           )}
         </div>

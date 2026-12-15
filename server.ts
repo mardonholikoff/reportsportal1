@@ -29,6 +29,7 @@ interface SharedStateStore {
   clients: Record<string, any>;
   dailyPlans: Record<string, any>;
   warehouseProducts: Record<string, any>;
+  zakupIntakes: Record<string, any>;
   monthlyPlans: Record<string, any>;
   systemLogs: Record<string, any>;
   agentMonthlyPlanPermission?: {
@@ -40,6 +41,7 @@ interface SharedStateStore {
   deviceSessions?: any[];
   deletedClientIds: string[];
   deletedWarehouseIds: string[];
+  deletedZakupIds: string[];
   deletedPlanIds: string[];
   updatedAt: number;
 }
@@ -77,12 +79,14 @@ function createEmptyState(): SharedStateStore {
     clients: {},
     dailyPlans: {},
     warehouseProducts: {},
+    zakupIntakes: {},
     monthlyPlans: {},
     systemLogs: {},
     managedProfiles: defaultProfiles,
     deviceSessions: [],
     deletedClientIds: [],
     deletedWarehouseIds: [],
+    deletedZakupIds: [],
     deletedPlanIds: [],
     updatedAt: Date.now(),
   };
@@ -110,6 +114,7 @@ function loadState(): SharedStateStore {
         clients: parsed.clients || {},
         dailyPlans: parsed.dailyPlans || {},
         warehouseProducts: parsed.warehouseProducts || {},
+        zakupIntakes: parsed.zakupIntakes || {},
         monthlyPlans: parsed.monthlyPlans || {},
         systemLogs: parsed.systemLogs || {},
         agentMonthlyPlanPermission:
@@ -126,6 +131,7 @@ function loadState(): SharedStateStore {
         deletedWarehouseIds: Array.isArray(parsed.deletedWarehouseIds)
           ? parsed.deletedWarehouseIds
           : [],
+        deletedZakupIds: Array.isArray(parsed.deletedZakupIds) ? parsed.deletedZakupIds : [],
         deletedPlanIds: Array.isArray(parsed.deletedPlanIds) ? parsed.deletedPlanIds : [],
         updatedAt: parsed.updatedAt || Date.now(),
       };
@@ -177,6 +183,7 @@ const SNAP_META_DOC_ID = 'sync_snap_v2_meta';
 const MONTHLY_PLANS_INDEX_DOC_ID = 'sync_snap_v2_monthly_plans_index';
 const MANAGED_PROFILES_DOC_ID = 'sync_snap_v2_managed_profiles';
 const DEVICE_SESSIONS_DOC_ID = 'sync_snap_v2_device_sessions';
+const ZAKUP_INTAKES_DOC_ID = 'sync_snap_v2_zakup_intakes';
 const MONTHLY_PLAN_DOC_MONTH_KEY = '__monthly_plan_doc__';
 
 function chunkItemsBySize<T>(items: T[], maxBytes = 320_000): T[][] {
@@ -277,10 +284,12 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
       if (
         snapshot.clients.length === 0 &&
         snapshot.warehouseProducts.length === 0 &&
+        snapshot.zakupIntakes.length === 0 &&
         snapshot.dailyPlans.length === 0 &&
         snapshot.monthlyPlans.length === 0 &&
         snapshot.deletedClientIds.length === 0 &&
         snapshot.deletedWarehouseIds.length === 0 &&
+        snapshot.deletedZakupIds.length === 0 &&
         snapshot.deletedPlanIds.length === 0
       ) {
         break;
@@ -391,6 +400,17 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
         );
         if (devRes === 'quota') break;
       }
+      if (snapshot.zakupIntakes.length > 0 || snapshot.deletedZakupIds.length > 0) {
+        const zakupRes = await patchServerFirestoreDoc(
+          ZAKUP_INTAKES_DOC_ID,
+          JSON.stringify({
+            items: snapshot.zakupIntakes,
+            deletedIds: snapshot.deletedZakupIds,
+            updatedAt: pushedAt,
+          })
+        );
+        if (zakupRes === 'quota') break;
+      }
 
       const metaPayloadObj: Record<string, any> = {
         clientChunksCount: clientChunks.length,
@@ -405,6 +425,7 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
         deviceSessions: snapshot.deviceSessions || null,
         deletedClientIds: snapshot.deletedClientIds || [],
         deletedWarehouseIds: snapshot.deletedWarehouseIds || [],
+        deletedZakupIds: snapshot.deletedZakupIds || [],
         deletedPlanIds: snapshot.deletedPlanIds || [],
         updatedAt: pushedAt,
       };
@@ -428,11 +449,12 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
 async function pullServerStateFromFirestoreCloud(forceFull = false): Promise<void> {
   if (!firebaseCfg || !firebaseCfg.projectId || !firebaseCfg.apiKey) return;
   try {
-    const [meta, monthlyIndex, profilesDoc, devicesDoc] = await Promise.all([
+    const [meta, monthlyIndex, profilesDoc, devicesDoc, zakupDoc] = await Promise.all([
       readServerFirestoreDoc(SNAP_META_DOC_ID),
       readServerFirestoreDoc(MONTHLY_PLANS_INDEX_DOC_ID),
       readServerFirestoreDoc(MANAGED_PROFILES_DOC_ID),
       readServerFirestoreDoc(DEVICE_SESSIONS_DOC_ID),
+      readServerFirestoreDoc(ZAKUP_INTAKES_DOC_ID),
     ]);
     const indexUpdatedAt =
       monthlyIndex && typeof monthlyIndex.updatedAt === 'string' ? monthlyIndex.updatedAt : '';
@@ -446,6 +468,14 @@ async function pullServerStateFromFirestoreCloud(forceFull = false): Promise<voi
       : Array.isArray(devicesDoc?.sessions)
       ? devicesDoc.sessions
       : undefined;
+    const standaloneZakupIntakes = Array.isArray(zakupDoc)
+      ? zakupDoc
+      : Array.isArray(zakupDoc?.items)
+      ? zakupDoc.items
+      : [];
+    const standaloneDeletedZakupIds = Array.isArray(zakupDoc?.deletedIds)
+      ? zakupDoc.deletedIds
+      : [];
 
     if (meta && typeof meta === 'object') {
       const metaUpdatedAt = typeof meta.updatedAt === 'string' ? meta.updatedAt : '';
@@ -525,6 +555,7 @@ async function pullServerStateFromFirestoreCloud(forceFull = false): Promise<voi
         {
           clients,
           warehouseProducts,
+          zakupIntakes: standaloneZakupIntakes,
           dailyPlans,
           monthlyPlans: [
             ...(Array.isArray(meta.monthlyPlans) ? meta.monthlyPlans : []),
@@ -545,6 +576,12 @@ async function pullServerStateFromFirestoreCloud(forceFull = false): Promise<voi
           systemLogs: Array.from(combinedLogsMap.values()),
           deletedClientIds: Array.isArray(meta.deletedClientIds) ? meta.deletedClientIds : [],
           deletedWarehouseIds: Array.isArray(meta.deletedWarehouseIds) ? meta.deletedWarehouseIds : [],
+          deletedZakupIds: Array.from(
+            new Set<string>([
+              ...(Array.isArray(meta.deletedZakupIds) ? meta.deletedZakupIds : []),
+              ...standaloneDeletedZakupIds,
+            ])
+          ),
           deletedPlanIds: Array.from(deletedPlanIdsSet),
         },
         false
@@ -604,6 +641,7 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
 
   const delClientsSet = new Set<string>(sharedState.deletedClientIds);
   const delWhSet = new Set<string>(sharedState.deletedWarehouseIds);
+  const delZakupSet = new Set<string>(sharedState.deletedZakupIds || []);
   const delPlansSet = new Set<string>(sharedState.deletedPlanIds);
 
   if (Array.isArray(payload.deletedClientIds)) {
@@ -624,6 +662,15 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
     }
   }
 
+  if (Array.isArray(payload.deletedZakupIds)) {
+    for (const id of payload.deletedZakupIds) {
+      if (id && typeof id === 'string') {
+        delZakupSet.add(id);
+        delete sharedState.zakupIntakes[id];
+      }
+    }
+  }
+
   if (Array.isArray(payload.deletedPlanIds)) {
     for (const id of payload.deletedPlanIds) {
       if (id && typeof id === 'string') {
@@ -636,6 +683,7 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
 
   sharedState.deletedClientIds = Array.from(delClientsSet);
   sharedState.deletedWarehouseIds = Array.from(delWhSet);
+  sharedState.deletedZakupIds = Array.from(delZakupSet);
   sharedState.deletedPlanIds = Array.from(delPlansSet);
 
   // Purge any monthly plans marked as deleted
@@ -727,6 +775,17 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
         if (incomingMs >= existingMs) {
           sharedState.dailyPlans[p.id] = p;
         }
+      }
+    }
+  }
+
+  if (Array.isArray(payload.zakupIntakes)) {
+    if (!sharedState.zakupIntakes) sharedState.zakupIntakes = {};
+    for (const z of payload.zakupIntakes) {
+      if (!z || !z.id || delZakupSet.has(z.id) || isLegacyWipedRecord(z.id)) continue;
+      const existing = sharedState.zakupIntakes[z.id];
+      if (!existing || getRecordTimestamp(z) >= getRecordTimestamp(existing)) {
+        sharedState.zakupIntakes[z.id] = z;
       }
     }
   }
@@ -825,6 +884,7 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
 function serializeStateResponse() {
   const delClientsSet = new Set<string>(sharedState.deletedClientIds);
   const delWhSet = new Set<string>(sharedState.deletedWarehouseIds);
+  const delZakupSet = new Set<string>(sharedState.deletedZakupIds || []);
   const delPlansSet = new Set<string>(sharedState.deletedPlanIds);
 
   return {
@@ -834,6 +894,14 @@ function serializeStateResponse() {
     warehouseProducts: Object.values(sharedState.warehouseProducts).filter(
       (w: any) => w && w.id && !delWhSet.has(w.id) && !isLegacyWipedRecord(w.id)
     ),
+    zakupIntakes: Object.values(sharedState.zakupIntakes || {})
+      .filter((z: any) => z && z.id && !delZakupSet.has(z.id) && !isLegacyWipedRecord(z.id))
+      .sort((a: any, b: any) => {
+        const da = String(a.intakeDate || '');
+        const db = String(b.intakeDate || '');
+        if (db !== da) return db.localeCompare(da);
+        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+      }),
     dailyPlans: Object.values(sharedState.dailyPlans).filter(
       (p: any) =>
         p &&
@@ -869,6 +937,7 @@ function serializeStateResponse() {
       ),
     deletedClientIds: sharedState.deletedClientIds,
     deletedWarehouseIds: sharedState.deletedWarehouseIds,
+    deletedZakupIds: sharedState.deletedZakupIds || [],
     deletedPlanIds: sharedState.deletedPlanIds,
     updatedAt: sharedState.updatedAt,
   };

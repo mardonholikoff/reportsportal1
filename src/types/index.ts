@@ -351,6 +351,28 @@ export interface WarehouseProduct {
   yukXatiName?: string; // Yuk xatida ko'rsatiladigan unikal uzun texnik nom
 }
 
+export interface WarehouseZakupIntake {
+  id: string;
+  warehouseProductId: string;
+  brand: string;
+  productName: string;
+  mark1?: string;
+  unitType: 'package' | 'piece';
+  unitLabel: string;
+  pieceUnitName?: string;
+  piecesPerPackage?: number;
+  quantity: number;
+  totalPieces: number;
+  currency: string;
+  purchasePrice: number; // Tanlangan birlik (1 unitLabel) uchun kirim narxi
+  totalSum: number; // quantity * purchasePrice
+  intakeDate: string; // YYYY-MM-DD
+  note?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface SystemLog {
   id: string;
   timestamp: string;

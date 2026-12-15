@@ -6,6 +6,7 @@ import { mergeDeviceSessionsLists } from '../src/utils/deviceSessions';
 const SNAP_META_DOC_ID = 'sync_snap_v2_meta';
 const MANAGED_PROFILES_DOC_ID = 'sync_snap_v2_managed_profiles';
 const DEVICE_SESSIONS_DOC_ID = 'sync_snap_v2_device_sessions';
+const ZAKUP_INTAKES_DOC_ID = 'sync_snap_v2_zakup_intakes';
 const SHARED_CLOUD_DOC_ID = 'shared_cloud_state_v1';
 const DB_WIPE_CUTOFF_TS = 1794400000000;
 
@@ -127,10 +128,11 @@ async function patchFirestoreDoc(cfg: any, docId: string, jsonStr: string): Prom
 }
 
 async function pullCloudState(cfg: any) {
-  const [meta, profDoc, devDoc] = await Promise.all([
+  const [meta, profDoc, devDoc, zakupDoc] = await Promise.all([
     readFirestoreDoc(cfg, SNAP_META_DOC_ID),
     readFirestoreDoc(cfg, MANAGED_PROFILES_DOC_ID),
     readFirestoreDoc(cfg, DEVICE_SESSIONS_DOC_ID),
+    readFirestoreDoc(cfg, ZAKUP_INTAKES_DOC_ID),
   ]);
   const standaloneProfiles = Array.isArray(profDoc)
     ? profDoc
@@ -142,6 +144,14 @@ async function pullCloudState(cfg: any) {
     : Array.isArray(devDoc?.sessions)
     ? devDoc.sessions
     : undefined;
+  const standaloneZakupIntakes = Array.isArray(zakupDoc)
+    ? zakupDoc
+    : Array.isArray(zakupDoc?.items)
+    ? zakupDoc.items
+    : [];
+  const standaloneDeletedZakupIds = Array.isArray(zakupDoc?.deletedIds)
+    ? zakupDoc.deletedIds
+    : [];
   if (meta && typeof meta === 'object') {
     const clientChunksCount = Math.max(Number(meta.clientChunksCount) || 0, 1);
     const warehouseChunksCount = Math.max(Number(meta.warehouseChunksCount) || 0, 1);
@@ -186,6 +196,7 @@ async function pullCloudState(cfg: any) {
     return {
       clients,
       warehouseProducts,
+      zakupIntakes: standaloneZakupIntakes,
       dailyPlans,
       monthlyPlans: Array.isArray(meta.monthlyPlans) ? meta.monthlyPlans : [],
       agentMonthlyPlanPermission: meta.agentMonthlyPlanPermission || undefined,
@@ -200,6 +211,12 @@ async function pullCloudState(cfg: any) {
       systemLogs: Array.isArray(meta.systemLogs) ? meta.systemLogs : [],
       deletedClientIds: Array.isArray(meta.deletedClientIds) ? meta.deletedClientIds : [],
       deletedWarehouseIds: Array.isArray(meta.deletedWarehouseIds) ? meta.deletedWarehouseIds : [],
+      deletedZakupIds: Array.from(
+        new Set<string>([
+          ...(Array.isArray(meta.deletedZakupIds) ? meta.deletedZakupIds : []),
+          ...standaloneDeletedZakupIds,
+        ])
+      ),
       deletedPlanIds: Array.isArray(meta.deletedPlanIds) ? meta.deletedPlanIds : [],
       updatedAt: meta.updatedAt || Date.now(),
     };
@@ -261,6 +278,10 @@ function mergeTwoStates(base: any, incoming: any) {
   const delWh = new Set<string>([
     ...(Array.isArray(base.deletedWarehouseIds) ? base.deletedWarehouseIds : []),
     ...(Array.isArray(incoming?.deletedWarehouseIds) ? incoming.deletedWarehouseIds : []),
+  ]);
+  const delZakup = new Set<string>([
+    ...(Array.isArray(base.deletedZakupIds) ? base.deletedZakupIds : []),
+    ...(Array.isArray(incoming?.deletedZakupIds) ? incoming.deletedZakupIds : []),
   ]);
   const delPlans = new Set<string>([
     ...(Array.isArray(base.deletedPlanIds) ? base.deletedPlanIds : []),
@@ -376,9 +397,22 @@ function mergeTwoStates(base: any, incoming: any) {
     return bMs >= aMs ? b : a;
   };
 
+  const zakupMap = new Map<string, any>();
+  for (const src of [base.zakupIntakes, incoming?.zakupIntakes]) {
+    if (!Array.isArray(src)) continue;
+    for (const z of src) {
+      if (!z || !z.id || delZakup.has(z.id) || isLegacyWipedRecord(z.id)) continue;
+      const ex = zakupMap.get(z.id);
+      if (!ex || getRecordTimestamp(z) >= getRecordTimestamp(ex)) {
+        zakupMap.set(z.id, z);
+      }
+    }
+  }
+
   return {
     clients: Array.from(clientsMap.values()),
     warehouseProducts: Array.from(whMap.values()),
+    zakupIntakes: Array.from(zakupMap.values()),
     dailyPlans: Array.from(plansMap.values()),
     monthlyPlans: Array.isArray(base.monthlyPlans) ? base.monthlyPlans : [],
     agentMonthlyPlanPermission: pickNewerPerm(
@@ -390,6 +424,7 @@ function mergeTwoStates(base: any, incoming: any) {
     systemLogs,
     deletedClientIds: Array.from(delClients),
     deletedWarehouseIds: Array.from(delWh),
+    deletedZakupIds: Array.from(delZakup),
     deletedPlanIds: Array.from(delPlans),
     updatedAt: Date.now(),
   };
@@ -416,6 +451,7 @@ export default async function handler(req: any, res: any) {
       const hasIncomingChanges =
         (Array.isArray(incoming.clients) && incoming.clients.length > 0) ||
         (Array.isArray(incoming.warehouseProducts) && incoming.warehouseProducts.length > 0) ||
+        (Array.isArray(incoming.zakupIntakes) && incoming.zakupIntakes.length > 0) ||
         (Array.isArray(incoming.dailyPlans) && incoming.dailyPlans.length > 0) ||
         (Array.isArray(incoming.systemLogs) && incoming.systemLogs.length > 0) ||
         (Array.isArray(incoming.managedProfiles) && incoming.managedProfiles.length > 0) ||
@@ -423,6 +459,7 @@ export default async function handler(req: any, res: any) {
         Boolean(incoming.agentMonthlyPlanPermission) ||
         (Array.isArray(incoming.deletedClientIds) && incoming.deletedClientIds.length > 0) ||
         (Array.isArray(incoming.deletedWarehouseIds) && incoming.deletedWarehouseIds.length > 0) ||
+        (Array.isArray(incoming.deletedZakupIds) && incoming.deletedZakupIds.length > 0) ||
         (Array.isArray(incoming.deletedPlanIds) && incoming.deletedPlanIds.length > 0) ||
         (Array.isArray(incoming.deletedLogIds) && incoming.deletedLogIds.length > 0);
 
@@ -486,6 +523,17 @@ export default async function handler(req: any, res: any) {
             JSON.stringify({ sessions: merged.deviceSessions, updatedAt: nowIso })
           );
         }
+        if (merged.zakupIntakes.length > 0 || merged.deletedZakupIds.length > 0) {
+          await patchFirestoreDoc(
+            cfg,
+            ZAKUP_INTAKES_DOC_ID,
+            JSON.stringify({
+              items: merged.zakupIntakes,
+              deletedIds: merged.deletedZakupIds,
+              updatedAt: nowIso,
+            })
+          );
+        }
 
         await patchFirestoreDoc(
           cfg,
@@ -500,6 +548,7 @@ export default async function handler(req: any, res: any) {
             deviceSessions: merged.deviceSessions || [],
             deletedClientIds: merged.deletedClientIds,
             deletedWarehouseIds: merged.deletedWarehouseIds,
+            deletedZakupIds: merged.deletedZakupIds,
             deletedPlanIds: merged.deletedPlanIds,
             updatedAt: nowIso,
           })

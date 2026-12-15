@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { WarehouseZakupIntake } from '../types';
 import { formatMoney, formatNumber } from './format';
 
 export type InflowExportCategory =
@@ -7,7 +8,7 @@ export type InflowExportCategory =
   | 'return_in_warehouse'
   | 'return_not_in_warehouse';
 
-export type InflowExportTab = 'all' | 'initial' | 'restock' | 'returns';
+export type InflowExportTab = 'all' | 'initial' | 'restock' | 'returns' | 'zakup';
 export type InflowReturnSplitFilter = 'both' | 'in_warehouse' | 'not_in_warehouse';
 
 export interface WarehouseInflowExportItem {
@@ -37,6 +38,7 @@ export interface ExportWarehouseInflowsOptions {
   restockItems: WarehouseInflowExportItem[];
   returnsInWhItems: WarehouseInflowExportItem[];
   returnsNotInWhItems: WarehouseInflowExportItem[];
+  zakupItems?: WarehouseZakupIntake[];
   startDate?: string;
   endDate?: string;
   searchQuery?: string;
@@ -218,13 +220,14 @@ export async function exportWarehouseInflowsToExcel(
     restockItems,
     returnsInWhItems,
     returnsNotInWhItems,
+    zakupItems = [],
     startDate,
     endDate,
     searchQuery,
   } = options;
 
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'SavdoNazorat';
+  workbook.creator = 'dwsystem';
   workbook.created = new Date();
 
   const nowStr = new Intl.DateTimeFormat('uz-UZ', {
@@ -406,6 +409,64 @@ export async function exportWarehouseInflowsToExcel(
       },
       'FF065F46',
       'FFD1FAE5'
+    );
+  } else if (activeTab === 'zakup') {
+    const columns: ColumnSpec[] = [
+      { key: 'idx', header: '№', width: 6, align: 'center' },
+      { key: 'date', header: 'Kirim sanasi', width: 15, align: 'center' },
+      { key: 'product', header: 'Brend / Mahsulot nomi', width: 38, align: 'left' },
+      { key: 'unitDisplay', header: 'Miqdor', width: 18, align: 'right' },
+      { key: 'pieces', header: 'Dona ekvivalenti', width: 18, align: 'right', numFmt: '#,##0.##' },
+      { key: 'purchasePrice', header: 'Kirim narxi (USD)', width: 18, align: 'right', numFmt: '#,##0.00' },
+      { key: 'totalSum', header: 'Jami summa (USD)', width: 20, align: 'right', numFmt: '#,##0.00' },
+      { key: 'author', header: 'Kim kiritdi', width: 16, align: 'center' },
+      { key: 'note', header: 'Izoh', width: 28, align: 'left' },
+    ];
+
+    let totalPieces = 0;
+    let grandTotalSum = 0;
+    const rows = zakupItems.map((z, idx) => {
+      totalPieces += Number(z.totalPieces) || 0;
+      grandTotalSum += Number(z.totalSum) || 0;
+      const prefix =
+        z.brand && z.brand !== 'Umumiy' ? `${z.brand} — ` : '';
+      const markSuffix = z.mark1 ? `\nMarka: ${z.mark1}` : '';
+      return {
+        idx: idx + 1,
+        date: z.intakeDate || '-',
+        product: `${prefix}${z.productName}${markSuffix}`,
+        unitDisplay: `${formatNumber(z.quantity)} ${z.unitLabel || 'dona'}`,
+        pieces: Math.round((Number(z.totalPieces) || 0) * 100) / 100,
+        purchasePrice: Math.round((Number(z.purchasePrice) || 0) * 100) / 100,
+        totalSum: Math.round((Number(z.totalSum) || 0) * 100) / 100,
+        author: `@${z.createdBy || 'admin'}`,
+        note: z.note || '-',
+      };
+    });
+
+    addStyledSheet(
+      workbook,
+      'Zakup kirimlari',
+      'ZAKUP KIRIMLARI (ALOHIDA BAZA)',
+      [
+        ...baseMetaParts,
+        `Zakup yozuvlari: ${zakupItems.length} ta | Umumiy summa: ${formatMoney(grandTotalSum)}`,
+      ].join('   |   '),
+      columns,
+      rows,
+      {
+        idx: '',
+        date: '',
+        product: `UMUMIY JAMI (${zakupItems.length} ta zakup):`,
+        unitDisplay: '',
+        pieces: Math.round(totalPieces * 100) / 100,
+        purchasePrice: '',
+        totalSum: Math.round(grandTotalSum * 100) / 100,
+        author: '',
+        note: '',
+      },
+      'FF5B21B6',
+      'FFEDE9FE'
     );
   } else {
     const buildReturnSheet = (
