@@ -1,15 +1,29 @@
 import { jsPDF } from 'jspdf';
-import { Client, DailyPlanItem, DeliveryPaymentInfo, ProductItem } from '../types';
+import {
+  Client,
+  DailyPlanItem,
+  DeliveryPaymentInfo,
+  ProductItem,
+  WarehouseProduct,
+} from '../types';
 import { formatDateDMY, formatMoney, formatNumber } from './format';
+import {
+  resolveProductStandardDisplayName,
+  resolveProductYukXatiDisplayName,
+} from './yukXatiCatalog';
+
+export type YukXatiVariant = 'standard' | 'complex';
 
 export interface YukXatiProductRow {
   index: number;
+  standardName: string;
   name: string;
   quantity: number;
   unit: string;
   qtyDisplay: string;
   unitPrice: number;
   baseTotal: number;
+  discountAmount: number;
   discountedTotal: number;
 }
 
@@ -21,12 +35,14 @@ export interface YukXatiPaymentRow {
 }
 
 export interface YukXatiData {
+  docNumber: string;
   clientId: string;
   clientName: string;
   dateKey: string;
   dateFormatted: string;
   products: YukXatiProductRow[];
   totalBasePrice: number;
+  totalDiscountAmount: number;
   totalDiscountedPrice: number;
   payments: YukXatiPaymentRow[];
   totalPayments: number;
@@ -44,18 +60,48 @@ export interface GeneratedYukXatiAssets {
   summaryText: string;
 }
 
+export interface DualYukXatiAssets {
+  variant1: GeneratedYukXatiAssets; // PNG1 / PDF1 — oddiy ombor nomi bilan
+  variant2: GeneratedYukXatiAssets; // PNG2 / PDF2 — mukammal qiyin uzun nom bilan
+}
+
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+const issuedDocNumbers = new Set<string>();
+
+export function generateUniqueYukXatiNumber(): string {
+  for (let attempt = 0; attempt < 25; attempt++) {
+    let rawNum = 0;
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      const buf = new Uint32Array(1);
+      crypto.getRandomValues(buf);
+      rawNum = 100000 + (buf[0] % 900000);
+    } else {
+      rawNum = 100000 + Math.floor(Math.random() * 900000);
+    }
+    const candidate = String(rawNum);
+    if (!issuedDocNumbers.has(candidate)) {
+      issuedDocNumbers.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = String(100000 + (Date.now() % 900000));
+  issuedDocNumbers.add(fallback);
+  return fallback;
 }
 
 export function extractYukXatiData(
   plans: DailyPlanItem[],
   client: Client | undefined,
-  dateKey: string
+  dateKey: string,
+  warehouseProducts?: WarehouseProduct[]
 ): YukXatiData {
   const firstPlan = plans[0];
   const clientName = client?.name || firstPlan?.clientName || "Noma'lum mijoz";
   const clientId = client?.id || firstPlan?.clientId || '';
+  const docNumber = generateUniqueYukXatiNumber();
 
   const rawProducts: ProductItem[] = [];
   const rawPayments: Array<{ typeLabel: string; amount: number; amountUzs?: number }> = [];
@@ -147,6 +193,7 @@ export function extractYukXatiData(
   });
 
   let totalBasePrice = 0;
+  let totalDiscountAmount = 0;
   let totalDiscountedPrice = 0;
 
   const products: YukXatiProductRow[] = rawProducts.map((p, idx) => {
@@ -161,18 +208,26 @@ export function extractYukXatiData(
             0,
             round2(qty * Number(p.unitPrice ?? baseUnitPrice) - Number(p.discountAmount || 0))
           );
+    const computedDiff = Math.max(0, round2(baseTotal - discountedTotal));
+    const discountAmount = round2(Math.max(Number(p.discountAmount || 0), computedDiff));
 
     totalBasePrice = round2(totalBasePrice + baseTotal);
+    totalDiscountAmount = round2(totalDiscountAmount + discountAmount);
     totalDiscountedPrice = round2(totalDiscountedPrice + discountedTotal);
+
+    const standardName = resolveProductStandardDisplayName(p, warehouseProducts);
+    const yukXatiDisplayName = resolveProductYukXatiDisplayName(p, warehouseProducts);
 
     return {
       index: idx + 1,
-      name: p.name || 'Mahsulot',
+      standardName,
+      name: yukXatiDisplayName,
       quantity: qty,
       unit,
       qtyDisplay: `${formatNumber(qty)} ${unit}`,
       unitPrice: baseUnitPrice,
       baseTotal,
+      discountAmount,
       discountedTotal,
     };
   });
@@ -189,12 +244,14 @@ export function extractYukXatiData(
   });
 
   return {
+    docNumber,
     clientId,
     clientName,
     dateKey,
     dateFormatted: formatDateDMY(dateKey),
     products,
     totalBasePrice,
+    totalDiscountAmount,
     totalDiscountedPrice,
     payments,
     totalPayments,
@@ -213,14 +270,18 @@ function sanitizeFilename(name: string): string {
 
 export function getYukXatiDebtText(data: YukXatiData): string {
   return data.currentDebt > 0
-    ? `Hozirgi qarz: ${formatMoney(data.currentDebt)}`
-    : 'Hozirgi qarz: 0 USD';
+    ? `Qoldiq: ${formatMoney(data.currentDebt)}`
+    : 'Qoldiq: 0 USD';
 }
 
-export function buildYukXatiSummaryText(data: YukXatiData): string {
+export function buildYukXatiSummaryText(
+  data: YukXatiData,
+  variant: YukXatiVariant = 'complex'
+): string {
   const debtLabelText = getYukXatiDebtText(data);
+  const hasDiscount = data.totalDiscountAmount > 0;
   const lines: string[] = [
-    'YUK XATI',
+    `YUK XATI № ${data.docNumber}`,
     `Sana: ${data.dateFormatted}   |   Mijoz: ${data.clientName}`,
     '',
     '1. Mahsulotlar',
@@ -228,19 +289,20 @@ export function buildYukXatiSummaryText(data: YukXatiData): string {
 
   if (data.products.length > 0) {
     data.products.forEach((p) => {
+      const displayName = variant === 'standard' ? p.standardName : p.name;
       lines.push(
-        `${p.index}. ${p.name} | Dona: ${p.qtyDisplay} | Dona narxi: ${formatMoney(
+        `${p.index}. ${displayName} | Dona: ${p.qtyDisplay} | Dona narxi: ${formatMoney(
           p.unitPrice
-        )} | Umumiy narx: ${formatMoney(p.baseTotal)} | Chegirma bilan summa: ${formatMoney(
-          p.discountedTotal
-        )}`
+        )} | Umumiy narx: ${formatMoney(p.baseTotal)}`
       );
     });
-    lines.push(
-      `JAMI: Umumiy narx: ${formatMoney(data.totalBasePrice)} | Chegirma bilan summa: ${formatMoney(
-        data.totalDiscountedPrice
-      )}`
-    );
+    if (hasDiscount) {
+      lines.push(`JAMI: ${formatMoney(data.totalBasePrice)}`);
+      lines.push(`Chegirma: -${formatMoney(data.totalDiscountAmount)}`);
+      lines.push(`YAKUNIY SUMMA: ${formatMoney(data.totalDiscountedPrice)}`);
+    } else {
+      lines.push(`JAMI: ${formatMoney(data.totalBasePrice)}`);
+    }
   } else {
     lines.push('Ushbu kunda mahsulot berilmagan');
   }
@@ -307,14 +369,17 @@ function wrapTextLines(
   return lines.length > 0 ? lines : [''];
 }
 
-function renderYukXatiCanvases(data: YukXatiData): {
+function renderYukXatiCanvases(
+  data: YukXatiData,
+  variant: YukXatiVariant
+): {
   pages: HTMLCanvasElement[];
   stitchedPngCanvas: HTMLCanvasElement;
 } {
   const PAGE_W = 1240;
   const PAGE_H = 1754; // A4 @ 150 DPI
   const MARGIN = 64;
-  const CONTENT_W = PAGE_W - MARGIN * 2;
+  const CONTENT_W = PAGE_W - MARGIN * 2; // 1112
   const BOTTOM_LIMIT = PAGE_H - 72;
   const FONT_FAMILY = 'Arial, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
 
@@ -346,12 +411,12 @@ function renderYukXatiCanvases(data: YukXatiData): {
     }
   };
 
-  // --- TOP HEADER: Sana + Mijoz nomi ---
+  // --- TOP HEADER: YUK XATI № <random> + Sana + Mijoz nomi ---
   ctx.fillStyle = '#0F172A';
   ctx.font = `bold 32px ${FONT_FAMILY}`;
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
-  ctx.fillText('YUK XATI', MARGIN, y);
+  ctx.fillText(`YUK XATI № ${data.docNumber}`, MARGIN, y);
 
   ctx.font = `bold 20px ${FONT_FAMILY}`;
   ctx.fillStyle = '#334155';
@@ -379,7 +444,7 @@ function renderYukXatiCanvases(data: YukXatiData): {
     sectionTitle: string,
     cols: Array<{ header: string; width: number; align: 'left' | 'center' | 'right' }>,
     rows: string[][],
-    footerRow?: string[]
+    footerRows?: string[][]
   ) => {
     const drawTitleAndHeader = () => {
       ctx.fillStyle = '#000000';
@@ -426,12 +491,12 @@ function renderYukXatiCanvases(data: YukXatiData): {
     drawTitleAndHeader();
 
     rows.forEach((rowCells, rIdx) => {
-      ctx.font = `16px ${FONT_FAMILY}`;
+      ctx.font = `15px ${FONT_FAMILY}`;
       const cellLines = rowCells.map((val, cIdx) =>
         wrapTextLines(ctx, val, cols[cIdx].width - 20)
       );
       const maxLines = Math.max(...cellLines.map((l) => l.length));
-      const rowH = Math.max(38, maxLines * 22 + 16);
+      const rowH = Math.max(38, maxLines * 21 + 16);
 
       ensureSpace(rowH, () => {
         drawTitleAndHeader();
@@ -458,8 +523,8 @@ function renderYukXatiCanvases(data: YukXatiData): {
         }
         ctx.font =
           cIdx === 0 || cIdx === cols.length - 1
-            ? `bold 16px ${FONT_FAMILY}`
-            : `16px ${FONT_FAMILY}`;
+            ? `bold 15px ${FONT_FAMILY}`
+            : `15px ${FONT_FAMILY}`;
         ctx.textAlign = col.align;
         const textX =
           col.align === 'center'
@@ -467,9 +532,9 @@ function renderYukXatiCanvases(data: YukXatiData): {
             : col.align === 'right'
             ? x + col.width - 10
             : x + 10;
-        const startY = y + Math.max(8, (rowH - lines.length * 22) / 2);
+        const startY = y + Math.max(8, (rowH - lines.length * 21) / 2);
         lines.forEach((ln, lIdx) => {
-          ctx.fillText(ln, textX, startY + lIdx * 22);
+          ctx.fillText(ln, textX, startY + lIdx * 21);
         });
         x += col.width;
       });
@@ -477,84 +542,84 @@ function renderYukXatiCanvases(data: YukXatiData): {
       y += rowH;
     });
 
-    if (footerRow) {
-      const footH = 42;
-      ensureSpace(footH, () => {
-        drawTitleAndHeader();
-      });
-      ctx.fillStyle = '#E2E8F0';
-      ctx.fillRect(MARGIN, y, CONTENT_W, footH);
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(MARGIN, y, CONTENT_W, footH);
+    if (footerRows && footerRows.length > 0) {
+      footerRows.forEach((footerRow, fIdx) => {
+        const footH = 42;
+        ensureSpace(footH, () => {
+          drawTitleAndHeader();
+        });
+        ctx.fillStyle = fIdx === 0 ? '#E2E8F0' : '#F1F5F9';
+        ctx.fillRect(MARGIN, y, CONTENT_W, footH);
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(MARGIN, y, CONTENT_W, footH);
 
-      let x = MARGIN;
-      ctx.fillStyle = '#000000';
-      ctx.font = `bold 17px ${FONT_FAMILY}`;
-      ctx.textBaseline = 'middle';
-      footerRow.forEach((val, cIdx) => {
-        const col = cols[cIdx];
-        if (cIdx > 0) {
-          ctx.beginPath();
-          ctx.moveTo(x, y);
-          ctx.lineTo(x, y + footH);
-          ctx.strokeStyle = '#000000';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
-        if (val) {
-          ctx.textAlign = col.align;
-          const textX =
-            col.align === 'center'
-              ? x + col.width / 2
-              : col.align === 'right'
-              ? x + col.width - 10
-              : x + 10;
-          ctx.fillText(val, textX, y + footH / 2);
-        }
-        x += col.width;
+        let x = MARGIN;
+        ctx.fillStyle = '#000000';
+        ctx.font = `bold 16px ${FONT_FAMILY}`;
+        ctx.textBaseline = 'middle';
+        footerRow.forEach((val, cIdx) => {
+          const col = cols[cIdx];
+          if (cIdx > 0) {
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x, y + footH);
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+          if (val) {
+            ctx.textAlign = col.align;
+            const textX =
+              col.align === 'center'
+                ? x + col.width / 2
+                : col.align === 'right'
+                ? x + col.width - 10
+                : x + 10;
+            ctx.fillText(val, textX, y + footH / 2);
+          }
+          x += col.width;
+        });
+        y += footH;
       });
-      y += footH;
     }
 
     y += 28;
   };
 
-  // --- TABLE 1: PRODUCTS ---
+  // --- TABLE 1: PRODUCTS (Always 5 columns: NO "Chegirma" column) ---
   const prodCols: Array<{ header: string; width: number; align: 'left' | 'center' | 'right' }> = [
     { header: '№', width: 58, align: 'center' },
-    { header: 'Mahsulot nomi', width: 394, align: 'left' },
+    { header: 'Mahsulot nomi', width: 589, align: 'left' },
     { header: 'Dona', width: 135, align: 'center' },
     { header: 'Dona narxi', width: 155, align: 'right' },
     { header: 'Umumiy narx', width: 175, align: 'right' },
-    { header: 'Chegirma bilan summa', width: 195, align: 'right' },
   ];
 
   const prodRows =
     data.products.length > 0
       ? data.products.map((p) => [
           String(p.index),
-          p.name,
+          variant === 'standard' ? p.standardName : p.name,
           p.qtyDisplay,
           formatMoney(p.unitPrice),
           formatMoney(p.baseTotal),
-          formatMoney(p.discountedTotal),
         ])
-      : [['—', "Ushbu kunda mahsulot berilmagan", '—', '—', '—', '—']];
+      : [['—', 'Ushbu kunda mahsulot berilmagan', '—', '—', '—']];
 
-  const prodFooter =
+  const hasDiscount = data.totalDiscountAmount > 0;
+  const prodFooterRows =
     data.products.length > 0
-      ? [
-          '',
-          'JAMI:',
-          '',
-          '',
-          formatMoney(data.totalBasePrice),
-          formatMoney(data.totalDiscountedPrice),
-        ]
+      ? hasDiscount
+        ? [
+            ['', 'JAMI:', '', '', formatMoney(data.totalBasePrice)],
+            ['', 'Chegirma:', '', '', `-${formatMoney(data.totalDiscountAmount)}`],
+            ['', 'YAKUNIY SUMMA:', '', '', formatMoney(data.totalDiscountedPrice)],
+          ]
+        : [['', 'JAMI:', '', '', formatMoney(data.totalBasePrice)]]
       : undefined;
 
-  drawTable('1. Mahsulotlar', prodCols, prodRows, prodFooter);
+  drawTable('1. Mahsulotlar', prodCols, prodRows, prodFooterRows);
 
   // --- TABLE 2: PAYMENTS ---
   const payCols: Array<{ header: string; width: number; align: 'left' | 'center' | 'right' }> = [
@@ -574,14 +639,14 @@ function renderYukXatiCanvases(data: YukXatiData): {
         ])
       : [['—', "Ushbu kunda to'lov qilinmagan", '0 USD']];
 
-  const payFooter =
+  const payFooterRows =
     data.payments.length > 0
-      ? ['', "JAMI TO'LOV:", formatMoney(data.totalPayments)]
+      ? [['', "JAMI TO'LOV:", formatMoney(data.totalPayments)]]
       : undefined;
 
-  drawTable("2. To'lovlar", payCols, payRows, payFooter);
+  drawTable("2. To'lovlar", payCols, payRows, payFooterRows);
 
-  // --- BOTTOM: HOZIRGI QARZ (NO haqdorlik / haqdormiz / qarzdormiz) ---
+  // --- BOTTOM: QOLDIQ ---
   const debtLabelText = getYukXatiDebtText(data);
   const debtBoxH = 56;
   ensureSpace(debtBoxH + 10);
@@ -634,12 +699,12 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
-export async function generateYukXatiPdfFile(
-  data: YukXatiData
+export async function generateYukXatiVariantAssets(
+  data: YukXatiData,
+  variant: YukXatiVariant
 ): Promise<GeneratedYukXatiAssets> {
-  const { pages, stitchedPngCanvas } = renderYukXatiCanvases(data);
+  const { pages, stitchedPngCanvas } = renderYukXatiCanvases(data, variant);
 
-  // Build PDF using jsPDF
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -653,7 +718,10 @@ export async function generateYukXatiPdfFile(
     doc.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
   });
 
-  const safeBaseName = `Yuk_xati_${sanitizeFilename(data.clientName)}_${data.dateKey}`;
+  const variantTag = variant === 'standard' ? '1' : '2';
+  const safeBaseName = `Yuk_xati_${variantTag}_${data.docNumber}_${sanitizeFilename(
+    data.clientName
+  )}_${data.dateKey}`;
   const blob = doc.output('blob');
   const file = new File([blob], `${safeBaseName}.pdf`, { type: 'application/pdf' });
   const blobUrl = URL.createObjectURL(blob);
@@ -662,7 +730,7 @@ export async function generateYukXatiPdfFile(
   const pngFile = new File([pngBlob], `${safeBaseName}.png`, { type: 'image/png' });
   const pngBlobUrl = URL.createObjectURL(pngBlob);
 
-  const summaryText = buildYukXatiSummaryText(data);
+  const summaryText = buildYukXatiSummaryText(data, variant);
 
   return {
     file,
@@ -675,23 +743,23 @@ export async function generateYukXatiPdfFile(
   };
 }
 
+export async function generateAllYukXatiAssets(
+  data: YukXatiData
+): Promise<DualYukXatiAssets> {
+  const [variant1, variant2] = await Promise.all([
+    generateYukXatiVariantAssets(data, 'standard'),
+    generateYukXatiVariantAssets(data, 'complex'),
+  ]);
+  return { variant1, variant2 };
+}
+
 export async function shareYukXatiFile(
-  file: File,
-  title: string,
-  summaryText: string
+  file: File
 ): Promise<{ status: 'shared' | 'cancelled' | 'downloaded'; message: string }> {
   const isPng = file.type.includes('png') || file.name.toLowerCase().endsWith('.png');
   const formatLabel = isPng ? 'PNG' : 'PDF';
 
-  // Always copy full matching summary text to clipboard so Telegram/mobile captions are ready even if a share target ignores text
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(summaryText);
-    }
-  } catch {
-    // ignore clipboard permission errors
-  }
-
+  // Share ONLY the file (no caption text below PNG/PDF in Telegram)
   try {
     const nav = navigator as Navigator & {
       canShare?: (data?: ShareData) => boolean;
@@ -700,12 +768,10 @@ export async function shareYukXatiFile(
     if (nav.share && (!nav.canShare || nav.canShare({ files: [file] }))) {
       await nav.share({
         files: [file],
-        title,
-        text: summaryText,
       });
       return {
         status: 'shared',
-        message: `Yuk xati ${formatLabel} va to'liq matni muvaffaqiyatli ulashildi.`,
+        message: `Yuk xati (${formatLabel}) muvaffaqiyatli ulashildi.`,
       };
     }
   } catch (err: any) {
@@ -714,7 +780,7 @@ export async function shareYukXatiFile(
     }
   }
 
-  // Fallback: download file and inform user that full caption is copied
+  // Fallback: download file cleanly
   const url = URL.createObjectURL(file);
   const a = document.createElement('a');
   a.href = url;
@@ -726,6 +792,6 @@ export async function shareYukXatiFile(
 
   return {
     status: 'downloaded',
-    message: `Brauzerda to'g'ridan-to'g'ri fayl ulashish cheklanganligi sababli ${formatLabel} yuklab olindi va to'liq yuk xati matni nusxalandi.`,
+    message: `Brauzerda to'g'ridan-to'g'ri fayl ulashish cheklanganligi sababli ${formatLabel} yuklab olindi.`,
   };
 }

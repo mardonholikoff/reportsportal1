@@ -35,6 +35,7 @@ import {
   normalizeDeviceSessionUsername,
 } from '../utils/deviceSessions';
 import { sanitizeJsonSafe } from '../utils/inputSanitizers';
+import { ensureWarehouseYukXatiNames } from '../utils/yukXatiCatalog';
 import {
   storageService,
   getDeletedClientIds,
@@ -1276,6 +1277,7 @@ function mergeTwoCloudPayloads(
     const loser = pickNew ? ex : w;
     whMap.set(w.id, {
       ...winner,
+      yukXatiName: winner.yukXatiName || loser.yukXatiName,
       initialIntakeDate: winner.initialIntakeDate || loser.initialIntakeDate,
       initialIntakeUnitType: winner.initialIntakeUnitType || loser.initialIntakeUnitType,
       initialIntakeQuantity: winner.initialIntakeQuantity ?? loser.initialIntakeQuantity,
@@ -1373,9 +1375,11 @@ function mergeTwoCloudPayloads(
     overlayPayload.deviceSessions,
   ]);
 
+  const { products: normalizedMergedWh } = ensureWarehouseYukXatiNames(Array.from(whMap.values()));
+
   return {
     clients: Array.from(clientsMap.values()),
-    warehouseProducts: Array.from(whMap.values()),
+    warehouseProducts: normalizedMergedWh,
     dailyPlans: Array.from(plansMap.values()).map((p) => preparePlanPayloadForFirestore(p)),
     monthlyPlans: Array.from(mpMap.values()),
     agentMonthlyPlanPermission: mergedPerm,
@@ -1424,7 +1428,7 @@ function computeStateSignature(state: CloudStatePayload): string {
   const wSig = (state.warehouseProducts || [])
     .map(
       (w) =>
-        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}`
+        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}:${w.yukXatiName || ''}`
     )
     .sort()
     .join('|');
@@ -2351,7 +2355,7 @@ function computeWarehouseSliceSig(items: WarehouseProduct[]): string {
   return items
     .map(
       (w) =>
-        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}`
+        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}:${w.yukXatiName || ''}`
     )
     .sort()
     .join('|');
@@ -2872,6 +2876,7 @@ async function syncBidirectionalCloudAndRelay(
         const loser = pickNew ? existing : w;
         whMap.set(w.id, {
           ...winner,
+          yukXatiName: winner.yukXatiName || loser.yukXatiName,
           initialIntakeDate: winner.initialIntakeDate || loser.initialIntakeDate,
           initialIntakeUnitType: winner.initialIntakeUnitType || loser.initialIntakeUnitType,
           initialIntakeQuantity: winner.initialIntakeQuantity ?? loser.initialIntakeQuantity,
@@ -2986,7 +2991,7 @@ async function syncBidirectionalCloudAndRelay(
       ]);
 
       const mergedClients = Array.from(clientsMap.values());
-      const mergedWh = Array.from(whMap.values());
+      const { products: mergedWh } = ensureWarehouseYukXatiNames(Array.from(whMap.values()));
       const mergedPlans = Array.from(plansMap.values());
       const mergedMonthlyPlans = Array.from(monthlyPlansMap.values()).sort(
         (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()

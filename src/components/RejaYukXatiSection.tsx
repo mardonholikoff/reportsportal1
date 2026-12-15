@@ -10,15 +10,16 @@ import {
   Share2,
   X,
 } from 'lucide-react';
-import { Client, DailyPlanItem } from '../types';
-import { getClosedDateKey, getPlanDateKey } from '../services/storage';
+import { Client, DailyPlanItem, WarehouseProduct } from '../types';
+import { getClosedDateKey, getPlanDateKey, storageService } from '../services/storage';
 import { formatDateDMY, formatMoney, formatNumber } from '../utils/format';
 import {
-  GeneratedYukXatiAssets,
+  DualYukXatiAssets,
   YukXatiData,
+  YukXatiVariant,
   buildYukXatiSummaryText,
   extractYukXatiData,
-  generateYukXatiPdfFile,
+  generateAllYukXatiAssets,
   getYukXatiDebtText,
   shareYukXatiFile,
 } from '../utils/yukXatiPdf';
@@ -26,6 +27,7 @@ import {
 interface Props {
   plans: DailyPlanItem[];
   clients: Client[];
+  warehouseProducts?: WarehouseProduct[];
 }
 
 function formatLocalYmd(d: Date): string {
@@ -41,15 +43,32 @@ interface ClosedClientEntry {
   plans: DailyPlanItem[];
 }
 
-export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
+function revokeDualAssets(assets: DualYukXatiAssets | null) {
+  if (!assets) return;
+  if (assets.variant1.blobUrl) URL.revokeObjectURL(assets.variant1.blobUrl);
+  if (assets.variant1.pngBlobUrl) URL.revokeObjectURL(assets.variant1.pngBlobUrl);
+  if (assets.variant2.blobUrl) URL.revokeObjectURL(assets.variant2.blobUrl);
+  if (assets.variant2.pngBlobUrl) URL.revokeObjectURL(assets.variant2.pngBlobUrl);
+}
+
+export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseProducts }) => {
   const todayYmd = formatLocalYmd(new Date());
   const yesterdayYmd = formatLocalYmd(new Date(Date.now() - 86400000));
 
   const [selectedDate, setSelectedDate] = useState<string>(todayYmd);
   const [activeYukXati, setActiveYukXati] = useState<YukXatiData | null>(null);
-  const [generatedAssets, setGeneratedAssets] = useState<GeneratedYukXatiAssets | null>(null);
+  const [activeVariant, setActiveVariant] = useState<YukXatiVariant>('complex');
+  const [dualAssets, setDualAssets] = useState<DualYukXatiAssets | null>(null);
   const [isGeneratingAssets, setIsGeneratingAssets] = useState<boolean>(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+
+  const resolvedWarehouseProducts = useMemo(
+    () =>
+      Array.isArray(warehouseProducts) && warehouseProducts.length > 0
+        ? warehouseProducts
+        : storageService.getWarehouseProducts(),
+    [warehouseProducts]
+  );
 
   const clientsMap = useMemo(() => {
     const map = new Map<string, Client>();
@@ -93,10 +112,9 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
 
   useEffect(() => {
     return () => {
-      if (generatedAssets?.blobUrl) URL.revokeObjectURL(generatedAssets.blobUrl);
-      if (generatedAssets?.pngBlobUrl) URL.revokeObjectURL(generatedAssets.pngBlobUrl);
+      revokeDualAssets(dualAssets);
     };
-  }, [generatedAssets]);
+  }, [dualAssets]);
 
   // Prevent background scrolling / table glitch bleed-through while modal is open
   useEffect(() => {
@@ -108,14 +126,13 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
     };
   }, [activeYukXati]);
 
-  const ensureAssets = async (data: YukXatiData): Promise<GeneratedYukXatiAssets> => {
-    if (generatedAssets) return generatedAssets;
+  const ensureDualAssets = async (data: YukXatiData): Promise<DualYukXatiAssets> => {
+    if (dualAssets) return dualAssets;
     setIsGeneratingAssets(true);
     try {
-      const res = await generateYukXatiPdfFile(data);
-      setGeneratedAssets((prev) => {
-        if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
-        if (prev?.pngBlobUrl) URL.revokeObjectURL(prev.pngBlobUrl);
+      const res = await generateAllYukXatiAssets(data);
+      setDualAssets((prev) => {
+        revokeDualAssets(prev);
         return res;
       });
       return res;
@@ -127,18 +144,22 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
   const handleSelectClient = async (entry: ClosedClientEntry) => {
     setShareFeedback(null);
     const clientObj = clientsMap.get(entry.clientId);
-    const data = extractYukXatiData(entry.plans, clientObj, selectedDate);
+    const data = extractYukXatiData(
+      entry.plans,
+      clientObj,
+      selectedDate,
+      resolvedWarehouseProducts
+    );
     setActiveYukXati(data);
-    setGeneratedAssets((prev) => {
-      if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
-      if (prev?.pngBlobUrl) URL.revokeObjectURL(prev.pngBlobUrl);
+    setDualAssets((prev) => {
+      revokeDualAssets(prev);
       return null;
     });
     setIsGeneratingAssets(true);
 
     try {
-      const res = await generateYukXatiPdfFile(data);
-      setGeneratedAssets(res);
+      const res = await generateAllYukXatiAssets(data);
+      setDualAssets(res);
     } finally {
       setIsGeneratingAssets(false);
     }
@@ -147,9 +168,8 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
   const handleCloseModal = () => {
     setActiveYukXati(null);
     setShareFeedback(null);
-    setGeneratedAssets((prev) => {
-      if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
-      if (prev?.pngBlobUrl) URL.revokeObjectURL(prev.pngBlobUrl);
+    setDualAssets((prev) => {
+      revokeDualAssets(prev);
       return null;
     });
   };
@@ -165,57 +185,37 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadPdf = async () => {
+  const handleShareVariant = async (variant: YukXatiVariant, format: 'png' | 'pdf') => {
     if (!activeYukXati) return;
-    const assets = await ensureAssets(activeYukXati);
-    triggerFileDownload(assets.file);
-  };
-
-  const handleDownloadPng = async () => {
-    if (!activeYukXati) return;
-    const assets = await ensureAssets(activeYukXati);
-    triggerFileDownload(assets.pngFile);
-  };
-
-  const handleSharePng = async () => {
-    if (!activeYukXati) return;
-    const assets = await ensureAssets(activeYukXati);
-    const res = await shareYukXatiFile(
-      assets.pngFile,
-      `Yuk xati — ${activeYukXati.clientName} (${activeYukXati.dateFormatted})`,
-      assets.summaryText
-    );
+    const assets = await ensureDualAssets(activeYukXati);
+    const selected = variant === 'standard' ? assets.variant1 : assets.variant2;
+    const targetFile = format === 'png' ? selected.pngFile : selected.file;
+    const res = await shareYukXatiFile(targetFile);
     if (res.message) {
       setShareFeedback(res.message);
     }
   };
 
-  const handleSharePdf = async () => {
+  const handleDownloadActive = async (format: 'png' | 'pdf') => {
     if (!activeYukXati) return;
-    const assets = await ensureAssets(activeYukXati);
-    const res = await shareYukXatiFile(
-      assets.file,
-      `Yuk xati — ${activeYukXati.clientName} (${activeYukXati.dateFormatted})`,
-      assets.summaryText
-    );
-    if (res.message) {
-      setShareFeedback(res.message);
-    }
+    const assets = await ensureDualAssets(activeYukXati);
+    const selected = activeVariant === 'standard' ? assets.variant1 : assets.variant2;
+    triggerFileDownload(format === 'png' ? selected.pngFile : selected.file);
   };
 
   const handleCopyFullCaption = async () => {
     if (!activeYukXati) return;
-    const text = generatedAssets?.summaryText || buildYukXatiSummaryText(activeYukXati);
+    const text = buildYukXatiSummaryText(activeYukXati, activeVariant);
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
-        setShareFeedback("To'liq yuk xati matni nusxalandi (Telegram izohiga qo'yish uchun tayyor).");
+        setShareFeedback('Yuk xati matni nusxalandi.');
         return;
       }
     } catch {
       // ignore
     }
-    setShareFeedback("Matnni nusxalashda brauzer ruxsati cheklangan.");
+    setShareFeedback('Matnni nusxalashda brauzer ruxsati cheklangan.');
   };
 
   const handlePrintPdf = () => {
@@ -244,7 +244,9 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
       <html>
         <head>
           <meta charset="utf-8" />
-          <title>Yuk xati — ${escapeHtml(activeYukXati.clientName)}</title>
+          <title>Yuk xati № ${escapeHtml(activeYukXati.docNumber)} — ${escapeHtml(
+            activeYukXati.clientName
+          )}</title>
           <style>
             @page { size: A4 portrait; margin: 14mm; }
             body { font-family: Arial, "Segoe UI", Roboto, sans-serif; color: #000; margin: 0; }
@@ -288,6 +290,8 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
   const printHtmlPayload = useMemo(() => {
     if (!activeYukXati) return '';
     const d = activeYukXati;
+    const hasDiscount = d.totalDiscountAmount > 0;
+
     const prodRowsHtml =
       d.products.length > 0
         ? d.products
@@ -295,28 +299,50 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
               (p) => `
           <tr>
             <td class="yx-center">${p.index}</td>
-            <td>${escapeHtml(p.name)}</td>
+            <td>${escapeHtml(activeVariant === 'standard' ? p.standardName : p.name)}</td>
             <td class="yx-center">${escapeHtml(p.qtyDisplay)}</td>
             <td class="yx-right">${escapeHtml(formatMoney(p.unitPrice))}</td>
-            <td class="yx-right">${escapeHtml(formatMoney(p.baseTotal))}</td>
-            <td class="yx-right"><strong>${escapeHtml(formatMoney(p.discountedTotal))}</strong></td>
+            <td class="yx-right"><strong>${escapeHtml(formatMoney(p.baseTotal))}</strong></td>
           </tr>`
             )
             .join('')
-        : `<tr><td colspan="6" class="yx-center">Ushbu kunda mahsulot berilmagan</td></tr>`;
+        : `<tr><td colspan="5" class="yx-center">Ushbu kunda mahsulot berilmagan</td></tr>`;
 
     const prodFootHtml =
       d.products.length > 0
-        ? `<tfoot>
-            <tr>
-              <td></td>
-              <td>JAMI:</td>
-              <td></td>
-              <td></td>
-              <td class="yx-right">${escapeHtml(formatMoney(d.totalBasePrice))}</td>
-              <td class="yx-right">${escapeHtml(formatMoney(d.totalDiscountedPrice))}</td>
-            </tr>
-          </tfoot>`
+        ? hasDiscount
+          ? `<tfoot>
+              <tr>
+                <td></td>
+                <td>JAMI:</td>
+                <td></td>
+                <td></td>
+                <td class="yx-right">${escapeHtml(formatMoney(d.totalBasePrice))}</td>
+              </tr>
+              <tr>
+                <td></td>
+                <td>Chegirma:</td>
+                <td></td>
+                <td></td>
+                <td class="yx-right">-${escapeHtml(formatMoney(d.totalDiscountAmount))}</td>
+              </tr>
+              <tr>
+                <td></td>
+                <td>YAKUNIY SUMMA:</td>
+                <td></td>
+                <td></td>
+                <td class="yx-right">${escapeHtml(formatMoney(d.totalDiscountedPrice))}</td>
+              </tr>
+            </tfoot>`
+          : `<tfoot>
+              <tr>
+                <td></td>
+                <td>JAMI:</td>
+                <td></td>
+                <td></td>
+                <td class="yx-right">${escapeHtml(formatMoney(d.totalBasePrice))}</td>
+              </tr>
+            </tfoot>`
         : '';
 
     const payRowsHtml =
@@ -351,7 +377,7 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
     const debtText = getYukXatiDebtText(d);
 
     return `
-      <div class="yx-title">YUK XATI</div>
+      <div class="yx-title">YUK XATI № ${escapeHtml(d.docNumber)}</div>
       <div class="yx-meta">Sana: ${escapeHtml(d.dateFormatted)} &nbsp;|&nbsp; Mijoz: ${escapeHtml(
       d.clientName
     )}</div>
@@ -364,7 +390,6 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
             <th class="yx-center">Dona</th>
             <th class="yx-right">Dona narxi</th>
             <th class="yx-right">Umumiy narx</th>
-            <th class="yx-right">Chegirma bilan summa</th>
           </tr>
         </thead>
         <tbody>${prodRowsHtml}</tbody>
@@ -384,7 +409,9 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
       </table>
       <div class="yx-debt">${escapeHtml(debtText)}</div>
     `;
-  }, [activeYukXati]);
+  }, [activeYukXati, activeVariant]);
+
+  const hasDiscount = Boolean(activeYukXati && activeYukXati.totalDiscountAmount > 0);
 
   const modalNode =
     activeYukXati && typeof document !== 'undefined'
@@ -398,79 +425,138 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
               onClick={(e) => e.stopPropagation()}
             >
               {/* Modal Header */}
-              <div className="px-4 py-3 bg-neutral-900 text-white flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2 min-w-0">
-                  <FileText className="w-4 h-4 text-rose-400 shrink-0" />
-                  <span className="font-bold text-sm truncate">
-                    Yuk xati — {activeYukXati.clientName}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={handleSharePng}
-                    disabled={isGeneratingAssets}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
-                    title="PNG rasm va to'liq yuk xati izohi bilan ulashish (Telegram)"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    <span>{isGeneratingAssets ? 'Tayyorlanmoqda...' : 'PNG ulashish'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadPng}
-                    disabled={isGeneratingAssets}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
-                    title="PNG rasm sifatida yuklab olish"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>PNG</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSharePdf}
-                    disabled={isGeneratingAssets}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
-                    title="PDF va to'liq matn bilan ulashish"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>PDF ulashish</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadPdf}
-                    disabled={isGeneratingAssets}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
-                    title="PDF yuklab olish"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCopyFullCaption}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-700 hover:bg-neutral-600 text-white text-xs font-bold transition cursor-pointer"
-                    title="Telegram izohi uchun to'liq matnni nusxalash"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Matn</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePrintPdf}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-700 hover:bg-neutral-600 text-white text-xs font-bold transition cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Chop etish</span>
-                  </button>
+              <div className="px-4 py-3 bg-neutral-900 text-white flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileText className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span className="font-bold text-sm truncate">
+                      Yuk xati № {activeYukXati.docNumber} — {activeYukXati.clientName}
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={handleCloseModal}
-                    className="p-1.5 rounded-lg hover:bg-neutral-700 text-neutral-300 hover:text-white transition cursor-pointer"
+                    className="p-1.5 rounded-lg hover:bg-neutral-700 text-neutral-300 hover:text-white transition cursor-pointer shrink-0"
                     title="Yopish"
                   >
                     <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Action Toolbar: PNG1, PNG2, PDF1, PDF2 Share + Download + Print */}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => handleShareVariant('standard', 'png')}
+                      disabled={isGeneratingAssets}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                      title="PNG1 ulashish (oddiy ombor nomi bilan)"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>{isGeneratingAssets ? 'Tayyor...' : 'PNG1 ulashish'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleShareVariant('complex', 'png')}
+                      disabled={isGeneratingAssets}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer ring-1 ring-emerald-400/50"
+                      title="PNG2 ulashish (mukammal qiyin uzun nom bilan)"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>{isGeneratingAssets ? 'Tayyor...' : 'PNG2 ulashish'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleShareVariant('standard', 'pdf')}
+                      disabled={isGeneratingAssets}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                      title="PDF1 ulashish (oddiy ombor nomi bilan)"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>PDF1 ulashish</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleShareVariant('complex', 'pdf')}
+                      disabled={isGeneratingAssets}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer ring-1 ring-indigo-300/50"
+                      title="PDF2 ulashish (mukammal qiyin uzun nom bilan)"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>PDF2 ulashish</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadActive('png')}
+                      disabled={isGeneratingAssets}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                      title="Tanlangan variantni PNG yuklab olish"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>PNG{activeVariant === 'standard' ? '1' : '2'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadActive('pdf')}
+                      disabled={isGeneratingAssets}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-neutral-700 hover:bg-neutral-600 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                      title="Tanlangan variantni PDF yuklab olish"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>PDF{activeVariant === 'standard' ? '1' : '2'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyFullCaption}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-neutral-700 hover:bg-neutral-600 text-white text-xs font-bold transition cursor-pointer"
+                      title="Matnni nusxalash"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Matn</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePrintPdf}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-neutral-700 hover:bg-neutral-600 text-white text-xs font-bold transition cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Chop etish</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Preview Variant Switcher */}
+              <div className="px-4 py-2 bg-neutral-100 border-b border-neutral-200 flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-bold text-neutral-600">
+                  Ko&apos;rinish varianti:
+                </span>
+                <div className="inline-flex items-center gap-1 bg-white p-0.5 rounded-xl border border-neutral-300">
+                  <button
+                    type="button"
+                    onClick={() => setActiveVariant('standard')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      activeVariant === 'standard'
+                        ? 'bg-neutral-900 text-white'
+                        : 'text-neutral-700 hover:bg-neutral-100'
+                    }`}
+                  >
+                    1-variant (PNG1 / PDF1)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveVariant('complex')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      activeVariant === 'complex'
+                        ? 'bg-neutral-900 text-white'
+                        : 'text-neutral-700 hover:bg-neutral-100'
+                    }`}
+                  >
+                    2-variant (PNG2 / PDF2)
                   </button>
                 </div>
               </div>
@@ -487,31 +573,35 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
                 data-print-html={printHtmlPayload}
                 className="p-4 sm:p-6 overflow-y-auto space-y-5 bg-white text-neutral-950"
               >
-                {/* Top: Sana & Mijoz nomi */}
-                <div className="border-2 border-black bg-neutral-50 px-4 py-3 rounded-lg flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-sm sm:text-base font-bold text-black">
-                    Sana: <span className="font-mono">{activeYukXati.dateFormatted}</span>
+                {/* Top: Doc number + Sana + Mijoz nomi */}
+                <div className="border-2 border-black bg-neutral-50 px-4 py-3 rounded-lg space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-300 pb-1.5">
+                    <span className="text-sm sm:text-base font-extrabold tracking-wide text-black">
+                      YUK XATI № <span className="font-mono">{activeYukXati.docNumber}</span>
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold text-black">
+                      Sana: <span className="font-mono">{activeYukXati.dateFormatted}</span>
+                    </span>
                   </div>
                   <div className="text-sm sm:text-base font-extrabold text-black">
                     Mijoz: {activeYukXati.clientName}
                   </div>
                 </div>
 
-                {/* Table 1: Products */}
+                {/* Table 1: Products (Always 5 columns — NO Chegirma column) */}
                 <div className="space-y-1.5">
                   <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
                     1. Mahsulotlar
                   </h3>
                   <div className="overflow-x-auto border border-black rounded-lg">
-                    <table className="w-full text-left text-xs border-collapse min-w-[600px]">
+                    <table className="w-full text-left text-xs border-collapse min-w-[540px]">
                       <thead className="bg-neutral-900 text-white border-b border-black">
                         <tr>
                           <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
                           <th className="py-2 px-2.5 border-r border-black">Mahsulot nomi</th>
                           <th className="py-2 px-2.5 text-center border-r border-black">Dona</th>
                           <th className="py-2 px-2.5 text-right border-r border-black">Dona narxi</th>
-                          <th className="py-2 px-2.5 text-right border-r border-black">Umumiy narx</th>
-                          <th className="py-2 px-2.5 text-right">Chegirma bilan summa</th>
+                          <th className="py-2 px-2.5 text-right">Umumiy narx</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-black">
@@ -521,8 +611,8 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
                               <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
                                 {p.index}
                               </td>
-                              <td className="py-2 px-2.5 font-medium border-r border-black">
-                                {p.name}
+                              <td className="py-2 px-2.5 font-medium border-r border-black leading-snug">
+                                {activeVariant === 'standard' ? p.standardName : p.name}
                               </td>
                               <td className="py-2 px-2.5 text-center font-mono border-r border-black whitespace-nowrap">
                                 {p.qtyDisplay}
@@ -530,18 +620,15 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
                               <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
                                 {formatMoney(p.unitPrice)}
                               </td>
-                              <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
-                                {formatMoney(p.baseTotal)}
-                              </td>
                               <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
-                                {formatMoney(p.discountedTotal)}
+                                {formatMoney(p.baseTotal)}
                               </td>
                             </tr>
                           ))
                         ) : (
                           <tr>
                             <td
-                              colSpan={6}
+                              colSpan={5}
                               className="py-4 px-3 text-center text-neutral-500 italic"
                             >
                               Ushbu kunda mahsulot berilmagan
@@ -556,13 +643,34 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
                             <td className="py-2 px-2.5 border-r border-black">JAMI:</td>
                             <td className="py-2 px-2.5 border-r border-black" />
                             <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
+                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
                               {formatMoney(activeYukXati.totalBasePrice)}
                             </td>
-                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
-                              {formatMoney(activeYukXati.totalDiscountedPrice)}
-                            </td>
                           </tr>
+                          {hasDiscount && (
+                            <>
+                              <tr className="bg-neutral-100 border-t border-black">
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 border-r border-black">Chegirma:</td>
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 text-right font-mono text-rose-700 whitespace-nowrap">
+                                  -{formatMoney(activeYukXati.totalDiscountAmount)}
+                                </td>
+                              </tr>
+                              <tr className="bg-neutral-100 border-t border-black">
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 border-r border-black">
+                                  YAKUNIY SUMMA:
+                                </td>
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
+                                  {formatMoney(activeYukXati.totalDiscountedPrice)}
+                                </td>
+                              </tr>
+                            </>
+                          )}
                         </tfoot>
                       )}
                     </table>
@@ -626,15 +734,13 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients }) => {
                   </div>
                 </div>
 
-                {/* Bottom: Hozirgi qarz (NO haqdorlik / haqdormiz / qarzdormiz) */}
+                {/* Bottom: QOLDIQ */}
                 <div
                   className={`border-2 border-black rounded-lg px-4 py-3 flex items-center justify-between gap-2 ${
                     activeYukXati.currentDebt > 0 ? 'bg-rose-50' : 'bg-emerald-50'
                   }`}
                 >
-                  <span className="text-sm sm:text-base font-extrabold text-black">
-                    Hozirgi qarz:
-                  </span>
+                  <span className="text-sm sm:text-base font-extrabold text-black">Qoldiq:</span>
                   <span className="text-sm sm:text-base font-mono font-extrabold text-black">
                     {activeYukXati.currentDebt > 0
                       ? formatMoney(activeYukXati.currentDebt)

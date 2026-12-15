@@ -306,7 +306,15 @@ function mergeTwoStates(base: any, incoming: any) {
           incMs > exMs ||
           (incMs === exMs && (incEdits > exEdits || incHist >= exHist))
         ) {
-          whMap.set(w.id, w);
+          whMap.set(w.id, {
+            ...w,
+            yukXatiName: w.yukXatiName || ex.yukXatiName,
+          });
+        } else if (!ex.yukXatiName && w.yukXatiName) {
+          whMap.set(w.id, {
+            ...ex,
+            yukXatiName: w.yukXatiName,
+          });
         }
       }
     }

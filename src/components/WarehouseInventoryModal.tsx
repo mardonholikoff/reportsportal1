@@ -394,6 +394,12 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                             </span>
                           ))}
                       </div>
+                      {p.yukXatiName && (
+                        <div className="mt-1.5 text-[11px] text-neutral-700 bg-neutral-50 border border-neutral-200 rounded-lg px-2.5 py-1 leading-snug">
+                          <span className="font-bold text-neutral-900">Yuk xati nomi:</span>{' '}
+                          {p.yukXatiName}
+                        </div>
+                      )}
                     </div>
 
                     <div

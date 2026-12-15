@@ -102,7 +102,8 @@
         "minSellingPrice": { "type": "number" },
         "createdBy": { "type": "string", "maxLength": 100 },
         "createdAt": { "type": "string", "maxLength": 100 },
-        "notes": { "type": "string", "maxLength": 1000 }
+        "notes": { "type": "string", "maxLength": 1000 },
+        "yukXatiName": { "type": "string", "maxLength": 400 }
       },
       "required": ["id", "brand", "name", "baseUnit", "price", "createdAt"]
     },

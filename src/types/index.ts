@@ -348,6 +348,7 @@ export interface WarehouseProduct {
   createdBy: string; // 'adminc'
   createdAt: string;
   notes?: string;
+  yukXatiName?: string; // Yuk xatida ko'rsatiladigan unikal uzun texnik nom
 }
 
 export interface SystemLog {

@@ -57,6 +57,7 @@ import {
   sanitizeDailyPlanRecord,
   sanitizeMonthlyPlanRecord,
 } from '../utils/inputSanitizers';
+import { ensureWarehouseYukXatiNames } from '../utils/yukXatiCatalog';
 export { getPlanDateKey, getClosedDateKey };
 
 const STORAGE_KEY = 'savdo_clients_data_v1';
@@ -4507,26 +4508,32 @@ class StorageService {
       const deletedIds = getDeletedWarehouseIds();
       const data = localStorage.getItem(WAREHOUSE_KEY);
       if (!data) {
-        const initialFiltered = INITIAL_WAREHOUSE_PRODUCTS.filter((p) => !deletedIds.has(p.id)).map(
-          ensureInitialMetadata
+        const { products: initialFiltered } = ensureWarehouseYukXatiNames(
+          INITIAL_WAREHOUSE_PRODUCTS.filter((p) => !deletedIds.has(p.id)).map(
+            ensureInitialMetadata
+          )
         );
         localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(initialFiltered));
         this.warehouseCache = initialFiltered;
         return initialFiltered;
       }
       const parsed: WarehouseProduct[] = JSON.parse(data);
-      const filtered = parsed
+      const filteredBase = parsed
         .filter((p) => p && p.id && !deletedIds.has(p.id) && !isLegacyWipedRecord(p.id))
         .map(ensureInitialMetadata);
-      if (filtered.length !== parsed.length) {
-        localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(filtered));
+      const { products: withYukXatiNames, changed: namesChanged } =
+        ensureWarehouseYukXatiNames(filteredBase);
+      if (withYukXatiNames.length !== parsed.length || namesChanged) {
+        localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(withYukXatiNames));
       }
-      this.warehouseCache = filtered;
-      return filtered;
+      this.warehouseCache = withYukXatiNames;
+      return withYukXatiNames;
     } catch {
       const deletedIds = getDeletedWarehouseIds();
-      const fallback = INITIAL_WAREHOUSE_PRODUCTS.filter((p) => !deletedIds.has(p.id)).map(
-        ensureInitialMetadata
+      const { products: fallback } = ensureWarehouseYukXatiNames(
+        INITIAL_WAREHOUSE_PRODUCTS.filter((p) => !deletedIds.has(p.id)).map(
+          ensureInitialMetadata
+        )
       );
       this.warehouseCache = fallback;
       return fallback;
@@ -4536,9 +4543,10 @@ class StorageService {
   public saveWarehouseProducts(items: WarehouseProduct[]): void {
     try {
       const deletedIds = getDeletedWarehouseIds();
-      const cleanItems = items
+      const cleaned = items
         .filter((p) => p && p.id && !deletedIds.has(p.id) && !isLegacyWipedRecord(p.id))
         .map((p) => sanitizeWarehouseProductRecord(p));
+      const { products: cleanItems } = ensureWarehouseYukXatiNames(cleaned);
       localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(cleanItems));
       this.warehouseCache = null;
       this.notify();
@@ -4588,7 +4596,7 @@ class StorageService {
     };
     products.unshift(newProduct);
     this.saveWarehouseProducts(products);
-    return newProduct;
+    return this.getWarehouseProducts().find((p) => p.id === id) || newProduct;
   }
 
   public addWarehouseProductsBulk(
@@ -4638,7 +4646,8 @@ class StorageService {
 
     const combined = [...created, ...existing];
     this.saveWarehouseProducts(combined);
-    return created;
+    const createdIds = new Set(created.map((c) => c.id));
+    return this.getWarehouseProducts().filter((p) => createdIds.has(p.id));
   }
 
   public updateWarehouseProduct(
@@ -4728,6 +4737,10 @@ class StorageService {
       id: existing.id,
       createdAt: existing.createdAt,
       currency: 'USD',
+      yukXatiName:
+        productData.yukXatiName && productData.yukXatiName.trim()
+          ? productData.yukXatiName.trim()
+          : existing.yukXatiName,
       initialIntakeDate: nextInitialDate,
       initialIntakeUnitType: nextInitialUnitType,
       initialIntakeQuantity: nextInitialQty,
@@ -4739,7 +4752,7 @@ class StorageService {
     (updatedProduct as any).updatedAt = nowIso;
     products[index] = updatedProduct;
     this.saveWarehouseProducts(products);
-    return updatedProduct;
+    return this.getWarehouseProducts().find((p) => p.id === existing.id) || updatedProduct;
   }
 
   public updateWarehouseInitialStock(

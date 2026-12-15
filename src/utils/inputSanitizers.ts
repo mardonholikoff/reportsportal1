@@ -497,6 +497,9 @@ export function sanitizeWarehouseProductRecord(product: WarehouseProduct): Wareh
       ? { minSellingPrice: sanitizeNonNegativeNumber(product.minSellingPrice, 0, { decimals: 2 }) }
       : {}),
     ...(product.notes !== undefined ? { notes: sanitizeTextSafe(product.notes, 1000) } : {}),
+    ...(product.yukXatiName !== undefined
+      ? { yukXatiName: sanitizeTextSafe(product.yukXatiName, 400) }
+      : {}),
     ...(Array.isArray(product.stockHistory)
       ? { stockHistory: product.stockHistory.map(sanitizeWarehouseStockLog) }
       : {}),

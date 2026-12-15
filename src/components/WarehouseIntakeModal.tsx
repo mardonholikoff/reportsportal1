@@ -83,6 +83,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
   const [customRemainingPieces, setCustomRemainingPieces] = useState<string>('');
   const [isRemainingManuallyEdited, setIsRemainingManuallyEdited] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
+  const [yukXatiName, setYukXatiName] = useState<string>('');
 
   // 5-BLOK: Eng kam sotilish narxi (Agentlar mijozga sotayotganda ko'rinadigan narx)
   const [minSellingPricingUnitType, setMinSellingPricingUnitType] = useState<'piece' | 'package'>('piece');
@@ -130,6 +131,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
       setCustomRemainingPieces(String(editingProduct.totalPieces ?? 0));
       setIsRemainingManuallyEdited(true);
       setNotes(editingProduct.notes || '');
+      setYukXatiName(editingProduct.yukXatiName || '');
 
       setMinSellingPricingUnitType(
         editingProduct.minSellingPricingUnitType || editingProduct.pricingUnitType || 'piece'
@@ -164,6 +166,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
       setCustomRemainingPieces('');
       setIsRemainingManuallyEdited(false);
       setNotes('');
+      setYukXatiName('');
       setMinSellingPricingUnitType('piece');
       setMinSellingPrice('35');
       setEntryMode(initialMode);
@@ -472,6 +475,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
       minSellingPrice: parsedMinSellingPrice,
       createdBy: editingProduct?.createdBy || currentUsername || 'adminc',
       notes: notes.trim() || undefined,
+      yukXatiName: yukXatiName.trim() || undefined,
     };
 
     if (editingProduct && onUpdate) {
@@ -1424,6 +1428,21 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Masalan: 1-partiya, A-omborga joylashtirildi"
+                className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-neutral-900 text-xs focus:outline-emerald-600 bg-white"
+              />
+            </div>
+
+            {/* Yuk xati uchun maxsus unikal nom (bo'sh qoldirilsa avtomatik tayyorlanadi) */}
+            <div className="mt-3">
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                Yuk xati nomi (ixtiyoriy — bo&apos;sh qoldirilsa avtomatik unikal nom yaratiladi)
+              </label>
+              <input
+                type="text"
+                disabled={!isBlock4Unlocked}
+                value={yukXatiName}
+                onChange={(e) => setYukXatiName(e.target.value)}
+                placeholder="Avtomatik uzun rasmiy texnik nom (masalan: filtr/kolodka/moy spetsifikatsiyasi + belgisi)..."
                 className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-neutral-900 text-xs focus:outline-emerald-600 bg-white"
               />
             </div>

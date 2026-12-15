@@ -691,7 +691,15 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
           (incomingMs === existingMs &&
             (incomingEdits > existingEdits || incomingHist >= existingHist))
         ) {
-          sharedState.warehouseProducts[w.id] = w;
+          sharedState.warehouseProducts[w.id] = {
+            ...w,
+            yukXatiName: w.yukXatiName || existing.yukXatiName,
+          };
+        } else if (!existing.yukXatiName && w.yukXatiName) {
+          sharedState.warehouseProducts[w.id] = {
+            ...existing,
+            yukXatiName: w.yukXatiName,
+          };
         }
       }
     }

@@ -2885,7 +2885,11 @@ export default function App() {
                   />
                 </div>
                 <div className="md:col-span-4 xl:col-span-3 min-w-0 md:sticky md:top-20">
-                  <RejaYukXatiSection plans={dailyPlans} clients={clients} />
+                  <RejaYukXatiSection
+                    plans={dailyPlans}
+                    clients={clients}
+                    warehouseProducts={warehouseProducts}
+                  />
                 </div>
               </div>
             )}
