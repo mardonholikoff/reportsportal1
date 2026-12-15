@@ -21,7 +21,12 @@ import {
   ManagedUserProfile,
   DailyPlanChangeRecord,
   DailyPlanChangeDetail,
+  UserDeviceSession,
 } from '../types';
+import {
+  mergeDeviceSessionsLists,
+  normalizeDeviceSessionRecord,
+} from '../utils/deviceSessions';
 import {
   buildDefaultBuiltInProfiles,
   ensureBuiltInProfilesSeeded,
@@ -63,6 +68,7 @@ const WAREHOUSE_KEY = 'savdo_warehouse_products_v1';
 const MONTHLY_PLANS_KEY = 'savdo_monthly_plans_v1';
 const AGENT_MONTHLY_PLAN_PERMISSION_KEY = 'savdo_agent_monthly_plan_permission_v1';
 export const MANAGED_PROFILES_KEY = 'savdo_managed_profiles_v1';
+export const DEVICE_SESSIONS_KEY = 'savdo_device_sessions_v1';
 export const DELETED_CLIENT_IDS_KEY = 'savdo_deleted_client_ids_v1';
 export const DELETED_WAREHOUSE_IDS_KEY = 'savdo_deleted_warehouse_ids_v1';
 export const DELETED_PLAN_IDS_KEY = 'savdo_deleted_plan_ids_v1';
@@ -332,6 +338,7 @@ class StorageService {
   private monthlyPlansCache: MonthlyPlan[] | null = null;
   private agentMonthlyPlanPermissionCache: AgentMonthlyPlanPermission | null = null;
   private managedProfilesCache: ManagedUserProfile[] | null = null;
+  private deviceSessionsCache: UserDeviceSession[] | null = null;
   private notifyPending: boolean = false;
 
   constructor() {
@@ -411,6 +418,7 @@ class StorageService {
     this.monthlyPlansCache = null;
     this.agentMonthlyPlanPermissionCache = null;
     this.managedProfilesCache = null;
+    this.deviceSessionsCache = null;
     deletedClientIdsCache = null;
     deletedWarehouseIdsCache = null;
   }
@@ -5601,6 +5609,55 @@ class StorageService {
       this.saveManagedProfiles(res.profiles);
     }
     return res;
+  }
+
+  public getDeviceSessions(): UserDeviceSession[] {
+    if (this.deviceSessionsCache) {
+      return this.deviceSessionsCache;
+    }
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem(DEVICE_SESSIONS_KEY) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const merged = mergeDeviceSessionsLists([parsed]);
+          this.deviceSessionsCache = merged;
+          return merged;
+        }
+      }
+    } catch {
+      // ignore parse errors
+    }
+    this.deviceSessionsCache = [];
+    return [];
+  }
+
+  public saveDeviceSessions(sessions: UserDeviceSession[]): UserDeviceSession[] {
+    try {
+      const merged = mergeDeviceSessionsLists([sessions]);
+      this.deviceSessionsCache = merged;
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(DEVICE_SESSIONS_KEY, JSON.stringify(merged));
+        window.dispatchEvent(new CustomEvent('savdo-devices-updated'));
+      }
+      this.notify();
+      return merged;
+    } catch (e) {
+      console.error('Failed to save device sessions:', e);
+      return this.deviceSessionsCache || [];
+    }
+  }
+
+  public upsertDeviceSession(session: UserDeviceSession): UserDeviceSession[] {
+    const normalized = normalizeDeviceSessionRecord(session);
+    if (!normalized) return this.getDeviceSessions();
+    const current = this.getDeviceSessions();
+    const merged = mergeDeviceSessionsLists([current, [normalized]]);
+    return this.saveDeviceSessions(merged);
+  }
+
+  public invalidateDeviceSessionsCache(): void {
+    this.deviceSessionsCache = null;
   }
 
   public addMonthlyPlan(

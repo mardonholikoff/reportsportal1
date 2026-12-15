@@ -38,8 +38,13 @@ import {
   ClientReminder,
   AgentMonthlyPlanPermission,
   ManagedUserProfile,
+  UserDeviceSession,
 } from './types';
 import { mergeManagedProfilesLists } from './utils/authCrypto';
+import {
+  normalizeDeviceSessionUsername,
+  mergeDeviceSessionsLists,
+} from './utils/deviceSessions';
 import { LoginView } from './components/LoginView';
 import { Navbar } from './components/Navbar';
 import { StatsCards } from './components/StatsCards';
@@ -68,6 +73,7 @@ import { CreateMonthlyProductPlanModal } from './components/CreateMonthlyProduct
 import { AddWarehouseDebtModal } from './components/AddWarehouseDebtModal';
 import { AgentRemindersSection } from './components/AgentRemindersSection';
 import { AdminExcelComparisonSection } from './components/AdminExcelComparisonSection';
+import { UserDevicesModal } from './components/UserDevicesModal';
 import {
   addSystemLog,
   getLocalSystemLogs,
@@ -95,6 +101,12 @@ import {
   isFirestoreQuotaLimited,
   getClientIpAddress,
   getClientDeviceMetaSync,
+  recordDeviceLoginSession,
+  touchDeviceHeartbeatSession,
+  recordDeviceLogoutSession,
+  revokeRemoteDeviceSession,
+  syncDeviceSessionsToFirestore,
+  forceCloudSyncNow,
 } from './services/firebase';
 import { formatDateDMY, formatMoney, formatNumber } from './utils/format';
 import { ImportedClientPayload } from './components/ExcelClientImporter';
@@ -162,6 +174,10 @@ export default function App() {
   const [managedProfiles, setManagedProfiles] = useState<ManagedUserProfile[]>(() =>
     storageService.getManagedProfiles()
   );
+  const [deviceSessions, setDeviceSessions] = useState<UserDeviceSession[]>(() =>
+    storageService.getDeviceSessions()
+  );
+  const [isDevicesModalOpen, setIsDevicesModalOpen] = useState(false);
 
   // Clients state
   const [clients, setClients] = useState<Client[]>(() => storageService.getClients());
@@ -1296,6 +1312,15 @@ export default function App() {
         setManagedProfiles([...merged]);
         enforceActiveSessionWithProfiles(merged);
       },
+      onDeviceSessionsChange: (remoteSessions: UserDeviceSession[]) => {
+        if (!Array.isArray(remoteSessions)) return;
+        const merged = mergeDeviceSessionsLists([
+          storageService.getDeviceSessions(),
+          remoteSessions,
+        ]);
+        storageService.saveDeviceSessions(merged);
+        setDeviceSessions([...merged]);
+      },
     };
 
     // 2. Realtime listener to Firestore (instant WebSocket/WebChannel push)
@@ -1390,6 +1415,17 @@ export default function App() {
         return prevSig === nextSig ? prev : [...freshProfiles];
       });
       enforceActiveSessionWithProfiles(freshProfiles);
+
+      const freshDevices = storageService.getDeviceSessions();
+      setDeviceSessions((prev) => {
+        const prevSig = prev
+          .map((d) => `${d.id}:${d.isLoggedIn ? 1 : 0}:${d.lastActiveAt}:${d.revokedAt || ''}`)
+          .join('|');
+        const nextSig = freshDevices
+          .map((d) => `${d.id}:${d.isLoggedIn ? 1 : 0}:${d.lastActiveAt}:${d.revokedAt || ''}`)
+          .join('|');
+        return prevSig === nextSig ? prev : [...freshDevices];
+      });
     };
 
     updateFromStorage();
@@ -1465,6 +1501,63 @@ export default function App() {
   useEffect(() => {
     enforceActiveSessionWithProfiles(managedProfiles);
   }, [managedProfiles, enforceActiveSessionWithProfiles]);
+
+  // Active device session heartbeat (records current device IP/MAC + live online status)
+  useEffect(() => {
+    if (!isAuthenticated || !user) return;
+    let cancelled = false;
+
+    touchDeviceHeartbeatSession(user, true)
+      .then((session) => {
+        if (!cancelled && session) {
+          setDeviceSessions([...storageService.getDeviceSessions()]);
+        }
+      })
+      .catch(() => {});
+
+    const sendHeartbeatIfVisible = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState !== 'hidden' &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        touchDeviceHeartbeatSession(user)
+          .then((session) => {
+            if (!cancelled && session) {
+              setDeviceSessions([...storageService.getDeviceSessions()]);
+            }
+          })
+          .catch(() => {});
+      }
+    };
+
+    const timer = setInterval(sendHeartbeatIfVisible, 45_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeatIfVisible();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isAuthenticated, user]);
+
+  const currentUserOnlineDevicesCount = useMemo(() => {
+    if (!user) return 1;
+    const cleanU = normalizeDeviceSessionUsername(user.username);
+    const nowMs = Date.now();
+    const count = deviceSessions.filter((s) => {
+      if (normalizeDeviceSessionUsername(s.username) !== cleanU) return false;
+      if (!s.isLoggedIn || s.revokedAt) return false;
+      const lastMs = new Date(s.lastActiveAt || s.loginAt || 0).getTime();
+      return Number.isFinite(lastMs) && nowMs - lastMs <= 120_000;
+    }).length;
+    return Math.max(1, count);
+  }, [deviceSessions, user]);
 
   // Compute KPI Summary Stats
   const stats: SummaryStats = useMemo(() => {
@@ -2542,7 +2635,7 @@ export default function App() {
     }
   };
 
-  // Login handler with audit log
+  // Login handler with audit log & device session registration
   const handleLogin = async (u: string, p: string) => {
     const res = await login(u, p);
     if (res.ok && res.user) {
@@ -2553,11 +2646,16 @@ export default function App() {
         actionTitle: 'Tizimga muvaffaqiyatli kirildi',
         details: `${res.user.name} (@${res.user.username}, ${res.user.role}) tizimga kirdi`,
       });
+      recordDeviceLoginSession(res.user)
+        .then(() => {
+          setDeviceSessions([...storageService.getDeviceSessions()]);
+        })
+        .catch(() => {});
     }
     return res.ok;
   };
 
-  // Logout handler with audit log
+  // Logout handler with audit log & device session close
   const handleLogout = () => {
     if (user) {
       addSystemLog({
@@ -2567,7 +2665,9 @@ export default function App() {
         actionTitle: 'Tizimdan chiqildi',
         details: `${user.username} (${user.name}) tizimdan chiqdi`,
       });
+      recordDeviceLogoutSession(user.username).catch(() => {});
     }
+    setIsDevicesModalOpen(false);
     logout();
   };
 
@@ -2608,6 +2708,8 @@ export default function App() {
         }}
         onOpenWarehouseInventoryModal={() => setIsWarehouseInventoryModalOpen(true)}
         onOpenWarehouseInflowsModal={() => setIsWarehouseInflowsModalOpen(true)}
+        onOpenDevicesModal={() => setIsDevicesModalOpen(true)}
+        onlineDevicesCount={currentUserOnlineDevicesCount}
         warehouseCount={warehouseProducts.length}
       />
 
@@ -2750,7 +2852,7 @@ export default function App() {
 
             {/* Tab 1: Bugungi kunlik reja */}
             {agentActiveTab === 'reja' && (
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start animate-in fade-in duration-150">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
                 <div className="md:col-span-8 xl:col-span-9 min-w-0">
                   <AgentDailyPlanTable
                     plans={dailyPlans}
@@ -4927,6 +5029,57 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* User Profile Devices Modal (Telegram-style Qurilmalar) */}
+      {user && (
+        <UserDevicesModal
+          isOpen={isDevicesModalOpen}
+          onClose={() => setIsDevicesModalOpen(false)}
+          user={user}
+          deviceSessions={deviceSessions}
+          systemLogs={systemLogs}
+          onRefreshDevices={async () => {
+            await touchDeviceHeartbeatSession(user, true).catch(() => {});
+            await forceCloudSyncNow({
+              onDeviceSessionsChange: (remoteSessions) => {
+                const merged = mergeDeviceSessionsLists([
+                  storageService.getDeviceSessions(),
+                  remoteSessions,
+                ]);
+                storageService.saveDeviceSessions(merged);
+                setDeviceSessions([...merged]);
+              },
+            }).catch(() => {});
+            setDeviceSessions([...storageService.getDeviceSessions()]);
+          }}
+          onTerminateSession={async (sessionId) => {
+            const updated = await revokeRemoteDeviceSession(sessionId, user.username);
+            setDeviceSessions([...updated]);
+            showToast('Qurilma seansi tugatildi.');
+          }}
+          onTerminateOtherSessions={async (sessionIds) => {
+            if (!sessionIds.length) return;
+            const idSet = new Set(sessionIds);
+            const nowIso = new Date().toISOString();
+            const revokedBy = normalizeDeviceSessionUsername(user.username);
+            const nextList = storageService.getDeviceSessions().map((s) =>
+              idSet.has(s.id)
+                ? {
+                    ...s,
+                    isLoggedIn: false,
+                    revokedAt: nowIso,
+                    revokedBy,
+                    lastActiveAt: nowIso,
+                  }
+                : s
+            );
+            const saved = storageService.saveDeviceSessions(nextList);
+            setDeviceSessions([...saved]);
+            await syncDeviceSessionsToFirestore(saved);
+            showToast('Boshqa barcha qurilma seanslari tugatildi.');
+          }}
+        />
       )}
     </div>
   );

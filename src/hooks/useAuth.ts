@@ -1,6 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { AuthUser, ManagedUserProfile } from '../types';
-import { storageService, MANAGED_PROFILES_KEY } from '../services/storage';
+import {
+  storageService,
+  MANAGED_PROFILES_KEY,
+  DEVICE_SESSIONS_KEY,
+} from '../services/storage';
+import { getClientDeviceMacAndInfo } from '../services/firebase';
+import { buildDeviceSessionId } from '../utils/deviceSessions';
 import {
   mergeManagedProfilesLists,
   normalizeUsernameKey,
@@ -121,6 +127,42 @@ export function useAuth() {
     };
   }, [enforceActiveSessionWithProfiles]);
 
+  // Enforce remote device session termination ("Qurilmalar" -> Tugatish)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user) return;
+    const checkCurrentDeviceRevoked = () => {
+      const { macAddress } = getClientDeviceMacAndInfo();
+      const mySessionId = buildDeviceSessionId(user.username, macAddress);
+      const sessions = storageService.getDeviceSessions();
+      const mySession = sessions.find((s) => s.id === mySessionId);
+      if (mySession?.revokedAt) {
+        const revMs = new Date(mySession.revokedAt).getTime();
+        const sessionStartMs = user.sessionStartedAt
+          ? new Date(user.sessionStartedAt).getTime()
+          : new Date(mySession.loginAt || 0).getTime();
+        if (!Number.isNaN(revMs) && revMs >= sessionStartMs) {
+          localStorage.removeItem(AUTH_STORAGE_KEY);
+          setUser(null);
+          setAuthNotice(
+            "Ushbu qurilmadagi seans boshqa qurilmadan tugatildi! Qaytadan tizimga kirishingiz mumkin."
+          );
+        }
+      }
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === DEVICE_SESSIONS_KEY) {
+        storageService.invalidateDeviceSessionsCache();
+        checkCurrentDeviceRevoked();
+      }
+    };
+    window.addEventListener('savdo-devices-updated', checkCurrentDeviceRevoked);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('savdo-devices-updated', checkCurrentDeviceRevoked);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, [user]);
+
   const login = async (
     usernameInput: string,
     passwordInput: string
@@ -212,6 +254,7 @@ export function useAuth() {
       name: profile.name,
       role: profile.role,
       token: 'auth_' + Date.now(),
+      sessionStartedAt: new Date().toISOString(),
     };
     setUser(authUser);
     setIsLoading(false);

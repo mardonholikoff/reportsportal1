@@ -8,6 +8,7 @@ import {
   finalizeExpiredProfileDeletions,
   mergeManagedProfilesLists,
 } from './src/utils/authCrypto.ts';
+import { mergeDeviceSessionsLists } from './src/utils/deviceSessions.ts';
 
 const PORT = 3000;
 const DATA_DIR = path.join(process.cwd(), '.data');
@@ -36,6 +37,7 @@ interface SharedStateStore {
     updatedBy: string;
   };
   managedProfiles?: Record<string, any>;
+  deviceSessions?: any[];
   deletedClientIds: string[];
   deletedWarehouseIds: string[];
   deletedPlanIds: string[];
@@ -78,6 +80,7 @@ function createEmptyState(): SharedStateStore {
     monthlyPlans: {},
     systemLogs: {},
     managedProfiles: defaultProfiles,
+    deviceSessions: [],
     deletedClientIds: [],
     deletedWarehouseIds: [],
     deletedPlanIds: [],
@@ -118,6 +121,7 @@ function loadState(): SharedStateStore {
               }
             : undefined,
         managedProfiles: profilesMap,
+        deviceSessions: mergeDeviceSessionsLists([parsed.deviceSessions]),
         deletedClientIds: Array.isArray(parsed.deletedClientIds) ? parsed.deletedClientIds : [],
         deletedWarehouseIds: Array.isArray(parsed.deletedWarehouseIds)
           ? parsed.deletedWarehouseIds
@@ -172,6 +176,7 @@ let serverFirestoreConsecutive429s = 0;
 const SNAP_META_DOC_ID = 'sync_snap_v2_meta';
 const MONTHLY_PLANS_INDEX_DOC_ID = 'sync_snap_v2_monthly_plans_index';
 const MANAGED_PROFILES_DOC_ID = 'sync_snap_v2_managed_profiles';
+const DEVICE_SESSIONS_DOC_ID = 'sync_snap_v2_device_sessions';
 const MONTHLY_PLAN_DOC_MONTH_KEY = '__monthly_plan_doc__';
 
 function chunkItemsBySize<T>(items: T[], maxBytes = 320_000): T[][] {
@@ -379,6 +384,13 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
         );
         if (profRes === 'quota') break;
       }
+      if (Array.isArray(snapshot.deviceSessions) && snapshot.deviceSessions.length > 0) {
+        const devRes = await patchServerFirestoreDoc(
+          DEVICE_SESSIONS_DOC_ID,
+          JSON.stringify({ sessions: snapshot.deviceSessions, updatedAt: pushedAt })
+        );
+        if (devRes === 'quota') break;
+      }
 
       const metaPayloadObj: Record<string, any> = {
         clientChunksCount: clientChunks.length,
@@ -390,6 +402,7 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
         monthlyPlans: cleanMonthlyPlans,
         agentMonthlyPlanPermission: snapshot.agentMonthlyPlanPermission || null,
         managedProfiles: snapshot.managedProfiles || null,
+        deviceSessions: snapshot.deviceSessions || null,
         deletedClientIds: snapshot.deletedClientIds || [],
         deletedWarehouseIds: snapshot.deletedWarehouseIds || [],
         deletedPlanIds: snapshot.deletedPlanIds || [],
@@ -415,10 +428,11 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
 async function pullServerStateFromFirestoreCloud(forceFull = false): Promise<void> {
   if (!firebaseCfg || !firebaseCfg.projectId || !firebaseCfg.apiKey) return;
   try {
-    const [meta, monthlyIndex, profilesDoc] = await Promise.all([
+    const [meta, monthlyIndex, profilesDoc, devicesDoc] = await Promise.all([
       readServerFirestoreDoc(SNAP_META_DOC_ID),
       readServerFirestoreDoc(MONTHLY_PLANS_INDEX_DOC_ID),
       readServerFirestoreDoc(MANAGED_PROFILES_DOC_ID),
+      readServerFirestoreDoc(DEVICE_SESSIONS_DOC_ID),
     ]);
     const indexUpdatedAt =
       monthlyIndex && typeof monthlyIndex.updatedAt === 'string' ? monthlyIndex.updatedAt : '';
@@ -426,6 +440,11 @@ async function pullServerStateFromFirestoreCloud(forceFull = false): Promise<voi
       ? profilesDoc
       : Array.isArray(profilesDoc?.profiles)
       ? profilesDoc.profiles
+      : undefined;
+    const standaloneDeviceSessions = Array.isArray(devicesDoc)
+      ? devicesDoc
+      : Array.isArray(devicesDoc?.sessions)
+      ? devicesDoc.sessions
       : undefined;
 
     if (meta && typeof meta === 'object') {
@@ -518,6 +537,10 @@ async function pullServerStateFromFirestoreCloud(forceFull = false): Promise<voi
           managedProfiles: mergeManagedProfilesLists([
             Array.isArray(meta.managedProfiles) ? meta.managedProfiles : undefined,
             standaloneProfiles,
+          ]),
+          deviceSessions: mergeDeviceSessionsLists([
+            Array.isArray(meta.deviceSessions) ? meta.deviceSessions : undefined,
+            standaloneDeviceSessions,
           ]),
           systemLogs: Array.from(combinedLogsMap.values()),
           deletedClientIds: Array.isArray(meta.deletedClientIds) ? meta.deletedClientIds : [],
@@ -750,6 +773,13 @@ function mergePayloadIntoState(payload: any, triggerCloudPush = true): void {
   }
   finalizeExpiredServerProfiles();
 
+  if (Array.isArray(payload.deviceSessions)) {
+    sharedState.deviceSessions = mergeDeviceSessionsLists([
+      sharedState.deviceSessions,
+      payload.deviceSessions,
+    ]);
+  }
+
   if (Array.isArray(payload.systemLogs)) {
     for (const l of payload.systemLogs) {
       if (!l || !l.id || isLegacyWipedRecord(l.id)) continue;
@@ -822,6 +852,7 @@ function serializeStateResponse() {
     managedProfiles: mergeManagedProfilesLists([
       sharedState.managedProfiles ? Object.values(sharedState.managedProfiles) : [],
     ]),
+    deviceSessions: mergeDeviceSessionsLists([sharedState.deviceSessions]),
     systemLogs: Object.values(sharedState.systemLogs)
       .filter((l: any) => l && l.id && !isLegacyWipedRecord(l.id))
       .sort(

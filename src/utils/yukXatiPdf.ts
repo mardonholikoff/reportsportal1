@@ -34,6 +34,16 @@ export interface YukXatiData {
   currentAdvance: number;
 }
 
+export interface GeneratedYukXatiAssets {
+  file: File;
+  blob: Blob;
+  blobUrl: string;
+  pngFile: File;
+  pngBlob: Blob;
+  pngBlobUrl: string;
+  summaryText: string;
+}
+
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
@@ -201,6 +211,58 @@ function sanitizeFilename(name: string): string {
   return cleaned || 'Mijoz';
 }
 
+export function getYukXatiDebtText(data: YukXatiData): string {
+  return data.currentDebt > 0
+    ? `Hozirgi qarz: ${formatMoney(data.currentDebt)}`
+    : 'Hozirgi qarz: 0 USD';
+}
+
+export function buildYukXatiSummaryText(data: YukXatiData): string {
+  const debtLabelText = getYukXatiDebtText(data);
+  const lines: string[] = [
+    'YUK XATI',
+    `Sana: ${data.dateFormatted}   |   Mijoz: ${data.clientName}`,
+    '',
+    '1. Mahsulotlar',
+  ];
+
+  if (data.products.length > 0) {
+    data.products.forEach((p) => {
+      lines.push(
+        `${p.index}. ${p.name} | Dona: ${p.qtyDisplay} | Dona narxi: ${formatMoney(
+          p.unitPrice
+        )} | Umumiy narx: ${formatMoney(p.baseTotal)} | Chegirma bilan summa: ${formatMoney(
+          p.discountedTotal
+        )}`
+      );
+    });
+    lines.push(
+      `JAMI: Umumiy narx: ${formatMoney(data.totalBasePrice)} | Chegirma bilan summa: ${formatMoney(
+        data.totalDiscountedPrice
+      )}`
+    );
+  } else {
+    lines.push('Ushbu kunda mahsulot berilmagan');
+  }
+
+  lines.push('', "2. To'lovlar");
+  if (data.payments.length > 0) {
+    data.payments.forEach((pay) => {
+      const payStr =
+        pay.amountUzs && pay.amountUzs > 0
+          ? `${formatMoney(pay.amount)} (${formatNumber(pay.amountUzs)} so'm)`
+          : formatMoney(pay.amount);
+      lines.push(`${pay.index}. ${pay.typeLabel} | To'lov summasi: ${payStr}`);
+    });
+    lines.push(`JAMI TO'LOV: ${formatMoney(data.totalPayments)}`);
+  } else {
+    lines.push("Ushbu kunda to'lov qilinmagan — 0 USD");
+  }
+
+  lines.push('', debtLabelText);
+  return lines.join('\n');
+}
+
 function wrapTextLines(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -226,7 +288,6 @@ function wrapTextLines(
         if (ctx.measureText(word).width <= safeMax) {
           current = word;
         } else {
-          // Break very long single word
           let chunk = '';
           for (const ch of word) {
             if (ctx.measureText(chunk + ch).width > safeMax && chunk) {
@@ -246,12 +307,10 @@ function wrapTextLines(
   return lines.length > 0 ? lines : [''];
 }
 
-export async function generateYukXatiPdfFile(data: YukXatiData): Promise<{
-  file: File;
-  blob: Blob;
-  blobUrl: string;
-  summaryText: string;
-}> {
+function renderYukXatiCanvases(data: YukXatiData): {
+  pages: HTMLCanvasElement[];
+  stitchedPngCanvas: HTMLCanvasElement;
+} {
   const PAGE_W = 1240;
   const PAGE_H = 1754; // A4 @ 150 DPI
   const MARGIN = 64;
@@ -522,14 +581,8 @@ export async function generateYukXatiPdfFile(data: YukXatiData): Promise<{
 
   drawTable("2. To'lovlar", payCols, payRows, payFooter);
 
-  // --- BOTTOM: HOZIRGI QARZ ---
-  const debtLabelText =
-    data.currentDebt > 0
-      ? `Hozirgi qarz: ${formatMoney(data.currentDebt)}`
-      : data.currentAdvance > 0
-      ? `Hozirgi qarz: 0 USD  (Haqdorlik: ${formatMoney(data.currentAdvance)})`
-      : 'Hozirgi qarz: 0 USD';
-
+  // --- BOTTOM: HOZIRGI QARZ (NO haqdorlik / haqdormiz / qarzdormiz) ---
+  const debtLabelText = getYukXatiDebtText(data);
   const debtBoxH = 56;
   ensureSpace(debtBoxH + 10);
   ctx.fillStyle = data.currentDebt > 0 ? '#FFF1F2' : '#ECFDF5';
@@ -543,6 +596,48 @@ export async function generateYukXatiPdfFile(data: YukXatiData): Promise<{
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(debtLabelText, MARGIN + 18, y + debtBoxH / 2);
+  y += debtBoxH;
+
+  // Build tightly-cropped stitched single PNG canvas for crisp Telegram / PNG sharing
+  const lastPageHeight = Math.min(PAGE_H, Math.max(260, y + MARGIN));
+  const sliceHeights = pages.map((_, idx) =>
+    idx < pages.length - 1 ? BOTTOM_LIMIT : lastPageHeight
+  );
+  const totalPngHeight = sliceHeights.reduce((acc, h) => acc + h, 0);
+
+  const stitchedPngCanvas = document.createElement('canvas');
+  stitchedPngCanvas.width = PAGE_W;
+  stitchedPngCanvas.height = totalPngHeight;
+  const pngCtx = stitchedPngCanvas.getContext('2d')!;
+  pngCtx.fillStyle = '#FFFFFF';
+  pngCtx.fillRect(0, 0, PAGE_W, totalPngHeight);
+
+  let destY = 0;
+  pages.forEach((pageCanvas, idx) => {
+    const sh = sliceHeights[idx];
+    pngCtx.drawImage(pageCanvas, 0, 0, PAGE_W, sh, 0, destY, PAGE_W, sh);
+    destY += sh;
+  });
+
+  return { pages, stitchedPngCanvas };
+}
+
+function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) {
+        resolve(blob);
+      } else {
+        reject(new Error('PNG fayl yaratishda xatolik'));
+      }
+    }, 'image/png');
+  });
+}
+
+export async function generateYukXatiPdfFile(
+  data: YukXatiData
+): Promise<GeneratedYukXatiAssets> {
+  const { pages, stitchedPngCanvas } = renderYukXatiCanvases(data);
 
   // Build PDF using jsPDF
   const doc = new jsPDF({
@@ -558,41 +653,25 @@ export async function generateYukXatiPdfFile(data: YukXatiData): Promise<{
     doc.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
   });
 
+  const safeBaseName = `Yuk_xati_${sanitizeFilename(data.clientName)}_${data.dateKey}`;
   const blob = doc.output('blob');
-  const fileName = `Yuk_xati_${sanitizeFilename(data.clientName)}_${data.dateKey}.pdf`;
-  const file = new File([blob], fileName, { type: 'application/pdf' });
+  const file = new File([blob], `${safeBaseName}.pdf`, { type: 'application/pdf' });
   const blobUrl = URL.createObjectURL(blob);
 
-  const summaryLines: string[] = [
-    `YUK XATI`,
-    `Sana: ${data.dateFormatted}`,
-    `Mijoz: ${data.clientName}`,
-  ];
-  if (data.products.length > 0) {
-    summaryLines.push('', 'Mahsulotlar:');
-    data.products.forEach((p) => {
-      summaryLines.push(
-        `${p.index}. ${p.name} — ${p.qtyDisplay} × ${formatMoney(p.unitPrice)} = ${formatMoney(
-          p.discountedTotal
-        )}`
-      );
-    });
-    summaryLines.push(`Jami mahsulot (chegirma bilan): ${formatMoney(data.totalDiscountedPrice)}`);
-  }
-  if (data.payments.length > 0) {
-    summaryLines.push('', "To'lovlar:");
-    data.payments.forEach((pay) => {
-      summaryLines.push(`${pay.index}. ${pay.typeLabel}: ${formatMoney(pay.amount)}`);
-    });
-    summaryLines.push(`Jami to'lov: ${formatMoney(data.totalPayments)}`);
-  }
-  summaryLines.push('', debtLabelText);
+  const pngBlob = await canvasToPngBlob(stitchedPngCanvas);
+  const pngFile = new File([pngBlob], `${safeBaseName}.png`, { type: 'image/png' });
+  const pngBlobUrl = URL.createObjectURL(pngBlob);
+
+  const summaryText = buildYukXatiSummaryText(data);
 
   return {
     file,
     blob,
     blobUrl,
-    summaryText: summaryLines.join('\n'),
+    pngFile,
+    pngBlob,
+    pngBlobUrl,
+    summaryText,
   };
 }
 
@@ -601,6 +680,18 @@ export async function shareYukXatiFile(
   title: string,
   summaryText: string
 ): Promise<{ status: 'shared' | 'cancelled' | 'downloaded'; message: string }> {
+  const isPng = file.type.includes('png') || file.name.toLowerCase().endsWith('.png');
+  const formatLabel = isPng ? 'PNG' : 'PDF';
+
+  // Always copy full matching summary text to clipboard so Telegram/mobile captions are ready even if a share target ignores text
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(summaryText);
+    }
+  } catch {
+    // ignore clipboard permission errors
+  }
+
   try {
     const nav = navigator as Navigator & {
       canShare?: (data?: ShareData) => boolean;
@@ -614,7 +705,7 @@ export async function shareYukXatiFile(
       });
       return {
         status: 'shared',
-        message: 'Yuk xati PDF muvaffaqiyatli ulashildi.',
+        message: `Yuk xati ${formatLabel} va to'liq matni muvaffaqiyatli ulashildi.`,
       };
     }
   } catch (err: any) {
@@ -623,7 +714,7 @@ export async function shareYukXatiFile(
     }
   }
 
-  // Fallback: download PDF and copy text summary to clipboard if available
+  // Fallback: download file and inform user that full caption is copied
   const url = URL.createObjectURL(file);
   const a = document.createElement('a');
   a.href = url;
@@ -633,17 +724,8 @@ export async function shareYukXatiFile(
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(summaryText);
-    }
-  } catch {
-    // ignore clipboard permission errors
-  }
-
   return {
     status: 'downloaded',
-    message:
-      "Brauzerda to'g'ridan-to'g'ri fayl ulashish cheklanganligi sababli PDF yuklab olindi va matni nusxalandi.",
+    message: `Brauzerda to'g'ridan-to'g'ri fayl ulashish cheklanganligi sababli ${formatLabel} yuklab olindi va to'liq yuk xati matni nusxalandi.`,
   };
 }

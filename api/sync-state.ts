@@ -1,9 +1,11 @@
 import fs from 'fs';
 import path from 'path';
 import { mergeManagedProfilesLists } from '../src/utils/authCrypto';
+import { mergeDeviceSessionsLists } from '../src/utils/deviceSessions';
 
 const SNAP_META_DOC_ID = 'sync_snap_v2_meta';
 const MANAGED_PROFILES_DOC_ID = 'sync_snap_v2_managed_profiles';
+const DEVICE_SESSIONS_DOC_ID = 'sync_snap_v2_device_sessions';
 const SHARED_CLOUD_DOC_ID = 'shared_cloud_state_v1';
 const DB_WIPE_CUTOFF_TS = 1794400000000;
 
@@ -125,14 +127,20 @@ async function patchFirestoreDoc(cfg: any, docId: string, jsonStr: string): Prom
 }
 
 async function pullCloudState(cfg: any) {
-  const [meta, profDoc] = await Promise.all([
+  const [meta, profDoc, devDoc] = await Promise.all([
     readFirestoreDoc(cfg, SNAP_META_DOC_ID),
     readFirestoreDoc(cfg, MANAGED_PROFILES_DOC_ID),
+    readFirestoreDoc(cfg, DEVICE_SESSIONS_DOC_ID),
   ]);
   const standaloneProfiles = Array.isArray(profDoc)
     ? profDoc
     : Array.isArray(profDoc?.profiles)
     ? profDoc.profiles
+    : undefined;
+  const standaloneDeviceSessions = Array.isArray(devDoc)
+    ? devDoc
+    : Array.isArray(devDoc?.sessions)
+    ? devDoc.sessions
     : undefined;
   if (meta && typeof meta === 'object') {
     const clientChunksCount = Math.max(Number(meta.clientChunksCount) || 0, 1);
@@ -184,6 +192,10 @@ async function pullCloudState(cfg: any) {
       managedProfiles: mergeManagedProfilesLists([
         Array.isArray(meta.managedProfiles) ? meta.managedProfiles : undefined,
         standaloneProfiles,
+      ]),
+      deviceSessions: mergeDeviceSessionsLists([
+        Array.isArray(meta.deviceSessions) ? meta.deviceSessions : undefined,
+        standaloneDeviceSessions,
       ]),
       systemLogs: Array.isArray(meta.systemLogs) ? meta.systemLogs : [],
       deletedClientIds: Array.isArray(meta.deletedClientIds) ? meta.deletedClientIds : [],
@@ -342,6 +354,10 @@ function mergeTwoStates(base: any, incoming: any) {
     base.managedProfiles,
     incoming?.managedProfiles,
   ]);
+  const mergedDeviceSessions = mergeDeviceSessionsLists([
+    base.deviceSessions,
+    incoming?.deviceSessions,
+  ]);
 
   const pickNewerPerm = (a: any, b: any) => {
     if (!a && !b) return undefined;
@@ -362,6 +378,7 @@ function mergeTwoStates(base: any, incoming: any) {
       incoming?.agentMonthlyPlanPermission
     ),
     managedProfiles: mergedManagedProfiles,
+    deviceSessions: mergedDeviceSessions,
     systemLogs,
     deletedClientIds: Array.from(delClients),
     deletedWarehouseIds: Array.from(delWh),
@@ -394,6 +411,7 @@ export default async function handler(req: any, res: any) {
         (Array.isArray(incoming.dailyPlans) && incoming.dailyPlans.length > 0) ||
         (Array.isArray(incoming.systemLogs) && incoming.systemLogs.length > 0) ||
         (Array.isArray(incoming.managedProfiles) && incoming.managedProfiles.length > 0) ||
+        (Array.isArray(incoming.deviceSessions) && incoming.deviceSessions.length > 0) ||
         Boolean(incoming.agentMonthlyPlanPermission) ||
         (Array.isArray(incoming.deletedClientIds) && incoming.deletedClientIds.length > 0) ||
         (Array.isArray(incoming.deletedWarehouseIds) && incoming.deletedWarehouseIds.length > 0) ||
@@ -453,6 +471,13 @@ export default async function handler(req: any, res: any) {
           MANAGED_PROFILES_DOC_ID,
           JSON.stringify({ profiles: merged.managedProfiles, updatedAt: nowIso })
         );
+        if (Array.isArray(merged.deviceSessions) && merged.deviceSessions.length > 0) {
+          await patchFirestoreDoc(
+            cfg,
+            DEVICE_SESSIONS_DOC_ID,
+            JSON.stringify({ sessions: merged.deviceSessions, updatedAt: nowIso })
+          );
+        }
 
         await patchFirestoreDoc(
           cfg,
@@ -464,6 +489,7 @@ export default async function handler(req: any, res: any) {
             systemLogs: merged.systemLogs.slice(0, 80),
             agentMonthlyPlanPermission: merged.agentMonthlyPlanPermission || null,
             managedProfiles: merged.managedProfiles,
+            deviceSessions: merged.deviceSessions || [],
             deletedClientIds: merged.deletedClientIds,
             deletedWarehouseIds: merged.deletedWarehouseIds,
             deletedPlanIds: merged.deletedPlanIds,

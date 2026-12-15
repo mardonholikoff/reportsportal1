@@ -22,11 +22,18 @@ import {
   MonthlyPlan,
   AgentMonthlyPlanPermission,
   ManagedUserProfile,
+  AuthUser,
+  UserDeviceSession,
 } from '../types';
 import {
   mergeManagedProfilesLists,
   finalizeExpiredProfileDeletions,
 } from '../utils/authCrypto';
+import {
+  buildDeviceSessionId,
+  mergeDeviceSessionsLists,
+  normalizeDeviceSessionUsername,
+} from '../utils/deviceSessions';
 import { sanitizeJsonSafe } from '../utils/inputSanitizers';
 import {
   storageService,
@@ -381,6 +388,7 @@ const MONTHLY_PLAN_DOC_MONTH_KEY = '__monthly_plan_doc__';
 const LEGACY_AGENT_MONTHLY_PLAN_PERM_DOC_ID = 'app_setting_agent_monthly_plan';
 const AGENT_MONTHLY_PLAN_PERM_DOC_ID = 'sync_snap_v2_agent_monthly_plan_perm';
 const MANAGED_PROFILES_DOC_ID = 'sync_snap_v2_managed_profiles';
+const DEVICE_SESSIONS_DOC_ID = 'sync_snap_v2_device_sessions';
 const FIRESTORE_REST_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
 
 let hasCleanedLegacyPermDoc = false;
@@ -538,6 +546,7 @@ interface CloudStatePayload {
   monthlyPlans?: MonthlyPlan[];
   agentMonthlyPlanPermission?: AgentMonthlyPlanPermission;
   managedProfiles?: ManagedUserProfile[];
+  deviceSessions?: UserDeviceSession[];
   deletedClientIds: string[];
   deletedWarehouseIds: string[];
   deletedPlanIds: string[];
@@ -659,6 +668,7 @@ function parseMonthlySnapshotDocs(
 
     let standalonePerm: AgentMonthlyPlanPermission | undefined;
     let standaloneProfiles: ManagedUserProfile[] | undefined;
+    let standaloneDeviceSessions: UserDeviceSession[] | undefined;
     let monthlyIndex: MonthlyPlansIndexDoc | null = null;
     const standaloneMonthlyPlans: MonthlyPlan[] = [];
 
@@ -689,6 +699,13 @@ function parseMonthlySnapshotDocs(
           standaloneProfiles = parsedProf as ManagedUserProfile[];
         } else if (parsedProf && Array.isArray(parsedProf.profiles)) {
           standaloneProfiles = parsedProf.profiles as ManagedUserProfile[];
+        }
+      } else if (d.id === DEVICE_SESSIONS_DOC_ID && typeof data.payloadJson === 'string') {
+        const parsedDev = JSON.parse(data.payloadJson);
+        if (Array.isArray(parsedDev)) {
+          standaloneDeviceSessions = parsedDev as UserDeviceSession[];
+        } else if (parsedDev && Array.isArray(parsedDev.sessions)) {
+          standaloneDeviceSessions = parsedDev.sessions as UserDeviceSession[];
         }
       } else if (d.id.startsWith('sync_snap_v2_clients_') && typeof data.payloadJson === 'string') {
         const idx = Number(d.id.replace('sync_snap_v2_clients_', ''));
@@ -722,6 +739,7 @@ function parseMonthlySnapshotDocs(
       standaloneMonthlyPlans.length > 0 ||
       standalonePerm ||
       standaloneProfiles ||
+      standaloneDeviceSessions ||
       clientChunks.size > 0 ||
       whChunks.size > 0 ||
       planChunks.size > 0 ||
@@ -802,6 +820,14 @@ function parseMonthlySnapshotDocs(
             ])
           : undefined;
 
+      const resolvedDeviceSessions =
+        Array.isArray(meta?.deviceSessions) || standaloneDeviceSessions
+          ? mergeDeviceSessionsLists([
+              Array.isArray(meta?.deviceSessions) ? meta.deviceSessions : undefined,
+              standaloneDeviceSessions,
+            ])
+          : undefined;
+
       return {
         clients,
         warehouseProducts,
@@ -814,6 +840,7 @@ function parseMonthlySnapshotDocs(
             : undefined,
         agentMonthlyPlanPermission: resolvedPerm,
         managedProfiles: resolvedManagedProfiles,
+        deviceSessions: resolvedDeviceSessions,
         systemLogs,
         deletedClientIds: Array.isArray(meta?.deletedClientIds) ? meta.deletedClientIds : [],
         deletedWarehouseIds: Array.isArray(meta?.deletedWarehouseIds)
@@ -837,6 +864,7 @@ function parseMonthlySnapshotDocs(
 let lastReadFirestoreMetaUpdatedAt = '';
 let lastReadMonthlyIndexUpdatedAt = '';
 let lastReadManagedProfilesUpdatedAt = '';
+let lastReadDeviceSessionsUpdatedAt = '';
 let cachedFirestoreSnapshot: CloudStatePayload | null = null;
 let lastReadCloudWasUnchanged = false;
 
@@ -846,20 +874,28 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
   lastReadCloudWasUnchanged = false;
   let restResult: CloudStatePayload | null = null;
   try {
-    // 1. Try reading chunked v2 metadata + dedicated monthly plans index + managed profiles via REST in parallel
-    const [meta, monthlyIndex, profilesDoc] = await Promise.all([
+    // 1. Try reading chunked v2 metadata + dedicated monthly plans index + managed profiles + device sessions via REST in parallel
+    const [meta, monthlyIndex, profilesDoc, devicesDoc] = await Promise.all([
       readFirestoreDocJson(SNAP_META_DOC_ID),
       readFirestoreDocJson(MONTHLY_PLANS_INDEX_DOC_ID),
       readFirestoreDocJson(MANAGED_PROFILES_DOC_ID),
+      readFirestoreDocJson(DEVICE_SESSIONS_DOC_ID),
     ]);
     const indexUpdatedAt =
       monthlyIndex && typeof monthlyIndex.updatedAt === 'string' ? monthlyIndex.updatedAt : '';
     const profilesUpdatedAt =
       profilesDoc && typeof profilesDoc.updatedAt === 'string' ? profilesDoc.updatedAt : '';
+    const devicesUpdatedAt =
+      devicesDoc && typeof devicesDoc.updatedAt === 'string' ? devicesDoc.updatedAt : '';
     const standaloneProfilesList = Array.isArray(profilesDoc)
       ? profilesDoc
       : Array.isArray(profilesDoc?.profiles)
       ? profilesDoc.profiles
+      : undefined;
+    const standaloneDevicesList = Array.isArray(devicesDoc)
+      ? devicesDoc
+      : Array.isArray(devicesDoc?.sessions)
+      ? devicesDoc.sessions
       : undefined;
 
     if (meta && typeof meta === 'object') {
@@ -869,7 +905,15 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
       );
       const indexUnchanged = indexUpdatedAt === lastReadMonthlyIndexUpdatedAt;
       const profilesUnchanged = profilesUpdatedAt === lastReadManagedProfilesUpdatedAt;
-      if (!forceFull && metaUnchanged && indexUnchanged && profilesUnchanged && cachedFirestoreSnapshot) {
+      const devicesUnchanged = devicesUpdatedAt === lastReadDeviceSessionsUpdatedAt;
+      if (
+        !forceFull &&
+        metaUnchanged &&
+        indexUnchanged &&
+        profilesUnchanged &&
+        devicesUnchanged &&
+        cachedFirestoreSnapshot
+      ) {
         lastReadCloudWasUnchanged = true;
         return cachedFirestoreSnapshot;
       }
@@ -1020,6 +1064,14 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
             ])
           : undefined;
 
+      const resolvedDeviceSessions =
+        Array.isArray(meta.deviceSessions) || standaloneDevicesList
+          ? mergeDeviceSessionsLists([
+              Array.isArray(meta.deviceSessions) ? meta.deviceSessions : undefined,
+              standaloneDevicesList,
+            ])
+          : undefined;
+
       restResult = {
         clients,
         warehouseProducts,
@@ -1035,6 +1087,7 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
             ? meta.agentMonthlyPlanPermission
             : undefined,
         managedProfiles: resolvedManagedProfiles,
+        deviceSessions: resolvedDeviceSessions,
         systemLogs,
         deletedClientIds: Array.isArray(meta.deletedClientIds) ? meta.deletedClientIds : [],
         deletedWarehouseIds: Array.isArray(meta.deletedWarehouseIds) ? meta.deletedWarehouseIds : [],
@@ -1117,6 +1170,7 @@ async function readFirestoreCloudSnapshot(forceFull = false): Promise<CloudState
       }
       lastReadMonthlyIndexUpdatedAt = indexUpdatedAt;
       lastReadManagedProfilesUpdatedAt = profilesUpdatedAt;
+      lastReadDeviceSessionsUpdatedAt = devicesUpdatedAt;
       cachedFirestoreSnapshot = restResult;
       return restResult;
     }
@@ -1314,6 +1368,10 @@ function mergeTwoCloudPayloads(
     baseSnap?.managedProfiles,
     overlayPayload.managedProfiles,
   ]);
+  const mergedDeviceSessions = mergeDeviceSessionsLists([
+    baseSnap?.deviceSessions,
+    overlayPayload.deviceSessions,
+  ]);
 
   return {
     clients: Array.from(clientsMap.values()),
@@ -1322,6 +1380,7 @@ function mergeTwoCloudPayloads(
     monthlyPlans: Array.from(mpMap.values()),
     agentMonthlyPlanPermission: mergedPerm,
     managedProfiles: mergedManagedProfiles,
+    deviceSessions: mergedDeviceSessions,
     systemLogs: Array.from(logsMap.values()).sort(
       (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
     ),
@@ -1338,6 +1397,17 @@ function computeManagedProfilesSliceSig(items?: ManagedUserProfile[]): string {
     .map(
       (p) =>
         `${p.username}:${p.name}:${p.role}:${p.isFrozen ? 1 : 0}:${p.status}:${p.deleteEffectiveAt || ''}:${p.passwordHash || ''}:${p.updatedAt || ''}`
+    )
+    .sort()
+    .join('|');
+}
+
+function computeDeviceSessionsSliceSig(items?: UserDeviceSession[]): string {
+  if (!Array.isArray(items) || items.length === 0) return '';
+  return items
+    .map(
+      (d) =>
+        `${d.id}:${d.isLoggedIn ? 1 : 0}:${d.loginAt || ''}:${d.lastActiveAt || ''}:${d.revokedAt || ''}:${d.logoutAt || ''}:${d.ipAddress || ''}`
     )
     .sort()
     .join('|');
@@ -1383,7 +1453,8 @@ function computeStateSignature(state: CloudStatePayload): string {
     ? `${state.agentMonthlyPlanPermission.enabled ? 1 : 0}:${state.agentMonthlyPlanPermission.updatedAt || ''}`
     : '';
   const profSig = computeManagedProfilesSliceSig(state.managedProfiles);
-  return `${cSig}#${wSig}#${pSig}#${delSig}#${mpSig}#${permSig}#${profSig}`;
+  const devSig = computeDeviceSessionsSliceSig(state.deviceSessions);
+  return `${cSig}#${wSig}#${pSig}#${delSig}#${mpSig}#${permSig}#${profSig}#${devSig}`;
 }
 
 async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<boolean> {
@@ -1583,6 +1654,20 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
       }
 
       const newUpdatedAt = new Date().toISOString();
+      if (Array.isArray(currentPayload.deviceSessions) && currentPayload.deviceSessions.length > 0) {
+        const devSt = await patchFirestoreDocJson(
+          DEVICE_SESSIONS_DOC_ID,
+          JSON.stringify({ sessions: currentPayload.deviceSessions, updatedAt: newUpdatedAt })
+        );
+        if (devSt === 'quota') {
+          lastSuccess = false;
+          break;
+        }
+        if (devSt === 'ok') {
+          lastReadDeviceSessionsUpdatedAt = newUpdatedAt;
+        }
+      }
+
       const baseMetaObj = cleanFirestoreData({
         clientChunksCount: clientChunks.length,
         warehouseChunksCount: warehouseChunks.length,
@@ -1594,6 +1679,9 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
         agentMonthlyPlanPermission: currentPayload.agentMonthlyPlanPermission || null,
         managedProfiles: Array.isArray(currentPayload.managedProfiles)
           ? currentPayload.managedProfiles
+          : null,
+        deviceSessions: Array.isArray(currentPayload.deviceSessions)
+          ? currentPayload.deviceSessions
           : null,
         deletedClientIds: currentPayload.deletedClientIds || [],
         deletedWarehouseIds: currentPayload.deletedWarehouseIds || [],
@@ -1666,6 +1754,7 @@ function buildLocalCloudStatePayload(): CloudStatePayload {
     .filter((m) => isValidMonthlyPlanRecord(m) && !deletedPlanIds.has(m.id));
   const localAgentMonthlyPlanPerm = storageService.getAgentMonthlyPlanPermission();
   const localManagedProfiles = storageService.getManagedProfiles();
+  const localDeviceSessions = storageService.getDeviceSessions();
 
   return {
     clients: localClients,
@@ -1674,6 +1763,7 @@ function buildLocalCloudStatePayload(): CloudStatePayload {
     monthlyPlans: localMonthlyPlans,
     agentMonthlyPlanPermission: localAgentMonthlyPlanPerm,
     managedProfiles: localManagedProfiles,
+    deviceSessions: localDeviceSessions,
     systemLogs: localLogs,
     deletedClientIds: Array.from(deletedClientIds),
     deletedWarehouseIds: Array.from(deletedWhIds),
@@ -2094,6 +2184,147 @@ export async function syncManagedProfilesToFirestore(
   scheduleCloudStatePush(80);
 }
 
+// Sync User Device Sessions immediately to relay + dedicated Firestore doc + full snapshot
+export async function syncDeviceSessionsToFirestore(
+  sessions: UserDeviceSession[]
+): Promise<void> {
+  const cleanSessions = cleanFirestoreData(mergeDeviceSessionsLists([sessions]));
+  const updatedAt = new Date().toISOString();
+  lastReadDeviceSessionsUpdatedAt = updatedAt;
+  pushToServerRelay({ deviceSessions: cleanSessions });
+  patchFirestoreDocJson(
+    DEVICE_SESSIONS_DOC_ID,
+    JSON.stringify({ sessions: cleanSessions, updatedAt })
+  );
+  scheduleCloudStatePush(120);
+}
+
+let lastDeviceHeartbeatSentAt = 0;
+
+export async function recordDeviceLoginSession(
+  user: AuthUser
+): Promise<UserDeviceSession> {
+  const ipAddress = await getClientIpAddress();
+  const { macAddress, deviceInfo } = getClientDeviceMacAndInfo();
+  const cleanUsername = normalizeDeviceSessionUsername(user.username);
+  const sessionId = buildDeviceSessionId(cleanUsername, macAddress);
+  const nowIso = user.sessionStartedAt || new Date().toISOString();
+
+  const session: UserDeviceSession = {
+    id: sessionId,
+    username: cleanUsername,
+    userName: user.name || cleanUsername,
+    userRole: user.role,
+    deviceInfo,
+    ipAddress,
+    macAddress,
+    loginAt: nowIso,
+    lastActiveAt: nowIso,
+    isLoggedIn: true,
+  };
+
+  lastDeviceHeartbeatSentAt = Date.now();
+  const saved = storageService.upsertDeviceSession(session);
+  await syncDeviceSessionsToFirestore(saved);
+  return session;
+}
+
+export async function touchDeviceHeartbeatSession(
+  user: AuthUser,
+  force = false
+): Promise<UserDeviceSession | null> {
+  if (typeof window === 'undefined') return null;
+  const nowMs = Date.now();
+  if (!force && nowMs - lastDeviceHeartbeatSentAt < 45_000) {
+    return null;
+  }
+
+  const { macAddress, deviceInfo } = getClientDeviceMacAndInfo();
+  const cleanUsername = normalizeDeviceSessionUsername(user.username);
+  const sessionId = buildDeviceSessionId(cleanUsername, macAddress);
+  const existing = storageService.getDeviceSessions().find((d) => d.id === sessionId);
+
+  // If this device session was remotely revoked after current login, return it without re-marking online
+  if (existing?.revokedAt) {
+    const revMs = new Date(existing.revokedAt).getTime();
+    const sessionStartMs = user.sessionStartedAt
+      ? new Date(user.sessionStartedAt).getTime()
+      : new Date(existing.loginAt || 0).getTime();
+    if (!Number.isNaN(revMs) && revMs >= sessionStartMs) {
+      return existing;
+    }
+  }
+
+  lastDeviceHeartbeatSentAt = nowMs;
+  const ipAddress = await getClientIpAddress();
+  const nowIso = new Date(nowMs).toISOString();
+  const updated: UserDeviceSession = {
+    id: sessionId,
+    username: cleanUsername,
+    userName: user.name || existing?.userName || cleanUsername,
+    userRole: user.role,
+    deviceInfo,
+    ipAddress,
+    macAddress,
+    loginAt: existing?.isLoggedIn ? existing.loginAt : user.sessionStartedAt || nowIso,
+    lastActiveAt: nowIso,
+    isLoggedIn: true,
+  };
+
+  const saved = storageService.upsertDeviceSession(updated);
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    await syncDeviceSessionsToFirestore(saved);
+  }
+  return updated;
+}
+
+export async function recordDeviceLogoutSession(username: string): Promise<void> {
+  const ipAddress = await getClientIpAddress().catch(() => getCachedClientIpAddress());
+  const { macAddress, deviceInfo } = getClientDeviceMacAndInfo();
+  const cleanUsername = normalizeDeviceSessionUsername(username);
+  if (!cleanUsername) return;
+  const sessionId = buildDeviceSessionId(cleanUsername, macAddress);
+  const existing = storageService.getDeviceSessions().find((d) => d.id === sessionId);
+  const nowIso = new Date().toISOString();
+
+  const updated: UserDeviceSession = {
+    id: sessionId,
+    username: cleanUsername,
+    userName: existing?.userName || cleanUsername,
+    userRole: existing?.userRole || 'agent',
+    deviceInfo: existing?.deviceInfo || deviceInfo,
+    ipAddress: ipAddress || existing?.ipAddress || "Noma'lum",
+    macAddress,
+    loginAt: existing?.loginAt || nowIso,
+    lastActiveAt: nowIso,
+    logoutAt: nowIso,
+    isLoggedIn: false,
+  };
+
+  const saved = storageService.upsertDeviceSession(updated);
+  await syncDeviceSessionsToFirestore(saved);
+}
+
+export async function revokeRemoteDeviceSession(
+  sessionId: string,
+  revokedBy: string
+): Promise<UserDeviceSession[]> {
+  const current = storageService.getDeviceSessions();
+  const target = current.find((s) => s.id === sessionId);
+  if (!target) return current;
+  const nowIso = new Date().toISOString();
+  const revoked: UserDeviceSession = {
+    ...target,
+    isLoggedIn: false,
+    revokedAt: nowIso,
+    revokedBy: normalizeDeviceSessionUsername(revokedBy),
+    lastActiveAt: nowIso,
+  };
+  const saved = storageService.upsertDeviceSession(revoked);
+  await syncDeviceSessionsToFirestore(saved);
+  return saved;
+}
+
 // Per-slice signature cache so identical cloud/relay polls NEVER trigger redundant localStorage writes or full React re-renders
 const lastAppliedSliceSigs = {
   clients: '',
@@ -2102,6 +2333,7 @@ const lastAppliedSliceSigs = {
   monthlyPlans: '',
   agentMonthlyPlanPermission: '',
   managedProfiles: '',
+  deviceSessions: '',
   logs: '',
 };
 
@@ -2163,6 +2395,7 @@ function applyIncomingStateToCallbacks(
     onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
     onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
     onManagedProfilesChange?: (profiles: ManagedUserProfile[]) => void;
+    onDeviceSessionsChange?: (sessions: UserDeviceSession[]) => void;
   },
   forceApply = false
 ): boolean {
@@ -2278,6 +2511,23 @@ function applyIncomingStateToCallbacks(
     }
   }
 
+  if (
+    callbacks.onDeviceSessionsChange &&
+    Array.isArray(data.deviceSessions)
+  ) {
+    const mergedDevices = mergeDeviceSessionsLists([
+      storageService.getDeviceSessions(),
+      data.deviceSessions,
+    ]);
+    const sig = computeDeviceSessionsSliceSig(mergedDevices);
+    if (forceApply || sig !== lastAppliedSliceSigs.deviceSessions) {
+      lastAppliedSliceSigs.deviceSessions = sig;
+      storageService.saveDeviceSessions(mergedDevices);
+      callbacks.onDeviceSessionsChange(mergedDevices);
+      anyChanged = true;
+    }
+  }
+
   if (callbacks.onLogsChange && Array.isArray(data.systemLogs)) {
     const cleanLogs = (data.systemLogs as SystemLog[]).filter(
       (l) => l && l.id && !isLegacyWipedRecord(l.id)
@@ -2313,6 +2563,7 @@ export function subscribeToFirestoreData(callbacks: {
   onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
   onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
   onManagedProfilesChange?: (profiles: ManagedUserProfile[]) => void;
+  onDeviceSessionsChange?: (sessions: UserDeviceSession[]) => void;
 }) {
   const unsubscribers: (() => void)[] = [];
 
@@ -2360,6 +2611,25 @@ export function subscribeToFirestoreData(callbacks: {
           }
           return;
         }
+        if (d.id === DEVICE_SESSIONS_DOC_ID) {
+          const docData = d.data();
+          if (docData && typeof docData.payloadJson === 'string') {
+            try {
+              const parsed = JSON.parse(docData.payloadJson);
+              const devList = Array.isArray(parsed)
+                ? parsed
+                : Array.isArray(parsed?.sessions)
+                ? parsed.sessions
+                : null;
+              if (devList) {
+                applyIncomingStateToCallbacks({ deviceSessions: devList }, callbacks);
+              }
+            } catch {
+              // ignore malformed JSON
+            }
+          }
+          return;
+        }
         if (
           d.id === SNAP_META_DOC_ID ||
           d.id === MONTHLY_PLANS_INDEX_DOC_ID ||
@@ -2394,6 +2664,7 @@ export function subscribeToFirestoreData(callbacks: {
             directSnap.dailyPlans.length > 0 ||
             Boolean(directSnap.agentMonthlyPlanPermission) ||
             (directSnap.managedProfiles && directSnap.managedProfiles.length > 0) ||
+            (directSnap.deviceSessions && directSnap.deviceSessions.length > 0) ||
             (directSnap.monthlyPlans && directSnap.monthlyPlans.length > 0) ||
             (directSnap.deletedPlanIds && directSnap.deletedPlanIds.length > 0))
         ) {
@@ -2479,6 +2750,7 @@ async function syncBidirectionalCloudAndRelay(
     onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
     onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
     onManagedProfilesChange?: (profiles: ManagedUserProfile[]) => void;
+    onDeviceSessionsChange?: (sessions: UserDeviceSession[]) => void;
   },
   forceFull = false
 ): Promise<boolean> {
@@ -2521,7 +2793,7 @@ async function syncBidirectionalCloudAndRelay(
         lastReadCloudWasUnchanged &&
         relayUnchanged
       ) {
-        const localNowSig = `${storageService.getClients().length}:${storageService.getWarehouseProducts().length}:${storageService.getDailyPlans().length}:${getLocalSystemLogs().length}:${computeMonthlyPlansSliceSig(storageService.getMonthlyPlans())}:${computeManagedProfilesSliceSig(storageService.getManagedProfiles())}`;
+        const localNowSig = `${storageService.getClients().length}:${storageService.getWarehouseProducts().length}:${storageService.getDailyPlans().length}:${getLocalSystemLogs().length}:${computeMonthlyPlansSliceSig(storageService.getMonthlyPlans())}:${computeManagedProfilesSliceSig(storageService.getManagedProfiles())}:${computeDeviceSessionsSliceSig(storageService.getDeviceSessions())}`;
         if (localNowSig === lastMergedLocalSig) {
           return true;
         }
@@ -2707,6 +2979,11 @@ async function syncBidirectionalCloudAndRelay(
         relayData?.managedProfiles,
         storageService.getManagedProfiles(),
       ]);
+      const mergedDeviceSessions = mergeDeviceSessionsLists([
+        cloudSnap?.deviceSessions,
+        relayData?.deviceSessions,
+        storageService.getDeviceSessions(),
+      ]);
 
       const mergedClients = Array.from(clientsMap.values());
       const mergedWh = Array.from(whMap.values());
@@ -2725,6 +3002,7 @@ async function syncBidirectionalCloudAndRelay(
         monthlyPlans: mergedMonthlyPlans,
         agentMonthlyPlanPermission: mergedPerm,
         managedProfiles: mergedManagedProfiles,
+        deviceSessions: mergedDeviceSessions,
         systemLogs: mergedLogs.slice(0, 2500),
         deletedClientIds: Array.from(allDeletedClients),
         deletedWarehouseIds: Array.from(allDeletedWh),
@@ -2782,9 +3060,16 @@ async function syncBidirectionalCloudAndRelay(
           storageService.saveManagedProfiles(mergedManagedProfiles);
         }
       }
+      if (!callbacks.onDeviceSessionsChange) {
+        const devSig = computeDeviceSessionsSliceSig(mergedDeviceSessions);
+        if (forceFull || devSig !== lastAppliedSliceSigs.deviceSessions) {
+          lastAppliedSliceSigs.deviceSessions = devSig;
+          storageService.saveDeviceSessions(mergedDeviceSessions);
+        }
+      }
       applyIncomingStateToCallbacks(mergedPayload, callbacks, forceFull);
       hasCompletedInitialCloudMerge = true;
-      lastMergedLocalSig = `${mergedClients.length}:${mergedWh.length}:${mergedPlans.length}:${mergedPayload.systemLogs.length}:${computeMonthlyPlansSliceSig(mergedMonthlyPlans)}:${computeManagedProfilesSliceSig(mergedManagedProfiles)}`;
+      lastMergedLocalSig = `${mergedClients.length}:${mergedWh.length}:${mergedPlans.length}:${mergedPayload.systemLogs.length}:${computeMonthlyPlansSliceSig(mergedMonthlyPlans)}:${computeManagedProfilesSliceSig(mergedManagedProfiles)}:${computeDeviceSessionsSliceSig(mergedDeviceSessions)}`;
 
       // 8. Check if our merged state has data missing from Firestore Cloud Snapshot or if meta was zeroed
       const snapSig = cloudSnap ? computeStateSignature(cloudSnap) : '';
@@ -2805,6 +3090,7 @@ async function syncBidirectionalCloudAndRelay(
           mergedMonthlyPlans.length > 0 ||
           Boolean(mergedPerm.updatedAt) ||
           mergedManagedProfiles.length > 0 ||
+          mergedDeviceSessions.length > 0 ||
           allDeletedClients.size > 0 ||
           allDeletedWh.size > 0 ||
           allDeletedPlans.size > 0)
@@ -2837,6 +3123,7 @@ export async function pullAllFromFirestoreServer(callbacks: {
   onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
   onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
   onManagedProfilesChange?: (profiles: ManagedUserProfile[]) => void;
+  onDeviceSessionsChange?: (sessions: UserDeviceSession[]) => void;
 }): Promise<void> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   await syncBidirectionalCloudAndRelay(callbacks);
@@ -2850,6 +3137,7 @@ export async function forceCloudSyncNow(callbacks?: {
   onMonthlyPlansChange?: (plans: MonthlyPlan[]) => void;
   onAgentMonthlyPlanPermissionChange?: (permission: AgentMonthlyPlanPermission) => void;
   onManagedProfilesChange?: (profiles: ManagedUserProfile[]) => void;
+  onDeviceSessionsChange?: (sessions: UserDeviceSession[]) => void;
 }): Promise<{ success: boolean; message: string; count: number }> {
   const queueCount = storageService.getSyncQueue().length;
   if (typeof navigator !== 'undefined' && !navigator.onLine) {

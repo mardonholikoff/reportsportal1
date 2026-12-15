@@ -106,6 +106,7 @@ export interface AuthUser {
   name: string;
   role: 'admin' | 'agent';
   token: string;
+  sessionStartedAt?: string;
 }
 
 export interface SummaryStats {
@@ -517,6 +518,22 @@ export interface ManagedUserProfile {
   createdBy: string;
   updatedAt: string;
   updatedBy?: string;
+}
+
+export interface UserDeviceSession {
+  id: string; // `${normalizeUsernameKey(username)}__${macAddress}`
+  username: string;
+  userName: string;
+  userRole: 'admin' | 'agent';
+  deviceInfo: string;
+  ipAddress: string;
+  macAddress: string;
+  loginAt: string;
+  lastActiveAt: string;
+  isLoggedIn: boolean;
+  logoutAt?: string;
+  revokedAt?: string;
+  revokedBy?: string;
 }
 
 

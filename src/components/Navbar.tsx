@@ -12,6 +12,7 @@ import {
   PackagePlus,
   PackageCheck,
   Warehouse,
+  Smartphone,
 } from 'lucide-react';
 
 interface Props {
@@ -25,6 +26,8 @@ interface Props {
   onOpenWarehouseModal?: () => void;
   onOpenWarehouseInventoryModal?: () => void;
   onOpenWarehouseInflowsModal?: () => void;
+  onOpenDevicesModal?: () => void;
+  onlineDevicesCount?: number;
   warehouseCount?: number;
 }
 
@@ -48,6 +51,8 @@ export const Navbar: React.FC<Props> = ({
   onOpenWarehouseModal,
   onOpenWarehouseInventoryModal,
   onOpenWarehouseInflowsModal,
+  onOpenDevicesModal,
+  onlineDevicesCount = 1,
   warehouseCount = 0,
 }) => {
   const isOnline = useOnlineStatus();
@@ -220,7 +225,15 @@ export const Navbar: React.FC<Props> = ({
 
                 {/* Dropdown Menu: Fixed on mobile, absolute on desktop */}
                 <div className="fixed sm:absolute top-14 sm:top-full right-2 sm:right-0 mt-1.5 w-64 rounded-2xl bg-white shadow-2xl border border-rose-100 p-3 z-50 animate-in fade-in zoom-in-95 duration-100 space-y-2.5">
-                  <div className="p-2.5 rounded-xl bg-neutral-50 border border-neutral-200/70">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowUserMenu(false);
+                      onOpenDevicesModal?.();
+                    }}
+                    className="w-full text-left p-2.5 rounded-xl bg-neutral-50 hover:bg-rose-50/60 border border-neutral-200/70 transition cursor-pointer"
+                    title="Profil qurilmalarini ko'rish"
+                  >
                     <div className="flex items-center justify-between gap-1 mb-1">
                       <span className="text-xs font-bold text-neutral-900 truncate">
                         {displayName}
@@ -232,7 +245,27 @@ export const Navbar: React.FC<Props> = ({
                     <div className="text-[11px] text-neutral-500 font-mono">
                       Login: @{user.username}
                     </div>
-                  </div>
+                  </button>
+
+                  {onOpenDevicesModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        onOpenDevicesModal();
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-emerald-50 hover:text-emerald-900 rounded-xl transition-colors text-left cursor-pointer border border-neutral-200/70"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Smartphone className="w-4 h-4 text-emerald-600" />
+                        <span>Qurilmalar</span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-md border border-emerald-200">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                        {onlineDevicesCount} onlayn
+                      </span>
+                    </button>
+                  )}
 
                   {user.role === 'admin' && onOpenWarehouseInventoryModal && (
                     <button

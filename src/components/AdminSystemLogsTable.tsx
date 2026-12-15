@@ -614,7 +614,7 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
                 </span>
               </div>
               <p className="text-xs text-neutral-500">
-                Loglar har 15 kunda avtomatik tarzda Excelga o'tadi va bazadan o'chiriladi. Ular to'liq borderli holatda yuklashga tayyor turadi.
+                Loglar har 15 kunda avtomatik tarzda Excelga o'tadi va bazadan o'chiriladi. Ular yuklashga tayyor turadi.
               </p>
             </div>
           </div>
@@ -634,7 +634,7 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
               Hozircha 15 kunlik muddat to'liq yakunlangan yangi arxiv mavjud emas
             </p>
             <p className="text-[11px] text-neutral-500 max-w-md mx-auto">
-              Kunlar 15 kunga yetishi bilan tizim avtomatik ravishda barcha loglarni borderli Excel (.xlsx) ga o'tkazadi va bazadan tozalaydi.
+              Kunlar 15 kunga yetishi bilan tizim avtomatik ravishda barcha loglarni Excel (.xlsx) ga o'tkazadi va bazadan tozalaydi.
             </p>
           </div>
         ) : (
@@ -665,9 +665,9 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
                       </span>
                     </div>
                     <div className="flex justify-between items-center py-0.5 border-b border-emerald-100">
-                      <span className="text-neutral-500 text-[11px]">Format & Holat:</span>
+                      <span className="text-neutral-500 text-[11px]">Format:</span>
                       <span className="font-bold text-emerald-700 text-[11px]">
-                        .xlsx (barcha kataklar borderli)
+                        .xlsx
                       </span>
                     </div>
                     <div className="flex justify-between items-center py-0.5 border-b border-emerald-100">
