@@ -26,6 +26,9 @@ import {
   Minus,
   PackagePlus,
   ShoppingBag,
+  ChevronDown,
+  Truck,
+  Check,
 } from 'lucide-react';
 import { WarehouseProduct, DailyPlanItem, Client, ProductItem, WarehouseStockChangeLog } from '../types';
 import { storageService, getPlanDateKey, getClosedDateKey } from '../services/storage';
@@ -203,10 +206,32 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
   const [restockUnitType, setRestockUnitType] = useState<'package' | 'piece'>('piece');
   const [restockQtyStr, setRestockQtyStr] = useState<string>('');
   const [zakupPriceStr, setZakupPriceStr] = useState<string>('');
+  const [zakupSupplier, setZakupSupplier] = useState<string>('');
+  const [isSupplierDropdownOpen, setIsSupplierDropdownOpen] = useState<boolean>(false);
   const [restockDate, setRestockDate] = useState<string>(() => formatYMD(new Date()));
   const [restockNote, setRestockNote] = useState<string>('');
   const [restockSuccessMsg, setRestockSuccessMsg] = useState<string | null>(null);
   const [restockErrorMsg, setRestockErrorMsg] = useState<string | null>(null);
+
+  const existingZakupSuppliers = useMemo(() => {
+    const allZakup = storageService.getZakupIntakes() || [];
+    const byLower = new Map<string, string>();
+    allZakup.forEach((z) => {
+      const raw = (z?.supplierName || '').replace(/\s+/g, ' ').trim();
+      if (!raw) return;
+      const low = raw.toLowerCase();
+      if (!byLower.has(low)) {
+        byLower.set(low, raw);
+      }
+    });
+    return Array.from(byLower.values()).sort((a, b) => a.localeCompare(b, 'uz'));
+  }, [isOpen, storageTick]);
+
+  const filteredSupplierSuggestions = useMemo(() => {
+    const q = zakupSupplier.trim().toLowerCase();
+    if (!q) return existingZakupSuppliers;
+    return existingZakupSuppliers.filter((s) => s.toLowerCase().includes(q));
+  }, [existingZakupSuppliers, zakupSupplier]);
 
   // Existing "Yangi keldi" (restock_intake) entry edit state (Admin only)
   const [editingRestockLog, setEditingRestockLog] = useState<WarehouseStockChangeLog | null>(null);
@@ -225,6 +250,8 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
     );
     setRestockQtyStr('');
     setZakupPriceStr('');
+    setZakupSupplier('');
+    setIsSupplierDropdownOpen(false);
     setRestockDate(todayYmd);
     setRestockNote('');
     setRestockSuccessMsg(null);
@@ -451,9 +478,10 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
       setRestockErrorMsg(null);
 
       const userNote = restockNote.trim();
-      const warehouseRestockNote = `[Zakup: ${formatMoney(parsedZakupPrice)} / ${unitLabel}]${
-        userNote ? ` ${userNote}` : ''
-      }`;
+      const cleanSupplier = zakupSupplier.replace(/\s+/g, ' ').trim();
+      const warehouseRestockNote = `[Zakup: ${formatMoney(parsedZakupPrice)} / ${unitLabel}${
+        cleanSupplier ? ` | Yetkazib beruvchi: ${cleanSupplier}` : ''
+      }]${userNote ? ` ${userNote}` : ''}`;
 
       const updated = storageService.addWarehouseProductRestock(
         activeProduct.id,
@@ -479,6 +507,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
           unitType: selectedUnitType,
           purchasePrice: parsedZakupPrice,
           intakeDate: effRestockDate,
+          supplierName: cleanSupplier || undefined,
           note: userNote || undefined,
         },
         editorUsername
@@ -492,7 +521,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
         userRole: 'admin',
         actionType: 'ombor_kirimi',
         actionTitle: `Zakup kirimi (omborga qo'shildi): ${activeProduct.brand} - ${activeProduct.name}`,
-        details: `+${createdZakup.quantity} ${createdZakup.unitLabel} (+${createdZakup.totalPieces} dona) omborga qo'shildi va Zakup ro'yxatiga saqlandi | Zakup narxi: ${formatMoney(createdZakup.purchasePrice)} / ${createdZakup.unitLabel} | Jami zakup summasi: ${formatMoney(createdZakup.totalSum)} | Sana: ${createdZakup.intakeDate}. Yangi ombor qoldig'i: ${updated.totalPieces} dona. Ombordagi mavjud kirim narxi o'zgarmadi.${createdZakup.note ? ` Izoh: ${createdZakup.note}` : ''}`,
+        details: `+${createdZakup.quantity} ${createdZakup.unitLabel} (+${createdZakup.totalPieces} dona) omborga qo'shildi va Zakup ro'yxatiga saqlandi | Zakup narxi: ${formatMoney(createdZakup.purchasePrice)} / ${createdZakup.unitLabel} | Jami zakup summasi: ${formatMoney(createdZakup.totalSum)}${createdZakup.supplierName ? ` | Yetkazib beruvchi: ${createdZakup.supplierName}` : ''} | Sana: ${createdZakup.intakeDate}. Yangi ombor qoldig'i: ${updated.totalPieces} dona. Ombordagi mavjud kirim narxi o'zgarmadi.${createdZakup.note ? ` Izoh: ${createdZakup.note}` : ''}`,
         metadata: {
           productId: activeProduct.id,
           zakupId: createdZakup.id,
@@ -500,6 +529,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
           addedPieces: createdZakup.totalPieces,
           purchasePrice: createdZakup.purchasePrice,
           totalSum: createdZakup.totalSum,
+          ...(createdZakup.supplierName ? { supplierName: createdZakup.supplierName } : {}),
           intakeDate: createdZakup.intakeDate,
         },
       });
@@ -508,9 +538,11 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
       setStorageTick((t) => t + 1);
       setRestockQtyStr('');
       setZakupPriceStr('');
+      setZakupSupplier('');
+      setIsSupplierDropdownOpen(false);
       setRestockNote('');
       setRestockSuccessMsg(
-        `Zakup saqlandi va +${createdZakup.quantity} ${createdZakup.unitLabel} (+${createdZakup.totalPieces} dona) omborga qo'shildi! Yangi qoldiq: ${formattedAfter.primary} (${updated.totalPieces} dona). Ombordagi mavjud kirim narxi o'zgarmadi.`
+        `Zakup saqlandi${createdZakup.supplierName ? ` (${createdZakup.supplierName})` : ''} va +${createdZakup.quantity} ${createdZakup.unitLabel} (+${createdZakup.totalPieces} dona) omborga qo'shildi! Yangi qoldiq: ${formattedAfter.primary} (${updated.totalPieces} dona). Ombordagi mavjud kirim narxi o'zgarmadi.`
       );
       return;
     }
@@ -1466,7 +1498,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-end">
                         {/* 1. Birlik tanlash */}
                         {hasPackageForInit && (
-                          <div className={restockMode === 'zakup' ? 'lg:col-span-2' : 'lg:col-span-3'}>
+                          <div className={restockMode === 'zakup' ? 'lg:col-span-3' : 'lg:col-span-3'}>
                             <label
                               className={`block text-[10.5px] font-bold mb-1 ${
                                 restockMode === 'zakup' ? 'text-violet-900' : 'text-emerald-900'
@@ -1518,8 +1550,8 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                           className={
                             restockMode === 'zakup'
                               ? hasPackageForInit
-                                ? 'lg:col-span-2'
-                                : 'lg:col-span-3'
+                                ? 'lg:col-span-3'
+                                : 'lg:col-span-4'
                               : hasPackageForInit
                               ? 'lg:col-span-3'
                               : 'lg:col-span-4'
@@ -1598,45 +1630,158 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                           </div>
                         </div>
 
-                        {/* 2b. Zakup kirim narxi (faqat Zakup tanlanganda) */}
+                        {/* 2b. Zakup kirim narxi + Yetkazib beruvchi (faqat Zakup tanlanganda) */}
                         {restockMode === 'zakup' && (
-                          <div className={hasPackageForInit ? 'lg:col-span-2' : 'lg:col-span-3'}>
-                            <label className="block text-[10.5px] font-bold text-violet-900 mb-1">
-                              Kirim narxi (1{' '}
-                              {hasPackageForInit && restockUnitType === 'package'
-                                ? activeProduct.packageUnitName
-                                : activeProduct.pieceUnitName || 'dona'}
-                              , {activeProduct.currency || 'USD'})
-                            </label>
-                            <input
-                              type="number"
-                              min="0"
-                              step="any"
-                              placeholder="0.00"
-                              value={zakupPriceStr}
-                              onChange={(e) => {
-                                setZakupPriceStr(
-                                  sanitizeDecimalInputStr(e.target.value, {
-                                    max: 1_000_000_000,
-                                    maxDecimals: 2,
-                                  })
-                                );
-                                setRestockErrorMsg(null);
-                                setRestockSuccessMsg(null);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleSaveRestock();
-                                }
-                              }}
-                              className="w-full h-9 px-2.5 rounded-xl border border-violet-400 bg-white font-mono font-extrabold text-sm text-violet-950 text-center focus:outline-none focus:border-violet-700"
-                            />
-                          </div>
+                          <>
+                            <div className={hasPackageForInit ? 'lg:col-span-3' : 'lg:col-span-4'}>
+                              <label className="block text-[10.5px] font-bold text-violet-900 mb-1">
+                                Kirim narxi (1{' '}
+                                {hasPackageForInit && restockUnitType === 'package'
+                                  ? activeProduct.packageUnitName
+                                  : activeProduct.pieceUnitName || 'dona'}
+                                , {activeProduct.currency || 'USD'})
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                placeholder="0.00"
+                                value={zakupPriceStr}
+                                onChange={(e) => {
+                                  setZakupPriceStr(
+                                    sanitizeDecimalInputStr(e.target.value, {
+                                      max: 1_000_000_000,
+                                      maxDecimals: 2,
+                                    })
+                                  );
+                                  setRestockErrorMsg(null);
+                                  setRestockSuccessMsg(null);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveRestock();
+                                  }
+                                }}
+                                className="w-full h-9 px-2.5 rounded-xl border border-violet-400 bg-white font-mono font-extrabold text-sm text-violet-950 text-center focus:outline-none focus:border-violet-700"
+                              />
+                            </div>
+
+                            <div className={`relative ${hasPackageForInit ? 'lg:col-span-3' : 'lg:col-span-4'}`}>
+                              <label className="flex items-center justify-between gap-1 text-[10.5px] font-bold text-violet-900 mb-1">
+                                <span className="flex items-center gap-1">
+                                  <Truck className="w-3 h-3 text-violet-700 shrink-0" />
+                                  <span>Yetkazib beruvchi</span>
+                                </span>
+                                {existingZakupSuppliers.length > 0 && (
+                                  <span className="text-[9.5px] font-semibold text-violet-700 bg-violet-100 px-1.5 py-0.2 rounded">
+                                    {existingZakupSuppliers.length} ta mavjud
+                                  </span>
+                                )}
+                              </label>
+                              <div className="relative flex items-center">
+                                <input
+                                  type="text"
+                                  placeholder={
+                                    existingZakupSuppliers.length > 0
+                                      ? 'Tanlang yoki yangi yozing...'
+                                      : 'Yetkazib beruvchi nomi...'
+                                  }
+                                  value={zakupSupplier}
+                                  onFocus={() => {
+                                    if (existingZakupSuppliers.length > 0) {
+                                      setIsSupplierDropdownOpen(true);
+                                    }
+                                  }}
+                                  onBlur={() => {
+                                    setTimeout(() => setIsSupplierDropdownOpen(false), 150);
+                                  }}
+                                  onChange={(e) => {
+                                    setZakupSupplier(sanitizeTextSafe(e.target.value, 160));
+                                    if (existingZakupSuppliers.length > 0) {
+                                      setIsSupplierDropdownOpen(true);
+                                    }
+                                    setRestockErrorMsg(null);
+                                    setRestockSuccessMsg(null);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      setIsSupplierDropdownOpen(false);
+                                      handleSaveRestock();
+                                    } else if (e.key === 'Escape') {
+                                      setIsSupplierDropdownOpen(false);
+                                    }
+                                  }}
+                                  className={`w-full h-9 pl-2.5 ${
+                                    existingZakupSuppliers.length > 0 ? 'pr-8' : 'pr-2.5'
+                                  } rounded-xl border border-violet-400 bg-white text-xs font-bold text-violet-950 placeholder:text-neutral-400 placeholder:font-normal focus:outline-none focus:border-violet-700`}
+                                />
+                                {existingZakupSuppliers.length > 0 && (
+                                  <button
+                                    type="button"
+                                    tabIndex={-1}
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      setIsSupplierDropdownOpen((prev) => !prev);
+                                    }}
+                                    className="absolute right-1.5 w-6 h-6 rounded-lg text-violet-700 hover:bg-violet-100 flex items-center justify-center cursor-pointer"
+                                    title="Oldin qo'shilgan yetkazib beruvchilardan tanlash"
+                                  >
+                                    <ChevronDown
+                                      className={`w-3.5 h-3.5 transition-transform ${
+                                        isSupplierDropdownOpen ? 'rotate-180' : ''
+                                      }`}
+                                    />
+                                  </button>
+                                )}
+                              </div>
+
+                              {isSupplierDropdownOpen && existingZakupSuppliers.length > 0 && (
+                                <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-violet-300 rounded-xl shadow-lg max-h-48 overflow-y-auto py-1">
+                                  <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-violet-700 bg-violet-50/70 border-b border-violet-100">
+                                    Oldingi yetkazib beruvchilar
+                                  </div>
+                                  {filteredSupplierSuggestions.length > 0 ? (
+                                    filteredSupplierSuggestions.map((supName) => {
+                                      const isSelected =
+                                        supName.toLowerCase() === zakupSupplier.trim().toLowerCase();
+                                      return (
+                                        <button
+                                          key={supName}
+                                          type="button"
+                                          onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            setZakupSupplier(supName);
+                                            setIsSupplierDropdownOpen(false);
+                                            setRestockErrorMsg(null);
+                                          }}
+                                          className={`w-full px-2.5 py-1.5 text-left text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition ${
+                                            isSelected
+                                              ? 'bg-violet-100 text-violet-950 font-bold'
+                                              : 'text-neutral-800 hover:bg-violet-50'
+                                          }`}
+                                        >
+                                          <span className="truncate">{supName}</span>
+                                          {isSelected && (
+                                            <Check className="w-3.5 h-3.5 text-violet-700 shrink-0" />
+                                          )}
+                                        </button>
+                                      );
+                                    })
+                                  ) : (
+                                    <div className="px-2.5 py-2 text-[11px] text-neutral-500">
+                                      Ro&apos;yxatda yo&apos;q — &quot;{zakupSupplier.trim()}&quot; yangi yetkazib beruvchi sifatida saqlanadi
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </>
                         )}
 
                         {/* 3. Kirim sanasi */}
-                        <div className="lg:col-span-2">
+                        <div className={restockMode === 'zakup' ? 'lg:col-span-3' : 'lg:col-span-2'}>
                           <label
                             className={`block text-[10.5px] font-bold mb-1 ${
                               restockMode === 'zakup' ? 'text-violet-900' : 'text-emerald-900'
@@ -1664,7 +1809,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                         <div
                           className={
                             restockMode === 'zakup'
-                              ? 'lg:col-span-2'
+                              ? 'lg:col-span-6'
                               : hasPackageForInit
                               ? 'lg:col-span-2'
                               : 'lg:col-span-3'
@@ -1679,7 +1824,11 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                           </label>
                           <input
                             type="text"
-                            placeholder="Partiya / yetkazuvchi..."
+                            placeholder={
+                              restockMode === 'zakup'
+                                ? "Partiya / qo'shimcha izoh..."
+                                : 'Partiya / yetkazuvchi...'
+                            }
                             value={restockNote}
                             onChange={(e) => setRestockNote(sanitizeTextSafe(e.target.value, 500))}
                             className={`w-full h-9 px-2.5 rounded-xl border bg-white text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none ${
@@ -1694,7 +1843,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                         <div
                           className={
                             restockMode === 'zakup'
-                              ? 'lg:col-span-2'
+                              ? 'lg:col-span-3'
                               : hasPackageForInit
                               ? 'lg:col-span-2'
                               : 'lg:col-span-3'
@@ -1743,6 +1892,11 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                             <span className="text-violet-950 font-extrabold">
                               Jami zakup summasi: {formatMoney(previewZakupTotalSum)}
                             </span>
+                            {zakupSupplier.trim() && (
+                              <span className="font-sans px-2 py-0.5 rounded-md bg-violet-100 text-violet-900 font-bold">
+                                Yetkazib beruvchi: {zakupSupplier.trim()}
+                              </span>
+                            )}
                           </div>
                           <span className="text-[10.5px] font-semibold text-violet-700">
                             Yangi ombor qoldig&apos;i: {previewAfterRestockFormatted.primary} ({previewAfterRestockPieces} dona) • Mavjud kirim narxi o&apos;zgarmaydi

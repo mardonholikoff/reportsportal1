@@ -3052,6 +3052,19 @@ class StorageService {
       updatedAt: nowStr,
     });
 
+    if (wasClosed) {
+      const latestPlans = this.getDailyPlans();
+      const idxAfter = latestPlans.findIndex((p) => p.id === plan.id);
+      if (idxAfter !== -1) {
+        latestPlans[idxAfter] = {
+          ...latestPlans[idxAfter],
+          closedClientDebt: Math.round(Math.max(0, newDebt) * 100) / 100,
+          closedClientAdvance: Math.round(Math.max(0, newAdvance) * 100) / 100,
+        };
+        this.saveDailyPlans(latestPlans);
+      }
+    }
+
     return { success: true, client: updatedClient || undefined };
   }
 
@@ -3544,6 +3557,21 @@ class StorageService {
       updatedAt: nowStr,
     });
 
+    if (prodWasClosed) {
+      plan.closedClientDebt = Math.round(Math.max(0, newDebt) * 100) / 100;
+      plan.closedClientAdvance = Math.round(Math.max(0, newAdvance) * 100) / 100;
+      const latestPlans = this.getDailyPlans();
+      const idxAfter = latestPlans.findIndex((p) => p.id === plan.id);
+      if (idxAfter !== -1) {
+        latestPlans[idxAfter] = {
+          ...latestPlans[idxAfter],
+          closedClientDebt: plan.closedClientDebt,
+          closedClientAdvance: plan.closedClientAdvance,
+        };
+        this.saveDailyPlans(latestPlans);
+      }
+    }
+
     return { success: true, plan, client: updatedClient || undefined };
   }
 
@@ -3851,6 +3879,21 @@ class StorageService {
       updatedAt: nowStr,
     });
 
+    if (finWasClosed) {
+      plan.closedClientDebt = Math.round(Math.max(0, newDebt) * 100) / 100;
+      plan.closedClientAdvance = Math.round(Math.max(0, newAdvance) * 100) / 100;
+      const latestPlans = this.getDailyPlans();
+      const idxAfter = latestPlans.findIndex((p) => p.id === plan.id);
+      if (idxAfter !== -1) {
+        latestPlans[idxAfter] = {
+          ...latestPlans[idxAfter],
+          closedClientDebt: plan.closedClientDebt,
+          closedClientAdvance: plan.closedClientAdvance,
+        };
+        this.saveDailyPlans(latestPlans);
+      }
+    }
+
     return { success: true, plan, client: updatedClient || undefined };
   }
 
@@ -3948,6 +3991,14 @@ class StorageService {
       closeReason?.trim() ||
       (isUnperformedClose ? 'Bajarilmasdan yopildi' : 'Amallar yakunlandi');
 
+    const clientForSnap = this.getClients().find((c) => c.id === targetClientId);
+    const snapDebt = clientForSnap
+      ? Math.round(Math.max(0, Number(clientForSnap.currentDebt) || 0) * 100) / 100
+      : undefined;
+    const snapAdvance = clientForSnap
+      ? Math.round(Math.max(0, Number(clientForSnap.currentAdvance) || 0) * 100) / 100
+      : undefined;
+
     for (let i = 0; i < plans.length; i++) {
       const p = plans[i];
       const pDateKey = getPlanDateKey(p);
@@ -4012,6 +4063,10 @@ class StorageService {
         }
         p.closedBy = author;
         p.closeReason = finalReason;
+        if (snapDebt !== undefined && snapAdvance !== undefined) {
+          p.closedClientDebt = snapDebt;
+          p.closedClientAdvance = snapAdvance;
+        }
         const origAuthor = p.createdBy || p.agentUsername;
         if (
           closeWasClosedBefore ||
@@ -4206,6 +4261,8 @@ class StorageService {
       delete (plan as any).closedUpdatedAt;
       delete plan.closedBy;
       delete plan.closeReason;
+      delete plan.closedClientDebt;
+      delete plan.closedClientAdvance;
 
       if (!Array.isArray(plan.reopenHistory)) {
         plan.reopenHistory = [];
@@ -5288,6 +5345,7 @@ class StorageService {
                 purchasePrice: Math.round(price * 100) / 100,
                 totalSum,
                 intakeDate: toLocalDateKey(z.intakeDate) || toLocalDateKey(z.createdAt) || toLocalDateKey(new Date()),
+                supplierName: z.supplierName ? String(z.supplierName).trim() : undefined,
               };
             })
             .sort((a, b) => {
@@ -5332,6 +5390,7 @@ class StorageService {
       unitType: 'package' | 'piece';
       purchasePrice: number;
       intakeDate: string;
+      supplierName?: string;
       note?: string;
     },
     author: string
@@ -5356,6 +5415,7 @@ class StorageService {
     const purchasePrice = Math.max(0, Math.round((Number(data.purchasePrice) || 0) * 100) / 100);
     const totalSum = Math.round(quantity * purchasePrice * 100) / 100;
     const intakeDate = toLocalDateKey(data.intakeDate) || toLocalDateKey(nowIso);
+    const cleanSupplier = data.supplierName ? String(data.supplierName).replace(/\s+/g, ' ').trim() : '';
 
     const record: WarehouseZakupIntake = {
       id: `zakup_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -5373,6 +5433,7 @@ class StorageService {
       purchasePrice,
       totalSum,
       intakeDate,
+      ...(cleanSupplier ? { supplierName: cleanSupplier } : {}),
       note: data.note?.trim() || undefined,
       createdBy: author || 'adminc',
       createdAt: nowIso,

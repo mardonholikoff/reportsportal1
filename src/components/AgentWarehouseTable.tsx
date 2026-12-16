@@ -12,6 +12,9 @@ import {
   EyeOff,
   History,
   FileSpreadsheet,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { exportWarehouseInventoryToXLSX } from '../utils/excelExport';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
@@ -30,6 +33,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
   const [showAllMinPrices, setShowAllMinPrices] = useState(false);
   const [revealedMinPriceIds, setRevealedMinPriceIds] = useState<Record<string, boolean>>({});
   const [selectedProductForHistory, setSelectedProductForHistory] = useState<WarehouseProduct | null>(null);
+  const [isFiltersOpen, setIsFiltersOpen] = useState(false);
 
   const formatYMD = (d: Date): string => {
     const year = d.getFullYear();
@@ -169,7 +173,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
   return (
     <div className="space-y-4">
       {/* Search and Filters Bar */}
-      <div className="p-4 bg-rose-50/30 rounded-2xl border border-rose-100 space-y-3">
+      <div className="p-3.5 sm:p-4 bg-rose-50/30 rounded-2xl border border-rose-100 space-y-3">
         <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
           {/* Search Input */}
           <div className="relative flex-1">
@@ -183,8 +187,36 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
             />
           </div>
 
-          {/* Quick Summary Badges (Quantities only + Eye toggle for min selling price + Excel Export) */}
-          <div className="flex items-center gap-2 text-xs font-semibold shrink-0 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setIsFiltersOpen((prev) => !prev)}
+            className={`flex items-center justify-between sm:justify-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer min-h-[38px] shrink-0 ${
+              isFiltersOpen || isFilterActive
+                ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
+                : 'bg-white hover:bg-rose-50 text-neutral-800 border-neutral-200'
+            }`}
+          >
+            <span className="flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Filtrlar, sana va Excel (.xlsx)</span>
+              {isFilterActive && (
+                <span className="px-1.5 py-0.5 rounded bg-white/20 text-[10px] font-extrabold">
+                  Faol
+                </span>
+              )}
+            </span>
+            {isFiltersOpen ? (
+              <ChevronUp className="w-4 h-4 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 shrink-0" />
+            )}
+          </button>
+        </div>
+
+        {isFiltersOpen && (
+          <div className="space-y-3 pt-1 border-t border-rose-100/80">
+            {/* Quick Summary Badges (Quantities only + Eye toggle for min selling price + Excel Export) */}
+            <div className="flex items-center gap-2 text-xs font-semibold flex-wrap">
             <button
               type="button"
               disabled={isExportingExcel || filteredProducts.length === 0}
@@ -241,9 +273,8 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
               <span className="font-bold font-mono">{totalPiecesCount.toLocaleString()} dona</span>
             </div>
           </div>
-        </div>
 
-        {/* Sana bo'yicha ombor qoldig'ini ko'rish paneli */}
+          {/* Sana bo'yicha ombor qoldig'ini ko'rish paneli */}
         <div className="p-2.5 rounded-xl bg-teal-50/80 border border-teal-200 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-bold text-teal-950 flex items-center gap-1.5">
@@ -371,19 +402,20 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
           </div>
         </div>
 
-        {/* Reset button if filter active */}
-        {isFilterActive && (
-          <div className="flex items-center justify-between pt-1 border-t border-rose-100 text-[11px]">
-            <span className="text-neutral-500">
-              Filtr bo'yicha <strong>{filteredProducts.length}</strong> ta mahsulot topildi
-            </span>
-            <button
-              onClick={resetFilters}
-              className="flex items-center gap-1 text-rose-700 hover:text-rose-900 font-bold transition cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Filtrlarni tozalash</span>
-            </button>
+            {isFilterActive && (
+              <div className="flex items-center justify-between pt-1 border-t border-rose-100 text-[11px]">
+                <span className="text-neutral-500">
+                  Filtr bo'yicha <strong>{filteredProducts.length}</strong> ta mahsulot topildi
+                </span>
+                <button
+                  onClick={resetFilters}
+                  className="flex items-center gap-1 text-rose-700 hover:text-rose-900 font-bold transition cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Filtrlarni tozalash</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

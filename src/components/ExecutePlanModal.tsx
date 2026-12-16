@@ -10,7 +10,7 @@ import {
   DeliveryPaymentInfo,
   DeliveryPaymentType,
 } from '../types';
-import { formatMoney, formatDateDMY } from '../utils/format';
+import { formatMoney, formatDateDMY, getAgentDisplayName } from '../utils/format';
 import {
   storageService,
   getPlanSoldProductsData,
@@ -30,7 +30,6 @@ import {
   sanitizeNonNegativeNumber,
   sanitizeFiniteNumber,
 } from '../utils/inputSanitizers';
-import { NakladnoyModal, NakladnoyData } from './NakladnoyModal';
 import {
   X,
   MapPin,
@@ -46,11 +45,11 @@ import {
   Check,
   AlertCircle,
   Coins,
-  Printer,
   Percent,
   Search,
   RotateCcw,
   ChevronDown,
+  ChevronUp,
   Calculator,
   BellRing,
   Calendar,
@@ -265,15 +264,15 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
         : selectedProduct.pieceUnitName || 'dona';
 
     return (
-      <div className="p-2 sm:p-2.5 rounded-xl border border-rose-200 bg-rose-50/50 space-y-1.5">
-        <div className="font-bold text-[11.5px] sm:text-xs text-neutral-900 leading-snug whitespace-normal break-words">
+      <div className="p-3 sm:p-2.5 rounded-xl border border-rose-200 bg-rose-50/50 space-y-2 sm:space-y-1.5">
+        <div className="font-bold text-sm sm:text-xs text-neutral-900 leading-snug whitespace-normal break-words">
           <span className="text-rose-700 uppercase font-black mr-1">[{selectedProduct.brand}]</span>
           {selectedProduct.name} {selectedProduct.mark1 ? `(${selectedProduct.mark1})` : ''}
         </div>
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="text-[10px] text-neutral-500 flex items-center flex-wrap gap-x-2 gap-y-0.5 font-mono leading-tight">
+          <div className="text-xs sm:text-[10px] text-neutral-600 flex items-center flex-wrap gap-x-2 gap-y-1 font-mono leading-tight">
             <span>
-              Zaxira: <strong className="text-neutral-800">{getEffectiveStock(selectedProduct)}</strong> {selectedProduct.pieceUnitName || 'dona'}
+              Zaxira: <strong className="text-neutral-900">{getEffectiveStock(selectedProduct)}</strong> {selectedProduct.pieceUnitName || 'dona'}
             </span>
             <span>•</span>
             <span>
@@ -285,7 +284,7 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
                   setIsSelectedPriceRevealed((prev) => !prev);
                 }}
                 title="Ko'rish uchun ustiga bosing"
-                className={`inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-100/70 font-bold text-emerald-800 transition cursor-pointer ${
+                className={`inline-flex items-center px-2 py-1 sm:px-1.5 sm:py-0.5 rounded bg-emerald-100/70 font-bold text-emerald-800 transition cursor-pointer ${
                   isSelectedPriceRevealed ? 'blur-none' : 'blur-xs select-none'
                 }`}
               >
@@ -294,14 +293,14 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
             </span>
           </div>
           {!disabled && (
-            <div className="flex items-center gap-1 shrink-0 ml-auto">
+            <div className="flex items-center gap-1.5 shrink-0 ml-auto">
               <button
                 type="button"
                 onClick={() => {
                   setIsOpen(true);
                   setQuery('');
                 }}
-                className="px-2 py-0.5 sm:px-2.5 sm:py-1 text-[10.5px] sm:text-[11px] font-bold text-rose-700 bg-white hover:bg-rose-100 rounded-lg border border-rose-200 transition cursor-pointer shadow-2xs"
+                className="px-3 py-1.5 sm:px-2.5 sm:py-1 text-xs sm:text-[11px] font-bold text-rose-700 bg-white hover:bg-rose-100 rounded-lg border border-rose-200 transition cursor-pointer shadow-2xs min-h-[38px] sm:min-h-0"
               >
                 O'zgartirish
               </button>
@@ -314,7 +313,7 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
                     setQuery('');
                   }}
                   title="Tanlovni bekor qilish (Qo'lda yozish)"
-                  className="px-2 py-0.5 sm:py-1 text-[10.5px] sm:text-[11px] font-bold text-neutral-600 bg-white hover:bg-neutral-100 rounded-lg border border-neutral-200 transition cursor-pointer"
+                  className="px-3 py-1.5 sm:px-2 sm:py-1 text-xs sm:text-[11px] font-bold text-neutral-600 bg-white hover:bg-neutral-100 rounded-lg border border-neutral-200 transition cursor-pointer min-h-[38px] sm:min-h-0"
                 >
                   ✕
                 </button>
@@ -329,7 +328,7 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
   return (
     <div className="relative space-y-1">
       <div className="relative flex items-center">
-        <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           type="text"
           disabled={disabled}
@@ -340,14 +339,14 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
             setIsOpen(true);
           }}
           onFocus={() => setIsOpen(true)}
-          className="w-full pl-8.5 pr-14 py-2 bg-neutral-50 focus:bg-white rounded-xl border border-neutral-200 focus:border-rose-500 text-xs text-neutral-900 outline-none transition"
+          className="w-full pl-9 pr-16 py-2.5 sm:py-2 bg-neutral-50 focus:bg-white rounded-xl border border-neutral-300 sm:border-neutral-200 focus:border-rose-500 text-base sm:text-xs text-neutral-900 outline-none transition min-h-[46px] sm:min-h-[36px]"
         />
         <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              className="text-neutral-400 hover:text-neutral-700 text-xs px-1 cursor-pointer"
+              className="text-neutral-500 hover:text-neutral-800 text-sm sm:text-xs px-2 py-1 cursor-pointer"
             >
               ✕
             </button>
@@ -356,16 +355,16 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
             type="button"
             disabled={disabled}
             onClick={() => setIsOpen((prev) => !prev)}
-            className="text-neutral-500 hover:text-neutral-800 p-0.5 rounded cursor-pointer"
+            className="text-neutral-500 hover:text-neutral-800 p-1.5 sm:p-0.5 rounded cursor-pointer"
             title="Ro'yxatni ochish / yopish"
           >
-            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+            <ChevronDown className={`w-4 h-4 sm:w-3.5 sm:h-3.5 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
           </button>
         </div>
       </div>
 
       {isOpen && (
-        <div className="absolute z-30 left-0 right-0 mt-1 max-h-60 overflow-y-auto bg-white rounded-xl border border-neutral-200 shadow-xl divide-y divide-neutral-100 text-xs">
+        <div className="absolute z-30 left-0 right-0 mt-1 max-h-72 sm:max-h-60 overflow-y-auto bg-white rounded-xl border border-neutral-300 sm:border-neutral-200 shadow-xl divide-y divide-neutral-100 text-sm sm:text-xs">
           {allowClearManual && (
             <button
               type="button"
@@ -374,14 +373,14 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
                 setIsOpen(false);
                 setQuery('');
               }}
-              className="w-full text-left px-3 py-2 text-[11px] font-semibold text-neutral-600 hover:bg-neutral-50 flex items-center justify-between cursor-pointer"
+              className="w-full text-left px-3 py-3 sm:py-2 text-sm sm:text-[11px] font-semibold text-neutral-600 hover:bg-neutral-50 flex items-center justify-between cursor-pointer"
             >
               <span>-- Boshqa (Qo'lda yozish) --</span>
-              <span className="text-[10px] text-neutral-400">Tanlovsiz</span>
+              <span className="text-xs sm:text-[10px] text-neutral-400">Tanlovsiz</span>
             </button>
           )}
           {filteredProducts.length === 0 ? (
-            <div className="p-3 text-center text-neutral-400 text-xs">
+            <div className="p-4 sm:p-3 text-center text-neutral-500 text-sm sm:text-xs">
               "{query}" bo'yicha mahsulot topilmadi
             </div>
           ) : (
@@ -406,27 +405,27 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
                     setIsOpen(false);
                     setQuery('');
                   }}
-                  className={`w-full text-left px-2.5 py-2 transition flex flex-col gap-1 ${
+                  className={`w-full text-left px-3 py-3 sm:px-2.5 sm:py-2 transition flex flex-col gap-1.5 sm:gap-1 ${
                     isOutOfStock
                       ? 'bg-neutral-50/80 opacity-55 cursor-not-allowed'
                       : 'hover:bg-rose-50/70 cursor-pointer'
                   } ${wh.id === selectedId ? 'bg-rose-50 font-semibold' : ''}`}
                 >
-                  <div className="font-bold text-[11.5px] sm:text-xs text-neutral-900 leading-snug whitespace-normal break-words flex items-center justify-between gap-1.5">
+                  <div className="font-bold text-sm sm:text-xs text-neutral-900 leading-snug whitespace-normal break-words flex items-center justify-between gap-1.5">
                     <span>
                       <span className="text-rose-700 font-extrabold mr-1">[{wh.brand}]</span>
                       {wh.name} {wh.mark1 ? `[${wh.mark1}]` : ''}
                     </span>
                     {isOutOfStock && (
-                      <span className="shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
+                      <span className="shrink-0 text-xs sm:text-[9.5px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
                         Zaxirada yo&apos;q
                       </span>
                     )}
                   </div>
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="text-[10px] text-neutral-500 font-mono leading-tight whitespace-normal">
+                    <div className="text-xs sm:text-[10px] text-neutral-600 font-mono leading-tight whitespace-normal">
                       Zaxira:{' '}
-                      <strong className={effStock <= 0 ? 'text-rose-700' : 'text-neutral-700'}>
+                      <strong className={effStock <= 0 ? 'text-rose-700' : 'text-neutral-800'}>
                         {effStock}
                       </strong>{' '}
                       {wh.pieceUnitName || 'dona'}
@@ -443,14 +442,14 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
                         }));
                       }}
                       title="Eng kam sotilish narxini ko'rish uchun ustiga bosing"
-                      className={`inline-flex items-center gap-1 shrink-0 px-1.5 py-0.5 rounded-md bg-indigo-50/80 border border-indigo-100 transition cursor-pointer ${
+                      className={`inline-flex items-center gap-1 shrink-0 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded-md bg-indigo-50/80 border border-indigo-100 transition cursor-pointer ${
                         revealedDropdownPrices[wh.id] ? 'blur-none' : 'blur-xs select-none'
                       }`}
                     >
-                      <span className="font-mono font-bold text-indigo-950 text-[10.5px]">
+                      <span className="font-mono font-bold text-indigo-950 text-xs sm:text-[10.5px]">
                         {minSellPrice} USD
                       </span>
-                      <span className="text-[9px] text-neutral-500">/ 1 {minUnitLabel}</span>
+                      <span className="text-[11px] sm:text-[9px] text-neutral-500">/ 1 {minUnitLabel}</span>
                     </div>
                   </div>
                 </button>
@@ -528,6 +527,15 @@ export const ExecutePlanModal: React.FC<Props> = ({
       };
     });
   }, [isOpen, rawWarehouseProducts, warehouseChronologyMap]);
+
+  // Collapsible accordion states (all start closed when modal opens)
+  const [isCloseDateOpen, setIsCloseDateOpen] = useState<boolean>(false);
+  const [isSection1Open, setIsSection1Open] = useState<boolean>(false);
+  const [isSection2Open, setIsSection2Open] = useState<boolean>(false);
+  const [isSection3Open, setIsSection3Open] = useState<boolean>(false);
+  const [isSection4Open, setIsSection4Open] = useState<boolean>(false);
+  const [isSection5Open, setIsSection5Open] = useState<boolean>(false);
+  const [isSection6Open, setIsSection6Open] = useState<boolean>(false);
 
   // Section 1: Action done (initialized from plannedAction if set, but not marked confirmed until agent clicks or saves)
   const [actionDone, setActionDone] = useState<PlanActionType>('joyiga borildi');
@@ -965,8 +973,6 @@ export const ExecutePlanModal: React.FC<Props> = ({
     return Math.max(0, Math.floor(safeAvail * 100) / 100);
   };
 
-  // Nakladnoy modal state
-  const [nakladnoyData, setNakladnoyData] = useState<NakladnoyData | null>(null);
   const [confirmDeleteAction, setConfirmDeleteAction] = useState<{
     title: string;
     description: string;
@@ -977,6 +983,14 @@ export const ExecutePlanModal: React.FC<Props> = ({
   // Reset form when modal opens for a planItem
   useEffect(() => {
     if (isOpen && planItem) {
+      // Barcha bo'limlar boshida yopiq holatda ochiladi
+      setIsCloseDateOpen(false);
+      setIsSection1Open(false);
+      setIsSection2Open(false);
+      setIsSection3Open(false);
+      setIsSection4Open(false);
+      setIsSection5Open(false);
+      setIsSection6Open(false);
       // Oyna ochilganda avtomatik "Bajarildi" bo'lib qolmaydi — faqat 2, 3 yoki 4-blok belgilanganda (yoki tasdiqlanganda) "Bajarildi"ga o'tadi
       setActionDone(planItem.actionDone || planItem.plannedAction || 'joyiga borildi');
       setIsPlannedActionConfirmed(false);
@@ -2239,131 +2253,6 @@ export const ExecutePlanModal: React.FC<Props> = ({
     extraReturns,
   ]);
 
-  // Open Nakladnoy Modal for current state (Delivered or Returned products)
-  const handleOpenNakladnoy = () => {
-    if (!planItem) return;
-
-    const extraOrderDisc = typeof orderDiscountAmount === 'number' ? orderDiscountAmount : 0;
-    const rawValidDelivered = hasProducts
-      ? products.filter((p) => p.name.trim() !== '')
-      : [];
-    let remainingDiscForNakladnoy = extraOrderDisc;
-    const validDelivered = rawValidDelivered.map((p, idx, arr) => {
-      if (extraOrderDisc <= 0 || rowDiscountedDeliveredSum <= 0) return p;
-      const rowVal = p.totalPrice !== undefined ? p.totalPrice : (p.quantity || 0) * (p.unitPrice || 0);
-      const share =
-        idx === arr.length - 1
-          ? remainingDiscForNakladnoy
-          : Math.min(rowVal, Math.round((extraOrderDisc * (rowVal / rowDiscountedDeliveredSum)) * 100) / 100);
-      remainingDiscForNakladnoy = Math.max(0, Math.round((remainingDiscForNakladnoy - share) * 100) / 100);
-      const adjustedTotal = Math.max(0, Math.round((rowVal - share) * 100) / 100);
-      const baseRowVal = (p.quantity || 0) * (p.originalUnitPrice ?? p.unitPrice ?? 0);
-      const newDiscountAmount = Math.round(((p.discountAmount || 0) + share) * 100) / 100;
-      const newDiscountPercent =
-        adjustedTotal <= 0 && baseRowVal > 0
-          ? 100
-          : baseRowVal > 0
-          ? Math.min(100, Math.round((newDiscountAmount / baseRowVal) * 100 * 100) / 100)
-          : p.discountPercent || 0;
-      return {
-        ...p,
-        discountPercent: newDiscountPercent,
-        discountAmount: newDiscountAmount,
-        totalPrice: adjustedTotal,
-      };
-    });
-
-    const directReturned = hasReturns
-      ? Object.entries(returnsMap)
-          .filter(([_, qty]) => (typeof qty === 'number' ? qty > 0 : Number(qty) > 0))
-          .map(([prodId, qty]) => {
-            const numQty = typeof qty === 'number' ? qty : Number(qty);
-            const original = clientProducts.find((p) => p.id === prodId);
-            return {
-              productId: prodId,
-              name: original?.name || 'Mahsulot',
-              unit: original?.unit || 'dona',
-              quantity: numQty,
-              unitPrice: original?.unitPrice || 0,
-              warehouseId: original?.warehouseId,
-            };
-          })
-      : [];
-
-    const extraReturnedList =
-      hasReturns && hasExtraReturns
-        ? extraReturns
-            .filter(
-              (r) =>
-                r.name.trim() !== '' &&
-                (typeof r.quantity === 'number' ? r.quantity > 0 : false)
-            )
-            .map((r) => ({
-              productId: r.id,
-              name: r.name,
-              unit: r.unit,
-              quantity: typeof r.quantity === 'number' ? r.quantity : 0,
-              unitPrice: typeof r.unitPrice === 'number' ? r.unitPrice : 0,
-              warehouseId: r.warehouseId || undefined,
-            }))
-        : [];
-
-    const validReturned = [...directReturned, ...extraReturnedList];
-
-    const effectivePaid = totalDeliveryPaidUsd;
-    const debtAdded = remainingDeliveryDebtUsd;
-
-    const numFinPay = totalPaymentUsd;
-    const finNoteCombined = [combinedPaymentSummary.autoBreakdownNote, paymentNote.trim()]
-      .filter(Boolean)
-      .join(' | ');
-
-    const phonesList =
-      client?.phones && client.phones.length > 0
-        ? client.phones
-        : (planItem.clientPhone || '').split(',').map((s) => s.trim()).filter(Boolean);
-
-    const addressStr =
-      [planItem.clientRegion, planItem.clientDistrict].filter(Boolean).join(', ') ||
-      planItem.clientAddress;
-
-    setNakladnoyData({
-      clientName: planItem.clientName,
-      clientPhones: phonesList,
-      clientAddress: addressStr
-        ? `${addressStr}${planItem.clientLandmark ? ` (${planItem.clientLandmark})` : ''}`
-        : undefined,
-      authorUsername: planItem.agentUsername || 'agentp1',
-      operationTitle:
-        validDelivered.length > 0 && validReturned.length > 0
-          ? 'Mahsulot topshirish va qaytarib olish yuk xati (Nakladnoy)'
-          : validReturned.length > 0
-          ? 'Mahsulotni mijozdan qaytarib olish yuk xati (Nakladnoy)'
-          : 'Mijozga mahsulot topshirish yuk xati (Nakladnoy)',
-      productsDelivered: validDelivered,
-      productsReturned: validReturned,
-      paymentInfo:
-        validDelivered.length > 0
-          ? {
-              paymentLabel: deliveryPaymentSummary.paymentLabel,
-              paidAmount: effectivePaid,
-              debtAmount: debtAdded,
-              previousDebt: currentClientDebt,
-              totalClientDebt: balanceImpactSummary.projectedDebt,
-            }
-          : undefined,
-      financialPayment:
-        hasPayment && numFinPay > 0
-          ? {
-              methodLabel: combinedPaymentSummary.methodLabel,
-              amount: numFinPay,
-              note: finNoteCombined || undefined,
-            }
-          : undefined,
-      note: reportNote.trim() || finNoteCombined || undefined,
-    });
-  };
-
   const handleCancelFinancialOperationImmediate = () => {
     if (!planItem) return;
     const extraOrderDisc = typeof orderDiscountAmount === 'number' ? orderDiscountAmount : 0;
@@ -2782,25 +2671,22 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-        <div className="relative w-full max-w-2xl bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-rose-100 my-4 sm:my-8 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-xs overflow-hidden sm:overflow-y-auto">
+        <div className="relative w-full h-[100dvh] sm:h-auto sm:max-h-[92dvh] sm:max-w-2xl bg-white rounded-none sm:rounded-3xl shadow-2xl border-0 sm:border sm:border-rose-100 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
           {/* Header */}
-          <div className="px-3.5 sm:px-6 py-3 sm:py-4 bg-gradient-to-r from-rose-50/80 via-white to-rose-50/40 border-b border-rose-100 flex items-center justify-between gap-2">
+          <div className="shrink-0 px-4 sm:px-6 py-3.5 sm:py-4 bg-gradient-to-r from-rose-50/90 via-white to-rose-50/50 border-b border-rose-200 flex items-start sm:items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] sm:text-xs font-bold text-rose-800 bg-rose-100/70 px-2 py-0.5 rounded-md">
-                  Reja hisoboti (USD)
-                </span>
-                <h2 className="text-base sm:text-xl font-bold font-display text-neutral-900 break-words">
+                <h2 className="text-xl sm:text-xl font-extrabold font-display text-neutral-900 break-words leading-snug">
                   {planItem.clientName}
                 </h2>
               </div>
-              <div className="text-xs text-neutral-600 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="font-mono font-medium">{planItem.clientPhone}</span>
+              <div className="text-sm sm:text-xs text-neutral-700 mt-1.5 sm:mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <span className="font-mono font-bold text-neutral-900">{planItem.clientPhone}</span>
                 {(planItem.clientAddress ||
                   [planItem.clientRegion, planItem.clientDistrict].filter(Boolean).join(', ')) && (
-                  <span className="flex items-center gap-1 text-neutral-500">
-                    <MapPin className="w-3 h-3 text-rose-600" />
+                  <span className="flex items-center gap-1 text-neutral-600">
+                    <MapPin className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-rose-600 shrink-0" />
                     <span className="truncate max-w-[260px]">
                       {[planItem.clientRegion, planItem.clientDistrict].filter(Boolean).join(', ') ||
                         planItem.clientAddress}
@@ -2809,11 +2695,11 @@ export const ExecutePlanModal: React.FC<Props> = ({
                   </span>
                 )}
                 <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold font-mono border ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 sm:px-2 sm:py-0.5 rounded-lg text-sm sm:text-[11px] font-extrabold font-mono border ${
                     currentClientDebt > 0
-                      ? 'bg-rose-100/90 text-rose-800 border-rose-200'
+                      ? 'bg-rose-100/90 text-rose-800 border-rose-300'
                       : currentClientAdvance > 0
-                      ? 'bg-emerald-100/90 text-emerald-800 border-emerald-200'
+                      ? 'bg-emerald-100/90 text-emerald-800 border-emerald-300'
                       : 'bg-neutral-100 text-neutral-700 border-neutral-200'
                   }`}
                 >
@@ -2828,113 +2714,139 @@ export const ExecutePlanModal: React.FC<Props> = ({
               </div>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-xl bg-white hover:bg-rose-50 text-neutral-600 hover:text-neutral-900 border border-neutral-200 flex items-center justify-center transition-colors min-h-[44px] min-w-[44px] shrink-0"
+              className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl bg-white hover:bg-rose-50 text-neutral-700 hover:text-neutral-900 border border-neutral-300 sm:border-neutral-200 flex items-center justify-center transition-colors shrink-0 cursor-pointer shadow-2xs"
               aria-label="Yopish"
             >
-              <X className="w-5 h-5" />
+              <X className="w-6 h-6 sm:w-5 sm:h-5" />
             </button>
           </div>
 
           {/* Modal Form */}
-          <form onSubmit={handleSubmit} className="p-3 sm:p-6 space-y-4 max-h-[84vh] overflow-y-auto">
+          <form id="execute-plan-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5 sm:space-y-4">
             {/* Reja tuzilgan sana & Rejani yopish sanasi (Yopilmagan mijoz uchun tanlash imkoni) */}
-            <div className="p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200/80 space-y-2.5">
-              <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-rose-100">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-white border border-rose-200 flex items-center justify-center text-rose-700 shadow-2xs shrink-0">
-                    <Calendar className="w-4 h-4" />
+            <div className="p-4 sm:p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200/80 space-y-3 sm:space-y-2.5">
+              <div className="flex items-center justify-between flex-wrap gap-2 pb-2.5 sm:pb-2 border-b border-rose-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 sm:w-8 sm:h-8 rounded-xl bg-white border border-rose-200 flex items-center justify-center text-rose-700 shadow-2xs shrink-0">
+                    <Calendar className="w-5 h-5 sm:w-4 sm:h-4" />
                   </div>
                   <div>
-                    <span className="text-[10px] uppercase tracking-wider font-extrabold text-neutral-500 block leading-tight">
+                    <span className="text-xs sm:text-[10px] uppercase tracking-wider font-extrabold text-neutral-500 block leading-tight">
                       Amaliyot uchun reja tuzilgan sana:
                     </span>
-                    <span className="text-sm font-extrabold font-mono text-neutral-900">
+                    <span className="text-base sm:text-sm font-extrabold font-mono text-neutral-900">
                       {formatDateDMY(planItem.planDate || planItem.createdAt)}
                     </span>
                   </div>
                 </div>
-                {planItem.agentUsername && (
-                  <span className="text-[11px] font-bold text-neutral-700 bg-white px-2.5 py-1 rounded-lg border border-neutral-200 shadow-2xs">
-                    Tuzuvchi: <strong className="text-rose-800">@{planItem.agentUsername}</strong>
+                {(planItem.createdBy || planItem.agentUsername) && (
+                  <span className="text-xs sm:text-[11px] font-bold text-neutral-700 bg-white px-2.5 py-1 rounded-lg border border-neutral-200 shadow-2xs">
+                    Tuzuvchi:{' '}
+                    <strong className="text-rose-800">
+                      {getAgentDisplayName(planItem.createdBy || planItem.agentUsername)}
+                    </strong>
                   </span>
                 )}
               </div>
 
               {!isClosed && (
-                <div className="pt-0.5 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <label className="text-xs font-bold text-neutral-800 flex items-center gap-1.5">
-                      <Lock className="w-3.5 h-3.5 text-rose-700" />
+                <div className="pt-0.5 space-y-2 sm:space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsCloseDateOpen((prev) => !prev)}
+                    className="w-full flex items-center justify-between gap-2 py-1.5 px-1 rounded-xl hover:bg-white/60 transition cursor-pointer text-left"
+                  >
+                    <span className="text-sm sm:text-xs font-bold text-neutral-800 flex items-center gap-1.5">
+                      <Lock className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-rose-700 shrink-0" />
                       <span>Rejani yopish sanasi:</span>
-                    </label>
-                    <span className="text-[11px] text-neutral-500 font-medium">
-                      Tanlangan sana bilan bazada yopiladi
                     </span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => setCloseDate(getTodayDateStr())}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                        closeDate === getTodayDateStr()
-                          ? 'bg-rose-700 text-white shadow-xs'
-                          : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-                      }`}
-                    >
-                      Bugun
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCloseDate(getYesterdayDateStr())}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                        closeDate === getYesterdayDateStr()
-                          ? 'bg-rose-700 text-white shadow-xs'
-                          : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-                      }`}
-                    >
-                      Kecha
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCloseDate(getDayBeforeYesterdayDateStr())}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                        closeDate === getDayBeforeYesterdayDateStr()
-                          ? 'bg-rose-700 text-white shadow-xs'
-                          : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-                      }`}
-                    >
-                      Kechadan oldin
-                    </button>
-
-                    <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-neutral-200 shadow-2xs">
-                      <span className="text-[11px] font-semibold text-neutral-500">Sana tanlash:</span>
-                      <input
-                        type="date"
-                        value={closeDate}
-                        max={getTodayDateStr()}
-                        onChange={(e) => {
-                          if (e.target.value) setCloseDate(e.target.value);
-                        }}
-                        className="text-xs font-bold font-mono text-neutral-900 bg-transparent focus:outline-none cursor-pointer"
-                      />
-                    </div>
-                  </div>
-                  {originalPlanDate && closeDate && closeDate !== originalPlanDate && (
-                    <div className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px]">
-                      <span className="font-semibold">
-                        Diqqat: Reja asl sanasi ({originalPlanDate.split('-').reverse().join('.')}) dan{' '}
-                        <strong className="font-mono">{closeDate.split('-').reverse().join('.')}</strong>{' '}
-                        sanasiga ko&apos;chirilmoqda.
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="px-2.5 py-0.5 rounded-lg bg-white border border-neutral-200 text-xs sm:text-[11px] font-bold font-mono text-rose-800">
+                        {closeDate === getTodayDateStr()
+                          ? 'Bugun'
+                          : closeDate === getYesterdayDateStr()
+                          ? 'Kecha'
+                          : formatDateDMY(closeDate)}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setCloseDate(originalPlanDate)}
-                        className="px-2 py-0.5 rounded-lg bg-amber-200/80 hover:bg-amber-300 text-amber-950 font-bold transition cursor-pointer"
-                      >
-                        Asl sanaga qaytarish
-                      </button>
+                      {isCloseDateOpen ? (
+                        <ChevronUp className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                      ) : (
+                        <ChevronDown className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                      )}
+                    </div>
+                  </button>
+
+                  {isCloseDateOpen && (
+                    <div className="space-y-2 sm:space-y-1.5 pt-1 animate-in fade-in duration-100">
+                      <span className="text-xs sm:text-[11px] text-neutral-600 font-medium block">
+                        Tanlangan sana bilan bazada yopiladi
+                      </span>
+                      <div className="flex items-center gap-2 sm:gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setCloseDate(getTodayDateStr())}
+                          className={`px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl text-sm sm:text-xs font-bold transition cursor-pointer min-h-[42px] sm:min-h-0 ${
+                            closeDate === getTodayDateStr()
+                              ? 'bg-rose-700 text-white shadow-xs'
+                              : 'bg-white text-neutral-700 border border-neutral-300 sm:border-neutral-200 hover:bg-neutral-50'
+                          }`}
+                        >
+                          Bugun
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCloseDate(getYesterdayDateStr())}
+                          className={`px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl text-sm sm:text-xs font-bold transition cursor-pointer min-h-[42px] sm:min-h-0 ${
+                            closeDate === getYesterdayDateStr()
+                              ? 'bg-rose-700 text-white shadow-xs'
+                              : 'bg-white text-neutral-700 border border-neutral-300 sm:border-neutral-200 hover:bg-neutral-50'
+                          }`}
+                        >
+                          Kecha
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCloseDate(getDayBeforeYesterdayDateStr())}
+                          className={`px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl text-sm sm:text-xs font-bold transition cursor-pointer min-h-[42px] sm:min-h-0 ${
+                            closeDate === getDayBeforeYesterdayDateStr()
+                              ? 'bg-rose-700 text-white shadow-xs'
+                              : 'bg-white text-neutral-700 border border-neutral-300 sm:border-neutral-200 hover:bg-neutral-50'
+                          }`}
+                        >
+                          Kechadan oldin
+                        </button>
+
+                        <div className="flex items-center gap-1.5 bg-white px-3 py-2 sm:px-2 sm:py-1 rounded-xl border border-neutral-300 sm:border-neutral-200 shadow-2xs min-h-[42px] sm:min-h-0">
+                          <span className="text-xs sm:text-[11px] font-semibold text-neutral-500">Sana tanlash:</span>
+                          <input
+                            type="date"
+                            value={closeDate}
+                            max={getTodayDateStr()}
+                            onChange={(e) => {
+                              if (e.target.value) setCloseDate(e.target.value);
+                            }}
+                            className="text-sm sm:text-xs font-bold font-mono text-neutral-900 bg-transparent focus:outline-none cursor-pointer"
+                          />
+                        </div>
+                      </div>
+                      {originalPlanDate && closeDate && closeDate !== originalPlanDate && (
+                        <div className="flex items-center justify-between gap-2 flex-wrap px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs sm:text-[11px]">
+                          <span className="font-semibold">
+                            Diqqat: Reja asl sanasi ({originalPlanDate.split('-').reverse().join('.')}) dan{' '}
+                            <strong className="font-mono">{closeDate.split('-').reverse().join('.')}</strong>{' '}
+                            sanasiga ko&apos;chirilmoqda.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setCloseDate(originalPlanDate)}
+                            className="px-2.5 py-1 sm:px-2 sm:py-0.5 rounded-lg bg-amber-200/80 hover:bg-amber-300 text-amber-950 font-bold transition cursor-pointer"
+                          >
+                            Asl sanaga qaytarish
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -3061,27 +2973,27 @@ export const ExecutePlanModal: React.FC<Props> = ({
             )}
 
             {planItem.planNote && (
-              <div className="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200 flex items-start gap-2.5">
-                <FileCheck className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
+              <div className="p-4 sm:p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200 flex items-start gap-2.5">
+                <FileCheck className="w-5 h-5 sm:w-4 sm:h-4 text-amber-700 mt-0.5 shrink-0" />
                 <div>
-                  <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wide block">
+                  <span className="text-xs sm:text-[10px] font-bold text-amber-900 uppercase tracking-wide block">
                     Reja tuzishdagi izoh / vazifa:
                   </span>
-                  <span className="text-xs text-amber-950 font-semibold">{planItem.planNote}</span>
+                  <span className="text-sm sm:text-xs text-amber-950 font-semibold leading-snug">{planItem.planNote}</span>
                 </div>
               </div>
             )}
 
             {/* Rejadagi undirish summasi haqida eslatma */}
             {planItem.plannedAmount !== undefined && planItem.plannedAmount > 0 && (
-              <div className="p-3.5 rounded-2xl bg-emerald-50/90 border border-emerald-200 flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2">
-                  <Coins className="w-4 h-4 text-emerald-700 shrink-0" />
+              <div className="p-4 sm:p-3.5 rounded-2xl bg-emerald-50/90 border border-emerald-200 flex items-center justify-between gap-2.5 flex-wrap">
+                <div className="flex items-center gap-2.5">
+                  <Coins className="w-5 h-5 sm:w-4 sm:h-4 text-emerald-700 shrink-0" />
                   <div>
-                    <span className="text-[10px] font-bold text-emerald-900 uppercase tracking-wide block">
+                    <span className="text-xs sm:text-[10px] font-bold text-emerald-900 uppercase tracking-wide block">
                       Rejadagi qarz undirish summasi:
                     </span>
-                    <span className="text-xs sm:text-sm font-extrabold font-mono text-emerald-950">
+                    <span className="text-base sm:text-sm font-extrabold font-mono text-emerald-950">
                       {formatMoney(planItem.plannedAmount)}
                     </span>
                   </div>
@@ -3091,6 +3003,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                     type="button"
                     onClick={() => {
                       setHasPayment(true);
+                      setIsSection2Open(true);
                       syncConfirmationWithBlocks(true, hasProducts, hasReturns);
                       const firstMethod = selectedPaymentMethods[0] || 'naqd';
                       const amt = planItem.plannedAmount || 0;
@@ -3105,7 +3018,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                         }));
                       }
                     }}
-                    className="px-2.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold transition cursor-pointer shadow-2xs"
+                    className="px-3.5 py-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm sm:text-[11px] font-bold transition cursor-pointer shadow-2xs min-h-[42px] sm:min-h-0"
                   >
                     2-bo'limga to'lov sifatida qo'yish
                   </button>
@@ -3114,103 +3027,136 @@ export const ExecutePlanModal: React.FC<Props> = ({
             )}
 
             {/* SECTION 1: Qilingan Amal (Tanlangan amalni bajardi qilish yoki qo'shimcha amal qo'shish) */}
-            <div className="space-y-2.5 p-3.5 rounded-2xl bg-rose-50/40 border border-rose-100">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <label className="block text-xs font-bold text-neutral-800 uppercase tracking-wide">
+            <div className="p-4 sm:p-3.5 rounded-2xl bg-rose-50/40 border border-rose-200 sm:border-rose-100">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setIsSection1Open((prev) => !prev)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsSection1Open((prev) => !prev);
+                  }
+                }}
+                className="flex items-center justify-between gap-2 cursor-pointer select-none"
+              >
+                <span className="text-sm sm:text-xs font-extrabold text-neutral-900 uppercase tracking-wide">
                   1. Qilingan amal turi <span className="text-rose-600">*</span>
-                </label>
-                {!isClosed && (
-                  <button
-                    type="button"
-                    onClick={() => setShowExtraActionSelector((prev) => !prev)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold transition cursor-pointer shadow-2xs"
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-xs sm:text-[10px] font-bold border ${
+                      isActionConfirmed
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        : 'bg-amber-100 text-amber-800 border-amber-200'
+                    }`}
                   >
-                    <Plus className="w-3 h-3" />
-                    <span>
-                      {showExtraActionSelector ? "Qo'shimcha amallarni yashirish" : "Qo'shimcha amal qo'shish"}
-                    </span>
-                  </button>
-                )}
-              </div>
-
-              <div className="p-3 rounded-xl bg-white border border-rose-200 flex items-center justify-between gap-2 flex-wrap">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[10px] font-bold text-neutral-500 uppercase">
-                      Reja tuzishda tanlangan amal:
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        isActionConfirmed
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                          : 'bg-amber-100 text-amber-800 border border-amber-200'
-                      }`}
-                    >
-                      {isActionConfirmed ? 'Holati: Bajarildi' : 'Holati: Bajarilmadi'}
-                    </span>
-                  </div>
-                  <span className="text-xs sm:text-sm font-bold text-neutral-900 mt-0.5 block">
-                    {ACTION_OPTIONS.find((o) => o.id === (planItem.plannedAction || actionDone))?.label ||
-                      planItem.plannedAction ||
-                      actionDone}
+                    {isActionConfirmed ? 'Bajarildi' : 'Bajarilmadi'}
                   </span>
-                  {isAnyBlock234Checked && (
-                    <span className="text-[10px] font-semibold text-emerald-700 mt-0.5 block">
-                      2, 3 yoki 4-blok belgilangani uchun avtomatik &quot;Bajarildi&quot; holatida (belgi olinsa &quot;Bajarilmadi&quot;ga qaytadi)
-                    </span>
+                  {isSection1Open ? (
+                    <ChevronUp className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                  ) : (
+                    <ChevronDown className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
                   )}
                 </div>
-                <button
-                  type="button"
-                  disabled={isClosed}
-                  onClick={() => {
-                    if (planItem.plannedAction) {
-                      setActionDone(planItem.plannedAction);
-                    }
-                    // Agar 2, 3 yoki 4-bloklardan biri belgilangan bo'lsa, avtomatik Bajarildi holatida qoladi
-                    if (isAnyBlock234Checked) {
-                      setIsPlannedActionConfirmed(true);
-                    } else {
-                      setIsPlannedActionConfirmed((prev) => !prev);
-                    }
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
-                    isActionConfirmed
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'bg-amber-500 hover:bg-emerald-600 text-white shadow-xs'
-                  }`}
-                >
-                  <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>
-                    {isActionConfirmed ? 'Bajarildi (Belgilandi)' : 'Bajarildi deb belgilash'}
-                  </span>
-                </button>
               </div>
 
-              {showExtraActionSelector && (
-                <div className="space-y-1.5 pt-1">
-                  <span className="text-[11px] font-semibold text-neutral-600 block">
-                    Yoki boshqa / qo&apos;shimcha amal turini tanlang:
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {ACTION_OPTIONS.map((opt) => (
+              {isSection1Open && (
+                <div className="space-y-3 sm:space-y-2.5 pt-3 mt-3 border-t border-rose-200/70 animate-in fade-in duration-100">
+                  {!isClosed && (
+                    <div className="flex justify-end">
                       <button
-                        key={opt.id}
                         type="button"
-                        disabled={isClosed}
-                        onClick={() => {
-                          setActionDone(opt.id);
-                        }}
-                        className={`p-3 rounded-xl border text-xs font-semibold text-center transition min-h-[44px] cursor-pointer ${
-                          actionDone === opt.id
-                            ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
-                            : 'bg-white border-neutral-200 text-neutral-700 hover:border-rose-300 hover:bg-rose-50/40'
-                        }`}
+                        onClick={() => setShowExtraActionSelector((prev) => !prev)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-xl sm:rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs sm:text-[11px] font-bold transition cursor-pointer shadow-2xs min-h-[38px] sm:min-h-0"
                       >
-                        {opt.label}
+                        <Plus className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                        <span>
+                          {showExtraActionSelector ? "Qo'shimcha amallarni yashirish" : "Qo'shimcha amal qo'shish"}
+                        </span>
                       </button>
-                    ))}
+                    </div>
+                  )}
+
+                  <div className="p-3.5 sm:p-3 rounded-xl bg-white border border-rose-200 flex items-center justify-between gap-3 flex-wrap">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs sm:text-[10px] font-bold text-neutral-500 uppercase">
+                          Reja tuzishda tanlangan amal:
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-xs sm:text-[10px] font-bold ${
+                            isActionConfirmed
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : 'bg-amber-100 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {isActionConfirmed ? 'Holati: Bajarildi' : 'Holati: Bajarilmadi'}
+                        </span>
+                      </div>
+                      <span className="text-base sm:text-sm font-extrabold text-neutral-900 mt-1 sm:mt-0.5 block">
+                        {ACTION_OPTIONS.find((o) => o.id === (planItem.plannedAction || actionDone))?.label ||
+                          planItem.plannedAction ||
+                          actionDone}
+                      </span>
+                      {isAnyBlock234Checked && (
+                        <span className="text-xs sm:text-[10px] font-semibold text-emerald-700 mt-1 block">
+                          2, 3 yoki 4-blok belgilangani uchun avtomatik &quot;Bajarildi&quot; holatida (belgi olinsa &quot;Bajarilmadi&quot;ga qaytadi)
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isClosed}
+                      onClick={() => {
+                        if (planItem.plannedAction) {
+                          setActionDone(planItem.plannedAction);
+                        }
+                        if (isAnyBlock234Checked) {
+                          setIsPlannedActionConfirmed(true);
+                        } else {
+                          setIsPlannedActionConfirmed((prev) => !prev);
+                        }
+                      }}
+                      className={`w-full sm:w-auto px-4 py-2.5 sm:px-3 sm:py-1.5 rounded-xl text-sm sm:text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer min-h-[46px] sm:min-h-0 ${
+                        isActionConfirmed
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'bg-amber-500 hover:bg-emerald-600 text-white shadow-xs'
+                      }`}
+                    >
+                      <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 stroke-[2.5]" />
+                      <span>
+                        {isActionConfirmed ? 'Bajarildi (Belgilandi)' : 'Bajarildi deb belgilash'}
+                      </span>
+                    </button>
                   </div>
+
+                  {showExtraActionSelector && (
+                    <div className="space-y-2 sm:space-y-1.5 pt-1">
+                      <span className="text-xs sm:text-[11px] font-semibold text-neutral-600 block">
+                        Yoki boshqa / qo&apos;shimcha amal turini tanlang:
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {ACTION_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={isClosed}
+                            onClick={() => {
+                              setActionDone(opt.id);
+                            }}
+                            className={`p-3.5 sm:p-3 rounded-xl border text-sm sm:text-xs font-bold sm:font-semibold text-center transition min-h-[48px] sm:min-h-[44px] cursor-pointer ${
+                              actionDone === opt.id
+                                ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
+                                : 'bg-white border-neutral-300 sm:border-neutral-200 text-neutral-800 hover:border-rose-300 hover:bg-rose-50/40'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -3218,49 +3164,53 @@ export const ExecutePlanModal: React.FC<Props> = ({
             {/* ========================================================= */}
             {/* SECTION 2: MOLIYAVIY AMALIYOT (USD + AVTOMATIK KONVERTATSIYA) */}
             {/* ========================================================= */}
-            <div className="space-y-3 pt-3 border-t border-rose-100">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex items-center gap-2">
-                  <CreditCard className="w-4 h-4 text-rose-700" />
-                  <label
-                    htmlFor="hasPaymentCheck"
-                    className="text-xs font-bold text-neutral-800 uppercase tracking-wide cursor-pointer"
-                  >
+            <div className="space-y-3.5 sm:space-y-3 pt-4 sm:pt-3 border-t border-rose-200 sm:border-rose-100">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setIsSection2Open((prev) => !prev)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsSection2Open((prev) => !prev);
+                  }
+                }}
+                className="flex items-center justify-between flex-wrap gap-2 cursor-pointer select-none py-1 rounded-xl hover:bg-rose-50/40 transition"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <CreditCard className="w-5 h-5 sm:w-4 sm:h-4 text-rose-700 shrink-0" />
+                  <span className="text-sm sm:text-xs font-extrabold text-neutral-900 uppercase tracking-wide">
                     {isEditingFinancialAction
                       ? "2. Moliyaviy amaliyotni (to'lovni) tahrirlash"
                       : "2. Moliyaviy amaliyot (To'lov qabul qilindimi?)"}
-                  </label>
+                  </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  {(hasPayment && totalPaymentUsd > 0) || hasExistingFinancialAction ? (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs sm:text-[10px] font-bold font-mono">
+                      +{formatMoney(hasPayment ? totalPaymentUsd : existingFinancialData.totalFinancialAmount)}
+                    </span>
+                  ) : null}
                   {hasExistingFinancialAction && !isEditingFinancialAction && (
                     <button
                       type="button"
-                      onClick={() => loadFinancialActionIntoForm(existingFinancialData)}
-                      className="px-3 py-1 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                    >
-                      <Edit3 className="w-3 h-3" />
-                      <span>Moliyaviy amaliyotga o&apos;zgartirish kiritish</span>
-                    </button>
-                  )}
-                  {!hasExistingFinancialAction && !hasPayment && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEditingFinancialAction(true);
-                        setHasPayment(true);
-                        setIsPlannedActionConfirmed(true);
-                        syncConfirmationWithBlocks(true, hasProducts, hasReturns);
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsSection2Open(true);
+                        loadFinancialActionIntoForm(existingFinancialData);
                       }}
-                      className="px-3 py-1 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                      className="px-3.5 py-2 sm:px-3 sm:py-1 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-[11px] font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs min-h-[40px] sm:min-h-0"
                     >
-                      <Plus className="w-3 h-3" />
-                      <span>Moliyaviy amaliyot (to&apos;lov) qo&apos;shish</span>
+                      <Edit3 className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                      <span>Tahrirlash</span>
                     </button>
                   )}
                   {hasExistingFinancialAction && (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsSection2Open(true);
                         setConfirmDeleteAction({
                           title: "Rostanmi? To'lovni olib tashlash",
                           description: `Ushbu rejadagi ${formatMoney(existingFinancialData.totalFinancialAmount)} to'lovni olib tashlamoqchimisiz?`,
@@ -3284,38 +3234,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                             setExtraDirectUsdAmount('');
                             syncConfirmationWithBlocks(false, hasProducts, hasReturns);
                           },
-                        })
-                      }
-                      className="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 text-[11px] font-bold transition cursor-pointer flex items-center gap-1"
+                        });
+                      }}
+                      className="px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-xl sm:rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 text-xs sm:text-[11px] font-bold transition cursor-pointer flex items-center gap-1 min-h-[40px] sm:min-h-0"
                       title="Moliyaviy amaliyotni butunlay olib tashlash va mijoz balansini oldingi holatiga qaytarish"
                     >
-                      <Trash2 className="w-3 h-3" />
-                      <span>To&apos;lovni olib tashlash</span>
-                    </button>
-                  )}
-                  {isEditingFinancialAction && isClosed && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEditingFinancialAction(false);
-                        setHasPayment(false);
-                        setMethodAmountsUsd({
-                          naqd: '',
-                          bank_otkazma: '',
-                          karta_otkazma: '',
-                          qr_otkazma: '',
-                        });
-                        setMethodAmountsUzs({
-                          naqd: '',
-                          bank_otkazma: '',
-                          karta_otkazma: '',
-                          qr_otkazma: '',
-                        });
-                        syncConfirmationWithBlocks(false, hasProducts, hasReturns);
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-neutral-100 text-neutral-700 border border-neutral-300 text-[11px] font-bold transition cursor-pointer"
-                    >
-                      Tahrirlashni bekor qilish ✕
+                      <Trash2 className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                      <span>Olib tashlash</span>
                     </button>
                   )}
                   <input
@@ -3323,9 +3248,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                     id="hasPaymentCheck"
                     disabled={isFinancialSectionLocked}
                     checked={hasPayment}
+                    onClick={(e) => e.stopPropagation()}
                     onChange={(e) => {
                       const checked = e.target.checked;
                       setHasPayment(checked);
+                      if (checked) {
+                        setIsSection2Open(true);
+                      }
                       if (checked && hasExistingFinancialAction) {
                         loadFinancialActionIntoForm(existingFinancialData);
                       } else if (!checked && hasExistingFinancialAction) {
@@ -3349,97 +3278,143 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       }
                       syncConfirmationWithBlocks(checked, hasProducts, hasReturns);
                     }}
-                    className="w-4 h-4 text-rose-600 rounded cursor-pointer"
+                    className="w-6 h-6 sm:w-4 sm:h-4 text-rose-600 rounded cursor-pointer shrink-0"
                   />
+                  {isSection2Open ? (
+                    <ChevronUp className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                  ) : (
+                    <ChevronDown className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                  )}
                 </div>
               </div>
 
-              {hasExistingFinancialAction && (!hasPayment || totalPaymentUsd <= 0) && isEditingFinancialAction && (
-                <div className="p-3 rounded-2xl bg-rose-50 border border-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="text-xs text-rose-950">
-                    <span className="font-bold block">
-                      Moliyaviy amaliyot ({formatMoney(existingFinancialData.totalFinancialAmount)}) olib tashlanmoqda!
-                    </span>
-                    <span className="text-[11px] text-rose-800">
-                      Saqlash tugmasi bosilganda ushbu to&apos;lov bazadan o&apos;chiriladi va mijozning qarzdorlik/avans holati to&apos;lovdan oldingi holatiga qaytadi.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => loadFinancialActionIntoForm(existingFinancialData)}
-                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-bold transition cursor-pointer shrink-0"
-                  >
-                    To&apos;lovni qayta tiklash
-                  </button>
-                </div>
-              )}
-
-              {hasExistingFinancialAction && !hasPayment && !isEditingFinancialAction && (
-                <div className="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="text-xs text-emerald-950">
-                    <span className="font-bold block">
-                      Ushbu rejada qabul qilingan moliyaviy amaliyot (to&apos;lov) mavjud:
-                    </span>
-                    <span className="text-[11px] text-emerald-800 font-mono font-bold">
-                      +{formatMoney(existingFinancialData.totalFinancialAmount)} (
-                      {existingFinancialData.financialAction?.methodLabel || "To'lov"})
-                      {existingFinancialData.financialAction?.note
-                        ? ` — ${existingFinancialData.financialAction.note}`
-                        : ''}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => loadFinancialActionIntoForm(existingFinancialData)}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>To&apos;lovni tahrirlash</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {hasPayment && (
-                <div className="p-4 rounded-2xl bg-rose-50/50 border border-rose-200/80 space-y-3.5 animate-in fade-in duration-100">
-                  {isEditingFinancialAction && existingFinancialData.financialAction && (
-                    <div className="p-2.5 rounded-xl bg-emerald-100/80 border border-emerald-300 text-xs text-emerald-950 flex items-center justify-between flex-wrap gap-2">
-                      <div>
-                        <span className="font-bold">Tahrirlanayotgan joriy to&apos;lov: </span>
-                        <span className="font-mono font-extrabold">
-                          {formatMoney(existingFinancialData.totalFinancialAmount)} (
-                          {existingFinancialData.financialAction.methodLabel})
-                        </span>
-                      </div>
-                      <span className="text-[11px] font-semibold text-emerald-800">
-                        Yangi summani kiriting yoki o&apos;chirib saqlang — mijoz balansi avtomatik qayta hisoblanadi
+              {isSection2Open && (
+                <div className="space-y-3.5 sm:space-y-3 animate-in fade-in duration-100">
+                  {!hasExistingFinancialAction && !hasPayment && !isFinancialSectionLocked && (
+                    <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between flex-wrap gap-2">
+                      <span className="text-sm sm:text-xs font-semibold text-emerald-950">
+                        Mijozdan to&apos;lov qabul qilingan bo&apos;lsa, kiriting:
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEditingFinancialAction(true);
+                          setHasPayment(true);
+                          setIsPlannedActionConfirmed(true);
+                          syncConfirmationWithBlocks(true, hasProducts, hasReturns);
+                        }}
+                        className="px-4 py-2.5 sm:px-3 sm:py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm sm:text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs min-h-[44px] sm:min-h-0"
+                      >
+                        <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                        <span>Moliyaviy amaliyot (to&apos;lov) qo&apos;shish</span>
+                      </button>
                     </div>
                   )}
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div>
-                      <span className="text-[11px] font-bold text-rose-900 block">
-                        To'lov turlari va summalar (bir yoki bir nechta to'lov usulini tanlang)
-                      </span>
-                      <span className="text-[10px] text-neutral-500">
-                        Masalan: QR to'lovga 100,000 so'm va Naqd pulga 300,000 so'm kiritilsa, umumiy 400,000 so'm (USDda) hisoblanadi
-                      </span>
+
+                  {isEditingFinancialAction && isClosed && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEditingFinancialAction(false);
+                          setHasPayment(false);
+                          setMethodAmountsUsd({
+                            naqd: '',
+                            bank_otkazma: '',
+                            karta_otkazma: '',
+                            qr_otkazma: '',
+                          });
+                          setMethodAmountsUzs({
+                            naqd: '',
+                            bank_otkazma: '',
+                            karta_otkazma: '',
+                            qr_otkazma: '',
+                          });
+                          syncConfirmationWithBlocks(false, hasProducts, hasReturns);
+                        }}
+                        className="px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-xl sm:rounded-lg bg-white hover:bg-neutral-100 text-neutral-700 border border-neutral-300 text-xs sm:text-[11px] font-bold transition cursor-pointer min-h-[40px] sm:min-h-0"
+                      >
+                        Tahrirlashni bekor qilish ✕
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleOpenNakladnoy}
-                      className="flex items-center gap-1 text-xs font-bold text-neutral-800 bg-white px-2.5 py-1.5 rounded-lg border border-neutral-300 hover:bg-neutral-100 cursor-pointer shadow-2xs"
-                    >
-                      <Printer className="w-3.5 h-3.5 text-neutral-700" />
-                      <span>Print / Yuk xati (PDF)</span>
-                    </button>
-                  </div>
+                  )}
+
+                  {hasExistingFinancialAction && (!hasPayment || totalPaymentUsd <= 0) && isEditingFinancialAction && (
+                    <div className="p-3 rounded-2xl bg-rose-50 border border-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="text-xs text-rose-950">
+                        <span className="font-bold block">
+                          Moliyaviy amaliyot ({formatMoney(existingFinancialData.totalFinancialAmount)}) olib tashlanmoqda!
+                        </span>
+                        <span className="text-[11px] text-rose-800">
+                          Saqlash tugmasi bosilganda ushbu to&apos;lov bazadan o&apos;chiriladi va mijozning qarzdorlik/avans holati to&apos;lovdan oldingi holatiga qaytadi.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => loadFinancialActionIntoForm(existingFinancialData)}
+                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-bold transition cursor-pointer shrink-0"
+                      >
+                        To&apos;lovni qayta tiklash
+                      </button>
+                    </div>
+                  )}
+
+                  {hasExistingFinancialAction && !hasPayment && !isEditingFinancialAction && (
+                    <div className="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="text-xs text-emerald-950">
+                        <span className="font-bold block">
+                          Ushbu rejada qabul qilingan moliyaviy amaliyot (to&apos;lov) mavjud:
+                        </span>
+                        <span className="text-[11px] text-emerald-800 font-mono font-bold">
+                          +{formatMoney(existingFinancialData.totalFinancialAmount)} (
+                          {existingFinancialData.financialAction?.methodLabel || "To'lov"})
+                          {existingFinancialData.financialAction?.note
+                            ? ` — ${existingFinancialData.financialAction.note}`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => loadFinancialActionIntoForm(existingFinancialData)}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>To&apos;lovni tahrirlash</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {hasPayment && (
+                    <div className="p-4 rounded-2xl bg-rose-50/50 border border-rose-200/80 space-y-3.5 animate-in fade-in duration-100">
+                      {isEditingFinancialAction && existingFinancialData.financialAction && (
+                        <div className="p-2.5 rounded-xl bg-emerald-100/80 border border-emerald-300 text-xs text-emerald-950 flex items-center justify-between flex-wrap gap-2">
+                          <div>
+                            <span className="font-bold">Tahrirlanayotgan joriy to&apos;lov: </span>
+                            <span className="font-mono font-extrabold">
+                              {formatMoney(existingFinancialData.totalFinancialAmount)} (
+                              {existingFinancialData.financialAction.methodLabel})
+                            </span>
+                          </div>
+                          <span className="text-[11px] font-semibold text-emerald-800">
+                            Yangi summani kiriting yoki o&apos;chirib saqlang — mijoz balansi avtomatik qayta hisoblanadi
+                          </span>
+                        </div>
+                      )}
+                      <div>
+                        <span className="text-xs sm:text-[11px] font-bold text-rose-900 block">
+                          To'lov turlari va summalar (bir yoki bir nechta to'lov usulini tanlang)
+                        </span>
+                        <span className="text-xs sm:text-[10px] text-neutral-600">
+                          Masalan: QR to'lovga 100,000 so'm va Naqd pulga 300,000 so'm kiritilsa, umumiy 400,000 so'm (USDda) hisoblanadi
+                        </span>
+                      </div>
 
                   {/* To'lov usuli tanlash (Bir nechta tanlash mumkin): Naqd pul, Bank, Karta, QR */}
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between flex-wrap gap-2">
-                      <label className="block text-[11px] font-semibold text-neutral-700">
+                      <label className="block text-xs sm:text-[11px] font-semibold text-neutral-700">
                         To'lov turlarini tanlang (bir nechtasini bosib faollashtirish mumkin):
                       </label>
                     </div>
@@ -3453,14 +3428,14 @@ export const ExecutePlanModal: React.FC<Props> = ({
                             type="button"
                             disabled={isFinancialSectionLocked}
                             onClick={() => handleTogglePaymentMethod(m.id)}
-                            className={`px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                            className={`px-3 py-2.5 sm:py-2 rounded-xl text-sm sm:text-xs font-bold border transition cursor-pointer flex items-center justify-center gap-2 min-h-[46px] sm:min-h-0 ${
                               isSelected
                                 ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
-                                : 'bg-white text-neutral-700 border-neutral-200 hover:bg-rose-50/50'
+                                : 'bg-white text-neutral-800 border-neutral-300 sm:border-neutral-200 hover:bg-rose-50/50'
                             }`}
                           >
                             <span
-                              className={`w-3.5 h-3.5 rounded flex items-center justify-center border text-[10px] ${
+                              className={`w-4 h-4 sm:w-3.5 sm:h-3.5 rounded flex items-center justify-center border text-xs sm:text-[10px] ${
                                 isSelected
                                   ? 'bg-white text-rose-700 border-white font-black'
                                   : 'border-neutral-300 bg-neutral-50 text-transparent'
@@ -3476,16 +3451,16 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
                     {/* So'mda (UZS) kurs kiritib dollarga ($) o'tkazish opsiyasi (Tanlanmasa avtomatik dollarda kiritiladi) */}
                     <div
-                      className={`p-3 rounded-xl border transition-all ${
+                      className={`p-3.5 sm:p-3 rounded-xl border transition-all ${
                         isPaymentUzsMode
                           ? 'bg-amber-50/90 border-amber-300 shadow-2xs'
-                          : 'bg-white border-neutral-200'
+                          : 'bg-white border-neutral-300 sm:border-neutral-200'
                       }`}
                     >
-                      <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex items-center justify-between flex-wrap gap-2.5">
                         <label
                           htmlFor="isPaymentUzsModeCheck"
-                          className="flex items-center gap-2.5 cursor-pointer select-none"
+                          className="flex items-center gap-3 sm:gap-2.5 cursor-pointer select-none"
                         >
                           <input
                             id="isPaymentUzsModeCheck"
@@ -3517,14 +3492,14 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                 });
                               }
                             }}
-                            className="w-4 h-4 text-amber-600 rounded border-neutral-300 cursor-pointer"
+                            className="w-6 h-6 sm:w-4 sm:h-4 text-amber-600 rounded border-neutral-300 cursor-pointer shrink-0"
                           />
                           <div>
-                            <span className="text-xs font-extrabold text-neutral-900 flex items-center gap-1.5">
-                              <Calculator className="w-3.5 h-3.5 text-amber-700" />
+                            <span className="text-sm sm:text-xs font-extrabold text-neutral-900 flex items-center gap-1.5">
+                              <Calculator className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-amber-700 shrink-0" />
                               <span>To'lov so'mda (UZS) bo'lsa, kursni kiritib dollarga ($) o'tkazish</span>
                             </span>
-                            <span className="block text-[10px] text-neutral-500">
+                            <span className="block text-xs sm:text-[10px] text-neutral-600 mt-0.5">
                               {isPaymentUzsMode
                                 ? "So'mda summa va kursni kiriting — tizim avtomatik dollarga ($) o'giradi"
                                 : "Tanlanmagan: to'lov avtomatik ravishda to'g'ridan-to'g'ri dollarda ($) kiritiladi"}
@@ -3533,8 +3508,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
                         </label>
 
                         {isPaymentUzsMode && (
-                          <div className="flex items-center gap-1.5 bg-white border border-amber-300 px-2.5 py-1 rounded-xl shadow-2xs">
-                            <span className="text-[11px] font-extrabold text-amber-900">1$ kursi (so'm):</span>
+                          <div className="flex items-center gap-2 bg-white border border-amber-300 px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-xl shadow-2xs w-full sm:w-auto justify-between">
+                            <span className="text-xs sm:text-[11px] font-extrabold text-amber-900">1$ kursi (so'm):</span>
                             <input
                               type="number"
                               disabled={isFinancialSectionLocked}
@@ -3542,7 +3517,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                               step="any"
                               value={splitExchangeRate}
                               onChange={(e) => handleExchangeRateChange(e.target.value)}
-                              className="w-24 px-2 py-0.5 rounded-lg border border-amber-300 bg-amber-50/40 focus:bg-white font-mono font-bold text-xs text-neutral-900 outline-none focus:border-amber-600"
+                              className="w-28 sm:w-24 px-2.5 py-1 sm:px-2 sm:py-0.5 rounded-lg border border-amber-300 bg-amber-50/40 focus:bg-white font-mono font-bold text-base sm:text-xs text-neutral-900 outline-none focus:border-amber-600 min-h-[40px] sm:min-h-0"
                             />
                           </div>
                         )}
@@ -3551,7 +3526,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                   </div>
 
                   {/* Har bir tanlangan to'lov turi uchun alohida kiritish qatorlari */}
-                  <div className="space-y-2.5">
+                  <div className="space-y-3 sm:space-y-2.5">
                     {selectedPaymentMethods.map((methodId, idx) => {
                       const methodMeta = FINANCIAL_PAYMENT_METHODS.find((m) => m.id === methodId);
                       const uzsVal = methodAmountsUzs[methodId];
@@ -3559,11 +3534,11 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       return (
                         <div
                           key={methodId}
-                          className="p-3 rounded-xl bg-white border border-rose-200/90 shadow-2xs space-y-2"
+                          className="p-3.5 sm:p-3 rounded-xl bg-white border border-rose-200/90 shadow-2xs space-y-2.5 sm:space-y-2"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-extrabold text-rose-900 flex items-center gap-1.5">
-                              <span className="w-5 h-5 rounded-md bg-rose-100 text-rose-800 flex items-center justify-center text-[11px] font-mono">
+                            <span className="text-sm sm:text-xs font-extrabold text-rose-900 flex items-center gap-2">
+                              <span className="w-6 h-6 sm:w-5 sm:h-5 rounded-md bg-rose-100 text-rose-800 flex items-center justify-center text-xs sm:text-[11px] font-mono">
                                 {idx + 1}
                               </span>
                               <span>{methodMeta?.label || "To'lov"}</span>
@@ -3572,7 +3547,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => handleTogglePaymentMethod(methodId)}
-                                className="text-[11px] font-semibold text-neutral-400 hover:text-rose-600 px-1.5 py-0.5 rounded cursor-pointer"
+                                className="text-xs sm:text-[11px] font-semibold text-neutral-500 hover:text-rose-600 px-2 py-1 rounded cursor-pointer"
                                 title="Ushbu to'lov turini olib tashlash"
                               >
                                 Olib tashlash ✕
@@ -3581,9 +3556,9 @@ export const ExecutePlanModal: React.FC<Props> = ({
                           </div>
 
                           {isPaymentUzsMode ? (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-2.5">
                               <div>
-                                <label className="block text-[10px] font-bold text-amber-900 mb-1">
+                                <label className="block text-xs sm:text-[10px] font-bold text-amber-900 mb-1">
                                   {methodMeta?.label} — So'mda (UZS) kiritish <span className="text-rose-600">*</span>
                                 </label>
                                 <input
@@ -3594,10 +3569,10 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                   placeholder="Masalan: 1280000"
                                   value={uzsVal}
                                   onChange={(e) => handleMethodUzsChange(methodId, e.target.value)}
-                                  className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-amber-50/40 focus:bg-white font-mono font-bold text-xs sm:text-sm text-neutral-900 outline-none focus:border-amber-600"
+                                  className="w-full px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-xl border border-amber-300 bg-amber-50/40 focus:bg-white font-mono font-bold text-base sm:text-sm text-neutral-900 outline-none focus:border-amber-600 min-h-[48px] sm:min-h-[38px]"
                                 />
                                 {typeof uzsVal === 'number' && uzsVal > 0 && (
-                                  <div className="text-[10px] font-mono text-amber-800 mt-0.5">
+                                  <div className="text-xs sm:text-[10px] font-mono text-amber-800 mt-1">
                                     {new Intl.NumberFormat('uz-UZ').format(uzsVal)} so'm (kurs: 1$ ={' '}
                                     {new Intl.NumberFormat('uz-UZ').format(numExchangeRate)} so'm)
                                   </div>
@@ -3605,7 +3580,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                               </div>
 
                               <div>
-                                <label className="block text-[10px] font-bold text-emerald-900 mb-1">
+                                <label className="block text-xs sm:text-[10px] font-bold text-emerald-900 mb-1">
                                   {methodMeta?.label} — Dollarda ($) hisoblangan summa <span className="text-rose-600">*</span>
                                 </label>
                                 <input
@@ -3623,10 +3598,10 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                   placeholder="Avtomatik ($)"
                                   value={usdVal}
                                   onChange={(e) => handleMethodUsdChange(methodId, e.target.value)}
-                                  className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50/30 focus:bg-white font-mono font-bold text-xs sm:text-sm text-neutral-900 outline-none focus:border-emerald-600"
+                                  className="w-full px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-xl border border-emerald-300 bg-emerald-50/30 focus:bg-white font-mono font-bold text-base sm:text-sm text-neutral-900 outline-none focus:border-emerald-600 min-h-[48px] sm:min-h-[38px]"
                                 />
                                 {typeof usdVal === 'number' && usdVal > 0 && (
-                                  <div className="text-[10px] font-mono text-emerald-800 mt-0.5">
+                                  <div className="text-xs sm:text-[10px] font-mono text-emerald-800 mt-1">
                                     Hisobda (USD): {formatMoney(usdVal)}
                                   </div>
                                 )}
@@ -3634,7 +3609,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                             </div>
                           ) : (
                             <div>
-                              <label className="block text-[10px] font-bold text-emerald-900 mb-1">
+                              <label className="block text-xs sm:text-[10px] font-bold text-emerald-900 mb-1">
                                 {methodMeta?.label} — Dollarda (USD $) summa <span className="text-rose-600">*</span>
                               </label>
                               <input
@@ -3652,10 +3627,10 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                 placeholder="Masalan: 100"
                                 value={usdVal}
                                 onChange={(e) => handleMethodUsdChange(methodId, e.target.value)}
-                                className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50/30 focus:bg-white font-mono font-bold text-xs sm:text-sm text-neutral-900 outline-none focus:border-emerald-600"
+                                className="w-full px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-xl border border-emerald-300 bg-emerald-50/30 focus:bg-white font-mono font-bold text-base sm:text-sm text-neutral-900 outline-none focus:border-emerald-600 min-h-[48px] sm:min-h-[38px]"
                               />
                               {typeof usdVal === 'number' && usdVal > 0 && (
-                                <div className="text-[10px] font-mono text-emerald-800 mt-0.5">
+                                <div className="text-xs sm:text-[10px] font-mono text-emerald-800 mt-1">
                                   Hisobda (USD): {formatMoney(usdVal)}
                                 </div>
                               )}
@@ -3817,7 +3792,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
                   {/* To'lov bo'yicha izoh */}
                   <div>
-                    <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                    <label className="block text-xs sm:text-[11px] font-semibold text-neutral-700 mb-1">
                       To'lov bo'yicha qo'shimcha izoh
                     </label>
                     <input
@@ -3826,59 +3801,69 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       placeholder="Chek raqami yoki qo'shimcha eslatma"
                       value={paymentNote}
                       onChange={(e) => setPaymentNote(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs text-neutral-900 outline-none focus:border-rose-500"
+                      className="w-full px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-xl border border-neutral-300 sm:border-neutral-200 bg-white text-base sm:text-xs text-neutral-900 outline-none focus:border-rose-500 min-h-[46px] sm:min-h-0"
                     />
                   </div>
+                </div>
+                  )}
                 </div>
               )}
             </div>
 
             {/* ========================================================= */}
-            {/* SECTION 3: YANGI MAHSULOT TOPSHIRILDIMI? (CHEGIRMA + KONVERTATSIYA + NAKLADNOY) */}
+            {/* SECTION 3: YANGI MAHSULOT TOPSHIRILDIMI? (CHEGIRMA + KONVERTATSIYA) */}
             {/* ========================================================= */}
-            <div className="space-y-3 pt-3 border-t border-rose-100">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex items-center gap-2">
-                  <Package className="w-4 h-4 text-rose-700" />
-                  <label
-                    htmlFor="hasProductsCheck"
-                    className="text-xs font-bold text-neutral-800 uppercase tracking-wide cursor-pointer"
-                  >
+            <div className="space-y-3.5 sm:space-y-3 pt-4 sm:pt-3 border-t border-rose-200 sm:border-rose-100">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setIsSection3Open((prev) => !prev)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsSection3Open((prev) => !prev);
+                  }
+                }}
+                className="flex items-center justify-between flex-wrap gap-2 cursor-pointer select-none py-1 rounded-xl hover:bg-rose-50/40 transition"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Package className="w-5 h-5 sm:w-4 sm:h-4 text-rose-700 shrink-0" />
+                  <span className="text-sm sm:text-xs font-extrabold text-neutral-900 uppercase tracking-wide">
                     {isEditingSoldProducts
                       ? "3. Sotilgan mahsulotlar va to'lov turini tahrirlash"
                       : '3. Yangi mahsulot topshirildimi?'}
-                  </label>
+                  </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  {hasProducts && products.some((p) => p.name.trim()) ? (
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs sm:text-[10px] font-bold font-mono">
+                      {products.filter((p) => p.name.trim()).length} ta tovar
+                    </span>
+                  ) : hasExistingSoldProducts ? (
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs sm:text-[10px] font-bold font-mono">
+                      {existingSoldData.productsDelivered.length} ta tovar
+                    </span>
+                  ) : null}
                   {hasExistingSoldProducts && !isEditingSoldProducts && (
                     <button
                       type="button"
-                      onClick={() => loadSoldProductsIntoForm(existingSoldData)}
-                      className="px-3 py-1 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                    >
-                      <Edit3 className="w-3 h-3" />
-                      <span>Sotilgan mahsulotlarga o'zgartirish kiritish</span>
-                    </button>
-                  )}
-                  {isClosed && !hasExistingSoldProducts && !isEditingSoldProducts && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEditingSoldProducts(true);
-                        setHasProducts(true);
-                        setIsPlannedActionConfirmed(true);
-                        syncConfirmationWithBlocks(hasPayment, true, hasReturns);
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsSection3Open(true);
+                        loadSoldProductsIntoForm(existingSoldData);
                       }}
-                      className="px-3 py-1 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                      className="px-3.5 py-2 sm:px-3 sm:py-1 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs sm:text-[11px] font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs min-h-[40px] sm:min-h-0"
                     >
-                      <Plus className="w-3 h-3" />
-                      <span>Sotilgan mahsulot qo'shish</span>
+                      <Edit3 className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                      <span>Tahrirlash</span>
                     </button>
                   )}
                   {hasExistingSoldProducts && !isProductSectionLocked && (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsSection3Open(true);
                         setConfirmDeleteAction({
                           title: "Rostanmi? Mahsulotlarni olib tashlash",
                           description: `Sotilgan ${existingSoldData.productsDelivered.length} turdagi mahsulotni olib tashlamoqchimisiz?`,
@@ -3889,36 +3874,26 @@ export const ExecutePlanModal: React.FC<Props> = ({
                             setProducts([createEmptyProductRow()]);
                             syncConfirmationWithBlocks(hasPayment, false, hasReturns);
                           },
-                        })
-                      }
-                      className="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 text-[11px] font-bold transition cursor-pointer flex items-center gap-1"
+                        });
+                      }}
+                      className="px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-xl sm:rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 text-xs sm:text-[11px] font-bold transition cursor-pointer flex items-center gap-1 min-h-[40px] sm:min-h-0"
                       title="Sotilgan mahsulotlarni butunlay olib tashlash, omborga qaytarish va mijoz balansini oldingi holatiga qaytarish"
                     >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Mahsulotlarni olib tashlash</span>
-                    </button>
-                  )}
-                  {isEditingSoldProducts && isClosed && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEditingSoldProducts(false);
-                        setHasProducts(false);
-                        setProducts([createEmptyProductRow()]);
-                        syncConfirmationWithBlocks(hasPayment, false, hasReturns);
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-neutral-100 text-neutral-700 border border-neutral-300 text-[11px] font-bold transition cursor-pointer"
-                    >
-                      Tahrirlashni bekor qilish ✕
+                      <Trash2 className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                      <span>Olib tashlash</span>
                     </button>
                   )}
                   <input
                     type="checkbox"
                     id="hasProductsCheck"
                     checked={hasProducts}
+                    onClick={(e) => e.stopPropagation()}
                     onChange={(e) => {
                       const checked = e.target.checked;
                       setHasProducts(checked);
+                      if (checked) {
+                        setIsSection3Open(true);
+                      }
                       if (checked && hasExistingSoldProducts) {
                         loadSoldProductsIntoForm(existingSoldData);
                       } else if (checked && isClosed) {
@@ -3932,125 +3907,164 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       }
                       syncConfirmationWithBlocks(hasPayment, checked, hasReturns);
                     }}
-                    className="w-4 h-4 text-rose-600 rounded cursor-pointer"
+                    className="w-6 h-6 sm:w-4 sm:h-4 text-rose-600 rounded cursor-pointer shrink-0"
                   />
+                  {isSection3Open ? (
+                    <ChevronUp className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                  ) : (
+                    <ChevronDown className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                  )}
                 </div>
               </div>
 
-              {hasExistingSoldProducts &&
-                (!hasProducts || products.every((p) => !p.name.trim())) &&
-                isEditingSoldProducts && (
-                  <div className="p-3 rounded-2xl bg-rose-50 border border-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div className="text-xs text-rose-950">
-                      <span className="font-bold block">
-                        Sotilgan mahsulotlar ({existingSoldData.productsDelivered.length} turdagi tovar) olib tashlanmoqda!
+              {isSection3Open && (
+                <div className="space-y-3.5 sm:space-y-3 animate-in fade-in duration-100">
+                  {!hasProducts && !hasExistingSoldProducts && !isEditingSoldProducts && (
+                    <div className="p-3.5 rounded-2xl bg-indigo-50/60 border border-indigo-200 flex items-center justify-between flex-wrap gap-2">
+                      <span className="text-sm sm:text-xs font-semibold text-indigo-950">
+                        Mijozga yangi mahsulot topshirilgan bo&apos;lsa, kiriting:
                       </span>
-                      <span className="text-[11px] text-rose-800">
-                        Saqlash tugmasi bosilganda ushbu mahsulotlar ombor zaxirasiga qaytariladi va mijozning moliyaviy balansi mahsulot sotilishidan oldingi holatiga qaytadi.
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isClosed) {
+                            setIsEditingSoldProducts(true);
+                          }
+                          setHasProducts(true);
+                          setIsPlannedActionConfirmed(true);
+                          syncConfirmationWithBlocks(hasPayment, true, hasReturns);
+                        }}
+                        className="px-4 py-2.5 sm:px-3 sm:py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-sm sm:text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs min-h-[44px] sm:min-h-0"
+                      >
+                        <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                        <span>Mahsulot qo&apos;shishni boshlash</span>
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => loadSoldProductsIntoForm(existingSoldData)}
-                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-50 text-indigo-800 border border-indigo-300 text-xs font-bold transition cursor-pointer shrink-0"
-                    >
-                      Mahsulotlarni qayta tiklash
-                    </button>
-                  </div>
-                )}
+                  )}
 
-              {hasExistingSoldProducts && !hasProducts && !isEditingSoldProducts && (
-                <div className="p-2.5 sm:p-3 rounded-2xl bg-indigo-50/80 border border-indigo-200 flex flex-col gap-2">
-                  <div className="text-xs text-indigo-950 space-y-1.5">
-                    <span className="font-bold block">
-                      Ushbu rejada oldin topshirilgan mahsulotlar ({existingSoldData.productsDelivered.length} turdagi):
-                    </span>
-                    <div className="space-y-1">
-                      {existingSoldData.productsDelivered.map((p, idx) => (
-                        <div
-                          key={p.id || idx}
-                          className="px-2 py-1 rounded-lg bg-white/90 border border-indigo-100 text-[11px] text-indigo-950 leading-snug whitespace-normal break-words flex items-start justify-between gap-2"
-                        >
-                          <span className="font-semibold flex-1 min-w-0 break-words">
-                            {p.name}
+                  {isEditingSoldProducts && isClosed && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEditingSoldProducts(false);
+                          setHasProducts(false);
+                          setProducts([createEmptyProductRow()]);
+                          syncConfirmationWithBlocks(hasPayment, false, hasReturns);
+                        }}
+                        className="px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-xl sm:rounded-lg bg-white hover:bg-neutral-100 text-neutral-700 border border-neutral-300 text-xs sm:text-[11px] font-bold transition cursor-pointer min-h-[40px] sm:min-h-0"
+                      >
+                        Tahrirlashni bekor qilish ✕
+                      </button>
+                    </div>
+                  )}
+
+                  {hasExistingSoldProducts &&
+                    (!hasProducts || products.every((p) => !p.name.trim())) &&
+                    isEditingSoldProducts && (
+                      <div className="p-3 rounded-2xl bg-rose-50 border border-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="text-xs text-rose-950">
+                          <span className="font-bold block">
+                            Sotilgan mahsulotlar ({existingSoldData.productsDelivered.length} turdagi tovar) olib tashlanmoqda!
                           </span>
-                          <span className="font-mono font-bold text-indigo-800 shrink-0 whitespace-nowrap">
-                            {p.quantity} {p.unit}
-                            {p.totalPrice > 0 ? ` · ${formatMoney(p.totalPrice)}` : ''}
+                          <span className="text-[11px] text-rose-800">
+                            Saqlash tugmasi bosilganda ushbu mahsulotlar ombor zaxirasiga qaytariladi va mijozning moliyaviy balansi mahsulot sotilishidan oldingi holatiga qaytadi.
                           </span>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => loadSoldProductsIntoForm(existingSoldData)}
-                      className="px-3 py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Berilgan mahsulotlarni tahrirlash</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        loadSoldProductsIntoForm(existingSoldData);
-                        setProducts((prev) => [createEmptyProductRow(), ...prev]);
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-800 border border-rose-200 text-xs font-bold transition cursor-pointer flex items-center gap-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Qo&apos;shimcha yangi mahsulot qo&apos;shish</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {hasProducts && (
-                <div className="p-2.5 sm:p-4 rounded-2xl bg-neutral-50 border border-neutral-200 space-y-3 animate-in fade-in duration-100">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div>
-                      <span className="text-xs font-bold text-neutral-800 block">
-                        {isEditingSoldProducts
-                          ? "Sotilgan mahsulotlarni va to'lov turini o'zgartirish (USD)"
-                          : 'Topshiriladigan mahsulotlar (USD)'}
-                      </span>
-                      <span className="text-[10px] text-neutral-500">
-                        {isEditingSoldProducts
-                          ? "Mahsulot miqdori, narxi, chegirmasi yoki to'lov turini o'zgartirib saqlang — ombor va mijoz balansi avtomatik qayta hisoblanadi"
-                          : "Aktual narxga foiz (%) yoki summa (USD) chegirma qo'llash mumkin"}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {!isClosed && hasExistingSoldProducts && !isEditingSoldProducts && (
                         <button
                           type="button"
                           onClick={() => loadSoldProductsIntoForm(existingSoldData)}
-                          className="flex items-center gap-1 text-xs font-bold text-indigo-800 bg-indigo-50 px-2.5 py-1.5 rounded-lg border border-indigo-200 hover:bg-indigo-100 cursor-pointer shadow-2xs"
+                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-50 text-indigo-800 border border-indigo-300 text-xs font-bold transition cursor-pointer shrink-0"
                         >
-                          <Edit3 className="w-3.5 h-3.5 text-indigo-700" />
-                          <span>Oldin berilgan mahsulotlarni tahrirlash</span>
+                          Mahsulotlarni qayta tiklash
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleOpenNakladnoy}
-                        className="flex items-center gap-1 text-xs font-bold text-neutral-800 bg-white px-2.5 py-1.5 rounded-lg border border-neutral-300 hover:bg-neutral-100 cursor-pointer shadow-2xs"
-                      >
-                        <Printer className="w-3.5 h-3.5 text-neutral-700" />
-                        <span>Print / Yuk xati (PDF)</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isProductSectionLocked}
-                        onClick={handleAddProductRow}
-                        className="flex items-center gap-1 text-xs font-bold text-rose-700 bg-white px-3 py-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 cursor-pointer shadow-2xs"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Mahsulot qo'shish</span>
-                      </button>
+                      </div>
+                    )}
+
+                  {hasExistingSoldProducts && !hasProducts && !isEditingSoldProducts && (
+                    <div className="p-2.5 sm:p-3 rounded-2xl bg-indigo-50/80 border border-indigo-200 flex flex-col gap-2">
+                      <div className="text-xs text-indigo-950 space-y-1.5">
+                        <span className="font-bold block">
+                          Ushbu rejada oldin topshirilgan mahsulotlar ({existingSoldData.productsDelivered.length} turdagi):
+                        </span>
+                        <div className="space-y-1">
+                          {existingSoldData.productsDelivered.map((p, idx) => (
+                            <div
+                              key={p.id || idx}
+                              className="px-2 py-1 rounded-lg bg-white/90 border border-indigo-100 text-[11px] text-indigo-950 leading-snug whitespace-normal break-words flex items-start justify-between gap-2"
+                            >
+                              <span className="font-semibold flex-1 min-w-0 break-words">
+                                {p.name}
+                              </span>
+                              <span className="font-mono font-bold text-indigo-800 shrink-0 whitespace-nowrap">
+                                {p.quantity} {p.unit}
+                                {p.totalPrice > 0 ? ` · ${formatMoney(p.totalPrice)}` : ''}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => loadSoldProductsIntoForm(existingSoldData)}
+                          className="px-3 py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Berilgan mahsulotlarni tahrirlash</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            loadSoldProductsIntoForm(existingSoldData);
+                            setProducts((prev) => [createEmptyProductRow(), ...prev]);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-800 border border-rose-200 text-xs font-bold transition cursor-pointer flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Qo&apos;shimcha yangi mahsulot qo&apos;shish</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )}
+
+                  {hasProducts && (
+                    <div className="p-2.5 sm:p-4 rounded-2xl bg-neutral-50 border border-neutral-200 space-y-3 animate-in fade-in duration-100">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-neutral-800 block">
+                            {isEditingSoldProducts
+                              ? "Sotilgan mahsulotlarni va to'lov turini o'zgartirish (USD)"
+                              : 'Topshiriladigan mahsulotlar (USD)'}
+                          </span>
+                          <span className="text-[10px] text-neutral-500">
+                            {isEditingSoldProducts
+                              ? "Mahsulot miqdori, narxi, chegirmasi yoki to'lov turini o'zgartirib saqlang — ombor va mijoz balansi avtomatik qayta hisoblanadi"
+                              : "Aktual narxga foiz (%) yoki summa (USD) chegirma qo'llash mumkin"}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {!isClosed && hasExistingSoldProducts && !isEditingSoldProducts && (
+                            <button
+                              type="button"
+                              onClick={() => loadSoldProductsIntoForm(existingSoldData)}
+                              className="flex items-center gap-1 text-xs font-bold text-indigo-800 bg-indigo-50 px-2.5 py-1.5 rounded-lg border border-indigo-200 hover:bg-indigo-100 cursor-pointer shadow-2xs"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 text-indigo-700" />
+                              <span>Oldin berilgan mahsulotlarni tahrirlash</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isProductSectionLocked}
+                            onClick={handleAddProductRow}
+                            className="flex items-center gap-1.5 text-sm sm:text-xs font-bold text-rose-700 bg-white px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl sm:rounded-lg border border-rose-200 hover:bg-rose-50 cursor-pointer shadow-2xs min-h-[42px] sm:min-h-0"
+                          >
+                            <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                            <span>Mahsulot qo'shish</span>
+                          </button>
+                        </div>
+                      </div>
 
                   {actualWarehouseProducts.length === 0 ? (
                     <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
@@ -4176,9 +4190,9 @@ export const ExecutePlanModal: React.FC<Props> = ({
                             </div>
 
                             {/* O'lchov birligi, Miqdori, Aktual narxi (USD), Aktual summa */}
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-2.5">
                               <div>
-                                <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
+                                <label className="block text-xs sm:text-[10px] font-semibold text-neutral-700 sm:text-neutral-600 mb-1">
                                   O'lchov birligi
                                 </label>
                                 {selectedWh ? (
@@ -4186,7 +4200,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                     value={p.unit}
                                     disabled={isProductSectionLocked}
                                     onChange={(e) => handleUnitChange(idx, e.target.value)}
-                                    className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-medium text-neutral-900 outline-none h-[36px]"
+                                    className="w-full px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-xl sm:rounded-lg border border-neutral-300 sm:border-neutral-200 bg-white text-base sm:text-xs font-medium text-neutral-900 outline-none h-[46px] sm:h-[36px]"
                                   >
                                     {selectedWh.packageUnitName && (
                                       <option value={selectedWh.packageUnitName}>
@@ -4210,13 +4224,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                     disabled
                                     placeholder="dona"
                                     value={p.unit}
-                                    className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-neutral-100 text-xs text-neutral-600 h-[36px]"
+                                    className="w-full px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-xl sm:rounded-lg border border-neutral-200 bg-neutral-100 text-base sm:text-xs text-neutral-600 h-[46px] sm:h-[36px]"
                                   />
                                 )}
                               </div>
 
                               <div>
-                                <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
+                                <label className="block text-xs sm:text-[10px] font-semibold text-neutral-700 sm:text-neutral-600 mb-1">
                                   Miqdori {selectedWh ? `(maks: ${maxQtyInUnit})` : ''}
                                 </label>
                                 <input
@@ -4236,16 +4250,16 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                       })
                                     )
                                   }
-                                  className={`w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs font-mono font-bold text-neutral-900 outline-none h-[36px] ${
+                                  className={`w-full px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-xl sm:rounded-lg border bg-white text-base sm:text-xs font-mono font-bold text-neutral-900 outline-none h-[46px] sm:h-[36px] ${
                                     isOverStock
                                       ? 'border-rose-500 focus:border-rose-600 bg-rose-50/40'
-                                      : 'border-neutral-200 focus:border-rose-500'
+                                      : 'border-neutral-300 sm:border-neutral-200 focus:border-rose-500'
                                   }`}
                                 />
                               </div>
 
                               <div>
-                                <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
+                                <label className="block text-xs sm:text-[10px] font-semibold text-neutral-700 sm:text-neutral-600 mb-1">
                                   Aktual narx (USD)
                                 </label>
                                 <input
@@ -4264,25 +4278,25 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                       })
                                     )
                                   }
-                                  className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-mono text-neutral-900 outline-none focus:border-rose-500 h-[36px]"
+                                  className="w-full px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-xl sm:rounded-lg border border-neutral-300 sm:border-neutral-200 bg-white text-base sm:text-xs font-mono text-neutral-900 outline-none focus:border-rose-500 h-[46px] sm:h-[36px]"
                                 />
                               </div>
 
                               <div>
-                                <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
+                                <label className="block text-xs sm:text-[10px] font-semibold text-neutral-700 sm:text-neutral-600 mb-1">
                                   Aktual jami (USD)
                                 </label>
-                                <div className="px-2.5 py-1.5 bg-neutral-100 rounded-lg text-xs font-mono font-bold text-neutral-700 flex items-center h-[36px] truncate">
+                                <div className="px-3 py-2 sm:px-2.5 sm:py-1.5 bg-neutral-100 rounded-xl sm:rounded-lg text-base sm:text-xs font-mono font-bold text-neutral-800 flex items-center h-[46px] sm:h-[36px] truncate">
                                   {formatMoney(baseRowTotal)}
                                 </div>
                               </div>
                             </div>
 
                             {/* Bidirectional Discount row: Foiz (%) <-> Summa (USD) -> Oxirgi summa */}
-                            <div className="p-2.5 rounded-xl bg-rose-50/40 border border-rose-100 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <div className="p-3 sm:p-2.5 rounded-xl bg-rose-50/40 border border-rose-100 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-2.5">
                               <div>
-                                <label className="block text-[10px] font-bold text-rose-800 mb-1 flex items-center gap-1">
-                                  <Percent className="w-3 h-3 text-rose-600" />
+                                <label className="block text-xs sm:text-[10px] font-bold text-rose-800 mb-1 flex items-center gap-1">
+                                  <Percent className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-rose-600" />
                                   <span>Foiz chegirma (%)</span>
                                 </label>
                                 <input
@@ -4294,13 +4308,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                   placeholder="0%"
                                   value={p.discountPercent ? p.discountPercent : ''}
                                   onChange={(e) => handleRowDiscountPercentChange(idx, e.target.value)}
-                                  className="w-full px-2.5 py-1.5 bg-white rounded-lg border border-neutral-200 focus:border-rose-500 text-xs font-mono font-bold text-neutral-900 outline-none"
+                                  className="w-full px-3 py-2 sm:px-2.5 sm:py-1.5 bg-white rounded-xl sm:rounded-lg border border-neutral-300 sm:border-neutral-200 focus:border-rose-500 text-base sm:text-xs font-mono font-bold text-neutral-900 outline-none min-h-[46px] sm:min-h-0"
                                 />
                               </div>
 
                               <div>
-                                <label className="block text-[10px] font-bold text-rose-800 mb-1 flex items-center gap-1">
-                                  <DollarSign className="w-3 h-3 text-rose-600" />
+                                <label className="block text-xs sm:text-[10px] font-bold text-rose-800 mb-1 flex items-center gap-1">
+                                  <DollarSign className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-rose-600" />
                                   <span>Summa chegirma (USD)</span>
                                 </label>
                                 <input
@@ -4311,15 +4325,15 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                   placeholder="0 USD"
                                   value={p.discountAmount ? p.discountAmount : ''}
                                   onChange={(e) => handleRowDiscountAmountChange(idx, e.target.value)}
-                                  className="w-full px-2.5 py-1.5 bg-white rounded-lg border border-neutral-200 focus:border-rose-500 text-xs font-mono font-bold text-neutral-900 outline-none"
+                                  className="w-full px-3 py-2 sm:px-2.5 sm:py-1.5 bg-white rounded-xl sm:rounded-lg border border-neutral-300 sm:border-neutral-200 focus:border-rose-500 text-base sm:text-xs font-mono font-bold text-neutral-900 outline-none min-h-[46px] sm:min-h-0"
                                 />
                               </div>
 
                               <div>
-                                <label className="block text-[10px] font-bold text-emerald-800 mb-1">
+                                <label className="block text-xs sm:text-[10px] font-bold text-emerald-800 mb-1">
                                   Oxirgi summa (USD)
                                 </label>
-                                <div className="px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-mono font-extrabold text-emerald-900 flex items-center h-[32px]">
+                                <div className="px-3 py-2 sm:px-2.5 sm:py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl sm:rounded-lg text-base sm:text-xs font-mono font-extrabold text-emerald-900 flex items-center h-[46px] sm:h-[32px]">
                                   {formatMoney(p.totalPrice)}
                                 </div>
                               </div>
@@ -4334,21 +4348,21 @@ export const ExecutePlanModal: React.FC<Props> = ({
                   {(totalDeliveredSum > 0 || rawBaseDeliveredSum > 0) && (
                     <div className="p-4 rounded-2xl bg-white border border-rose-200 shadow-xs space-y-4">
                       {/* 1. UMUMIY SUMMAGA FOIZLI (%) VA RAQAMLI (USD) CHEGIRMA BLOKI */}
-                      <div className="p-3 rounded-xl bg-rose-50/50 border border-rose-200/80 space-y-2.5">
+                      <div className="p-3.5 sm:p-3 rounded-xl bg-rose-50/50 border border-rose-200/80 space-y-3 sm:space-y-2.5">
                         <div className="flex items-center justify-between flex-wrap gap-2">
-                          <span className="text-xs font-extrabold text-rose-950 flex items-center gap-1.5">
-                            <Percent className="w-3.5 h-3.5 text-rose-700" />
+                          <span className="text-sm sm:text-xs font-extrabold text-rose-950 flex items-center gap-1.5">
+                            <Percent className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-rose-700" />
                             <span>Umumiy summaga qo'shimcha chegirma (Foiz % yoki Raqamli USD)</span>
                           </span>
-                          <span className="text-[11px] font-mono font-bold text-neutral-700">
+                          <span className="text-xs sm:text-[11px] font-mono font-bold text-neutral-700">
                             Qatorlar jami: {formatMoney(rowDiscountedDeliveredSum)}
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-2.5">
                           <div>
-                            <label className="block text-[10px] font-bold text-rose-800 mb-1 flex items-center gap-1">
-                              <Percent className="w-3 h-3 text-rose-600" />
+                            <label className="block text-xs sm:text-[10px] font-bold text-rose-800 mb-1 flex items-center gap-1">
+                              <Percent className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-rose-600" />
                               <span>Umumiy foiz chegirma (%)</span>
                             </label>
                             <input
@@ -4360,13 +4374,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                               placeholder="0%"
                               value={orderDiscountPercent}
                               onChange={(e) => handleOrderDiscountPercentChange(e.target.value)}
-                              className="w-full px-2.5 py-1.5 bg-white rounded-lg border border-rose-200 focus:border-rose-500 text-xs font-mono font-bold text-neutral-900 outline-none"
+                              className="w-full px-3 py-2 sm:px-2.5 sm:py-1.5 bg-white rounded-xl sm:rounded-lg border border-rose-300 sm:border-rose-200 focus:border-rose-500 text-base sm:text-xs font-mono font-bold text-neutral-900 outline-none min-h-[46px] sm:min-h-0"
                             />
                           </div>
 
                           <div>
-                            <label className="block text-[10px] font-bold text-rose-800 mb-1 flex items-center gap-1">
-                              <DollarSign className="w-3 h-3 text-rose-600" />
+                            <label className="block text-xs sm:text-[10px] font-bold text-rose-800 mb-1 flex items-center gap-1">
+                              <DollarSign className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-rose-600" />
                               <span>Umumiy raqamli chegirma (USD)</span>
                             </label>
                             <input
@@ -4378,15 +4392,15 @@ export const ExecutePlanModal: React.FC<Props> = ({
                               placeholder="0 USD"
                               value={orderDiscountAmount}
                               onChange={(e) => handleOrderDiscountAmountChange(e.target.value)}
-                              className="w-full px-2.5 py-1.5 bg-white rounded-lg border border-rose-200 focus:border-rose-500 text-xs font-mono font-bold text-neutral-900 outline-none"
+                              className="w-full px-3 py-2 sm:px-2.5 sm:py-1.5 bg-white rounded-xl sm:rounded-lg border border-rose-300 sm:border-rose-200 focus:border-rose-500 text-base sm:text-xs font-mono font-bold text-neutral-900 outline-none min-h-[46px] sm:min-h-0"
                             />
                           </div>
 
                           <div>
-                            <label className="block text-[10px] font-bold text-emerald-900 mb-1">
+                            <label className="block text-xs sm:text-[10px] font-bold text-emerald-900 mb-1">
                               Chegirmadan keyingi umumiy summa
                             </label>
-                            <div className="px-2.5 py-1.5 bg-emerald-50 border border-emerald-300 rounded-lg text-xs font-mono font-extrabold text-emerald-950 flex items-center justify-between h-[32px]">
+                            <div className="px-3 py-2 sm:px-2.5 sm:py-1.5 bg-emerald-50 border border-emerald-300 rounded-xl sm:rounded-lg text-base sm:text-xs font-mono font-extrabold text-emerald-950 flex items-center justify-between h-[46px] sm:h-[32px]">
                               <span>Jami:</span>
                               <span>{formatMoney(totalDeliveredSum)}</span>
                             </div>
@@ -4427,7 +4441,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       ) : (
                         <>
                       <div className="space-y-2.5">
-                        <label className="block text-xs font-bold text-neutral-800 uppercase tracking-wide">
+                        <label className="block text-sm sm:text-xs font-extrabold text-neutral-900 uppercase tracking-wide">
                           Mahsulot uchun to'lov va nasiya holati <span className="text-rose-600">*</span>
                         </label>
 
@@ -4456,13 +4470,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                 });
                               }
                             }}
-                            className={`p-2.5 rounded-xl text-xs font-bold border text-center transition cursor-pointer min-h-[42px] flex items-center justify-center gap-1.5 ${
+                            className={`p-3 sm:p-2.5 rounded-xl text-sm sm:text-xs font-bold border text-center transition cursor-pointer min-h-[48px] sm:min-h-[42px] flex items-center justify-center gap-1.5 ${
                               deliveryPayMode === 'full'
                                 ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
-                                : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-emerald-50/50'
+                                : 'bg-neutral-50 text-neutral-800 border-neutral-300 sm:border-neutral-200 hover:bg-emerald-50/50'
                             }`}
                           >
-                            <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                            <CheckCircle className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
                             <span>To'liq to'lov</span>
                           </button>
 
@@ -4472,13 +4486,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                             onClick={() => {
                               setDeliveryPayMode('partial');
                             }}
-                            className={`p-2.5 rounded-xl text-xs font-bold border text-center transition cursor-pointer min-h-[42px] flex items-center justify-center gap-1.5 ${
+                            className={`p-3 sm:p-2.5 rounded-xl text-sm sm:text-xs font-bold border text-center transition cursor-pointer min-h-[48px] sm:min-h-[42px] flex items-center justify-center gap-1.5 ${
                               deliveryPayMode === 'partial'
                                 ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
-                                : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-rose-50/50'
+                                : 'bg-neutral-50 text-neutral-800 border-neutral-300 sm:border-neutral-200 hover:bg-rose-50/50'
                             }`}
                           >
-                            <Coins className="w-3.5 h-3.5 shrink-0" />
+                            <Coins className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
                             <span>Qisman to'lov + Qisman qarz (Nasiya)</span>
                           </button>
 
@@ -4501,13 +4515,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                 qr_otkazma: '',
                               });
                             }}
-                            className={`p-2.5 rounded-xl text-xs font-bold border text-center transition cursor-pointer min-h-[42px] flex items-center justify-center gap-1.5 ${
+                            className={`p-3 sm:p-2.5 rounded-xl text-sm sm:text-xs font-bold border text-center transition cursor-pointer min-h-[48px] sm:min-h-[42px] flex items-center justify-center gap-1.5 ${
                               deliveryPayMode === 'qarzga'
                                 ? 'bg-neutral-900 text-white border-neutral-900 shadow-xs'
-                                : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100'
+                                : 'bg-neutral-50 text-neutral-800 border-neutral-300 sm:border-neutral-200 hover:bg-neutral-100'
                             }`}
                           >
-                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <AlertCircle className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
                             <span>To'liq nasiyaga (Qarzga)</span>
                           </button>
                         </div>
@@ -4515,15 +4529,15 @@ export const ExecutePlanModal: React.FC<Props> = ({
                         {/* Qisman to'lov va qisman qarz qilish belgilash qutisi (Checkbox) */}
                         {deliveryPayMode !== 'qarzga' && (
                           <div
-                            className={`p-3 rounded-xl border transition-all ${
+                            className={`p-3.5 sm:p-3 rounded-xl border transition-all ${
                               deliveryPayMode === 'partial'
                                 ? 'bg-rose-50/90 border-rose-300 shadow-2xs'
-                                : 'bg-neutral-50/70 border-neutral-200'
+                                : 'bg-neutral-50/70 border-neutral-300 sm:border-neutral-200'
                             }`}
                           >
                             <label
                               htmlFor="isPartialDeliveryPayCheck"
-                              className="flex items-center gap-2.5 cursor-pointer select-none"
+                              className="flex items-center gap-3 sm:gap-2.5 cursor-pointer select-none"
                             >
                               <input
                                 id="isPartialDeliveryPayCheck"
@@ -4555,13 +4569,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                     }
                                   }
                                 }}
-                                className="w-4 h-4 text-rose-600 rounded border-neutral-300 cursor-pointer"
+                                className="w-6 h-6 sm:w-4 sm:h-4 text-rose-600 rounded border-neutral-300 cursor-pointer shrink-0"
                               />
                               <div>
-                                <span className="text-xs font-extrabold text-neutral-900 block">
+                                <span className="text-sm sm:text-xs font-extrabold text-neutral-900 block">
                                   Mahsulot uchun qisman pul berildi va qolgani qarz (nasiya) bo'lsin
                                 </span>
-                                <span className="block text-[10px] text-neutral-600">
+                                <span className="block text-xs sm:text-[10px] text-neutral-600 mt-0.5">
                                   Belgilansa, kiritilgan to'lov(lar)dan ortib qolgan summa avtomatik ravishda mijozning qarziga (nasiyaga) qo'shiladi
                                 </span>
                               </div>
@@ -4574,7 +4588,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       {deliveryPayMode !== 'qarzga' && (
                         <div className="space-y-3 pt-1">
                           <div>
-                            <label className="block text-[11px] font-semibold text-neutral-700 mb-1.5">
+                            <label className="block text-xs sm:text-[11px] font-semibold text-neutral-700 mb-1.5">
                               To'lov turlarini tanlang (bir, ikki yoki bir nechtasini bosib faollashtirish mumkin):
                             </label>
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -4586,14 +4600,14 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                     type="button"
                                     disabled={isProductSectionLocked}
                                     onClick={() => handleToggleDeliveryMethod(m.id)}
-                                    className={`px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                                    className={`px-3 py-2.5 sm:py-2 rounded-xl text-sm sm:text-xs font-bold border transition cursor-pointer flex items-center justify-center gap-2 min-h-[46px] sm:min-h-0 ${
                                       isSelected
                                         ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
-                                        : 'bg-white text-neutral-700 border-neutral-200 hover:bg-rose-50/50'
+                                        : 'bg-white text-neutral-800 border-neutral-300 sm:border-neutral-200 hover:bg-rose-50/50'
                                     }`}
                                   >
                                     <span
-                                      className={`w-3.5 h-3.5 rounded flex items-center justify-center border text-[10px] ${
+                                      className={`w-4 h-4 sm:w-3.5 sm:h-3.5 rounded flex items-center justify-center border text-xs sm:text-[10px] ${
                                         isSelected
                                           ? 'bg-white text-rose-700 border-white font-black'
                                           : 'border-neutral-300 bg-neutral-50 text-transparent'
@@ -4610,16 +4624,16 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
                           {/* Mahsulot uchun to'lovni so'mda (UZS) kurs bilan kiritib dollarga ($) o'tkazish opsiyasi */}
                           <div
-                            className={`p-3 rounded-xl border transition-all ${
+                            className={`p-3.5 sm:p-3 rounded-xl border transition-all ${
                               isDeliveryUzsMode
                                 ? 'bg-amber-50/90 border-amber-300 shadow-2xs'
-                                : 'bg-neutral-50/70 border-neutral-200'
+                                : 'bg-neutral-50/70 border-neutral-300 sm:border-neutral-200'
                             }`}
                           >
-                            <div className="flex items-center justify-between flex-wrap gap-2">
+                            <div className="flex items-center justify-between flex-wrap gap-2.5">
                               <label
                                 htmlFor="isDeliveryUzsModeCheck"
-                                className="flex items-center gap-2.5 cursor-pointer select-none"
+                                className="flex items-center gap-3 sm:gap-2.5 cursor-pointer select-none"
                               >
                                 <input
                                   id="isDeliveryUzsModeCheck"
@@ -4650,16 +4664,16 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                       });
                                     }
                                   }}
-                                  className="w-4 h-4 text-amber-600 rounded border-neutral-300 cursor-pointer"
+                                  className="w-6 h-6 sm:w-4 sm:h-4 text-amber-600 rounded border-neutral-300 cursor-pointer shrink-0"
                                 />
                                 <div>
-                                  <span className="text-xs font-extrabold text-neutral-900 flex items-center gap-1.5">
-                                    <Calculator className="w-3.5 h-3.5 text-amber-700" />
+                                  <span className="text-sm sm:text-xs font-extrabold text-neutral-900 flex items-center gap-1.5">
+                                    <Calculator className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-amber-700 shrink-0" />
                                     <span>
                                       Mahsulot to'lovi so'mda (UZS) bo'lsa, kursni kiritib dollarga ($) o'tkazish
                                     </span>
                                   </span>
-                                  <span className="block text-[10px] text-neutral-500">
+                                  <span className="block text-xs sm:text-[10px] text-neutral-600 mt-0.5">
                                     {isDeliveryUzsMode
                                       ? "So'mda to'langan summa va kursni kiriting — avtomatik dollarga ($) o'tkaziladi"
                                       : "Tanlanmagan: mahsulot to'lovi avtomatik ravishda dollarda ($) kiritiladi"}
@@ -4668,8 +4682,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
                               </label>
 
                               {isDeliveryUzsMode && (
-                                <div className="flex items-center gap-1.5 bg-white border border-amber-300 px-2.5 py-1 rounded-xl shadow-2xs">
-                                  <span className="text-[11px] font-extrabold text-amber-900">1$ kursi (so'm):</span>
+                                <div className="flex items-center gap-2 bg-white border border-amber-300 px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-xl shadow-2xs w-full sm:w-auto justify-between">
+                                  <span className="text-xs sm:text-[11px] font-extrabold text-amber-900">1$ kursi (so'm):</span>
                                   <input
                                     type="number"
                                     disabled={isProductSectionLocked}
@@ -4677,7 +4691,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                     step="any"
                                     value={splitExchangeRate}
                                     onChange={(e) => handleExchangeRateChange(e.target.value)}
-                                    className="w-24 px-2 py-0.5 rounded-lg border border-amber-300 bg-amber-50/40 focus:bg-white font-mono font-bold text-xs text-neutral-900 outline-none focus:border-amber-600"
+                                    className="w-28 sm:w-24 px-2.5 py-1 sm:px-2 sm:py-0.5 rounded-lg border border-amber-300 bg-amber-50/40 focus:bg-white font-mono font-bold text-base sm:text-xs text-neutral-900 outline-none focus:border-amber-600 min-h-[40px] sm:min-h-0"
                                   />
                                 </div>
                               )}
@@ -4685,7 +4699,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                           </div>
 
                           {/* Har bir tanlangan mahsulot to'lov turi uchun kiritish qatorlari */}
-                          <div className="space-y-2.5">
+                          <div className="space-y-3 sm:space-y-2.5">
                             {selectedDeliveryMethods.map((methodId, idx) => {
                               const methodMeta = FINANCIAL_PAYMENT_METHODS.find((m) => m.id === methodId);
                               const uzsVal = deliveryAmountsUzs[methodId];
@@ -4701,11 +4715,11 @@ export const ExecutePlanModal: React.FC<Props> = ({
                               return (
                                 <div
                                   key={methodId}
-                                  className="p-3 rounded-xl bg-neutral-50 border border-rose-200/90 shadow-2xs space-y-2"
+                                  className="p-3.5 sm:p-3 rounded-xl bg-neutral-50 border border-rose-200/90 shadow-2xs space-y-2.5 sm:space-y-2"
                                 >
                                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                                    <span className="text-xs font-extrabold text-rose-900 flex items-center gap-1.5">
-                                      <span className="w-5 h-5 rounded-md bg-rose-100 text-rose-800 flex items-center justify-center text-[11px] font-mono">
+                                    <span className="text-sm sm:text-xs font-extrabold text-rose-900 flex items-center gap-2">
+                                      <span className="w-6 h-6 sm:w-5 sm:h-5 rounded-md bg-rose-100 text-rose-800 flex items-center justify-center text-xs sm:text-[11px] font-mono">
                                         {idx + 1}
                                       </span>
                                       <span>{methodMeta?.label || "To'lov"}</span>
@@ -4727,7 +4741,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                               }));
                                             }
                                           }}
-                                          className="text-[10px] font-bold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 px-2 py-0.5 rounded-md border border-emerald-300 cursor-pointer"
+                                          className="text-xs sm:text-[10px] font-bold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 px-2.5 py-1.5 sm:px-2 sm:py-0.5 rounded-lg sm:rounded-md border border-emerald-300 cursor-pointer min-h-[36px] sm:min-h-0"
                                         >
                                           {selectedDeliveryMethods.length === 1
                                             ? `To'liq (${formatMoney(remainingForThisMethodUsd)})`
@@ -4738,7 +4752,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                         <button
                                           type="button"
                                           onClick={() => handleToggleDeliveryMethod(methodId)}
-                                          className="text-[11px] font-semibold text-neutral-400 hover:text-rose-600 px-1.5 py-0.5 rounded cursor-pointer"
+                                          className="text-xs sm:text-[11px] font-semibold text-neutral-500 hover:text-rose-600 px-2 py-1 rounded cursor-pointer"
                                           title="Ushbu to'lov turini olib tashlash"
                                         >
                                           Olib tashlash ✕
@@ -4748,9 +4762,9 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                   </div>
 
                                   {isDeliveryUzsMode ? (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-2.5">
                                       <div>
-                                        <label className="block text-[10px] font-bold text-amber-900 mb-1">
+                                        <label className="block text-xs sm:text-[10px] font-bold text-amber-900 mb-1">
                                           {methodMeta?.label} — So'mda (UZS) kiritish
                                         </label>
                                         <input
@@ -4761,10 +4775,10 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                           placeholder="Masalan: 300000"
                                           value={uzsVal}
                                           onChange={(e) => handleDeliveryMethodUzsChange(methodId, e.target.value)}
-                                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-mono font-bold text-xs sm:text-sm text-neutral-900 outline-none focus:border-amber-600"
+                                          className="w-full px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-xl border border-amber-300 bg-white font-mono font-bold text-base sm:text-sm text-neutral-900 outline-none focus:border-amber-600 min-h-[48px] sm:min-h-[38px]"
                                         />
                                         {typeof uzsVal === 'number' && uzsVal > 0 && (
-                                          <div className="text-[10px] font-mono text-amber-800 mt-0.5">
+                                          <div className="text-xs sm:text-[10px] font-mono text-amber-800 mt-1">
                                             {new Intl.NumberFormat('uz-UZ').format(uzsVal)} so'm ÷{' '}
                                             {new Intl.NumberFormat('uz-UZ').format(numExchangeRate)} ={' '}
                                             {formatMoney(typeof usdVal === 'number' ? usdVal : 0)}
@@ -4773,7 +4787,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                       </div>
 
                                       <div>
-                                        <label className="block text-[10px] font-bold text-emerald-900 mb-1">
+                                        <label className="block text-xs sm:text-[10px] font-bold text-emerald-900 mb-1">
                                           {methodMeta?.label} — Dollarda ($) hisoblangan summa
                                         </label>
                                         <input
@@ -4784,10 +4798,10 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                           placeholder="Avtomatik ($)"
                                           value={usdVal}
                                           onChange={(e) => handleDeliveryMethodUsdChange(methodId, e.target.value)}
-                                          className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white font-mono font-bold text-xs sm:text-sm text-neutral-900 outline-none focus:border-emerald-600"
+                                          className="w-full px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-xl border border-emerald-300 bg-white font-mono font-bold text-base sm:text-sm text-neutral-900 outline-none focus:border-emerald-600 min-h-[48px] sm:min-h-[38px]"
                                         />
                                         {typeof usdVal === 'number' && usdVal > 0 && (
-                                          <div className="text-[10px] font-mono text-emerald-800 mt-0.5">
+                                          <div className="text-xs sm:text-[10px] font-mono text-emerald-800 mt-1">
                                             Hisobda (USD): {formatMoney(usdVal)}
                                           </div>
                                         )}
@@ -4795,7 +4809,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                     </div>
                                   ) : (
                                     <div>
-                                      <label className="block text-[10px] font-bold text-emerald-900 mb-1">
+                                      <label className="block text-xs sm:text-[10px] font-bold text-emerald-900 mb-1">
                                         {methodMeta?.label} — Dollarda (USD $) summa
                                       </label>
                                       <input
@@ -4806,10 +4820,10 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                         placeholder="Masalan: 50"
                                         value={usdVal}
                                         onChange={(e) => handleDeliveryMethodUsdChange(methodId, e.target.value)}
-                                        className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white font-mono font-bold text-xs sm:text-sm text-neutral-900 outline-none focus:border-emerald-600"
+                                        className="w-full px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-xl border border-emerald-300 bg-white font-mono font-bold text-base sm:text-sm text-neutral-900 outline-none focus:border-emerald-600 min-h-[48px] sm:min-h-[38px]"
                                       />
                                       {typeof usdVal === 'number' && usdVal > 0 && (
-                                        <div className="text-[10px] font-mono text-emerald-800 mt-0.5">
+                                        <div className="text-xs sm:text-[10px] font-mono text-emerald-800 mt-1">
                                           Hisobda (USD): {formatMoney(usdVal)}
                                         </div>
                                       )}
@@ -5019,6 +5033,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       )}
                     </div>
                   )}
+                  </div>
+                  )}
                 </div>
               )}
             </div>
@@ -5026,93 +5042,120 @@ export const ExecutePlanModal: React.FC<Props> = ({
             {/* ========================================================= */}
             {/* SECTION 4: MAHSULOTLARNI OMBORGA QAYTARISH (4.1 va 4.2) */}
             {/* ========================================================= */}
-            <div className="space-y-3 pt-3 border-t border-rose-100">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center">
-                    <Undo2 className="w-3.5 h-3.5 stroke-[2.5]" />
+            <div className="space-y-3.5 sm:space-y-3 pt-4 sm:pt-3 border-t border-rose-200 sm:border-rose-100">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setIsSection4Open((prev) => !prev)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsSection4Open((prev) => !prev);
+                  }
+                }}
+                className="flex items-center justify-between gap-2 flex-wrap cursor-pointer select-none py-1 rounded-xl hover:bg-rose-50/40 transition"
+              >
+                <div className="flex items-center gap-2.5 sm:gap-2 min-w-0">
+                  <div className="w-7 h-7 sm:w-6 sm:h-6 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                    <Undo2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 stroke-[2.5]" />
                   </div>
-                  <div>
-                    <label
-                      htmlFor="hasReturnsCheck"
-                      className="text-xs font-bold text-neutral-900 uppercase tracking-wide block cursor-pointer"
-                    >
+                  <div className="min-w-0">
+                    <span className="text-sm sm:text-xs font-extrabold text-neutral-900 uppercase tracking-wide block">
                       4. Mahsulotlarni omborga qaytarish (4.1 va 4.2)
-                    </label>
-                    <span className="text-[10px] text-neutral-500">
+                    </span>
+                    <span className="text-xs sm:text-[10px] text-neutral-600 block">
                       Mijoz qaytargan tovarlarni ombor zaxirasiga qo&apos;shish
                     </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   {hasReturns && totalReturnCount > 0 && (
-                    <>
-                      <span className="text-[11px] font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200 font-mono">
-                        {totalReturnCount} ta tovar qaytarilmoqda
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleOpenNakladnoy}
-                        className="flex items-center gap-1 text-xs font-bold text-neutral-800 bg-neutral-100 hover:bg-neutral-200 px-2.5 py-1 rounded-lg border border-neutral-300 cursor-pointer"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        <span>Print / Yuk xati (PDF)</span>
-                      </button>
-                    </>
+                    <span className="text-xs sm:text-[11px] font-bold text-rose-800 bg-rose-50 px-2.5 py-1 sm:px-2 sm:py-0.5 rounded-md border border-rose-200 font-mono">
+                      {totalReturnCount} ta tovar
+                    </span>
                   )}
                   <input
                     type="checkbox"
                     id="hasReturnsCheck"
                     disabled={isClosed}
                     checked={hasReturns}
+                    onClick={(e) => e.stopPropagation()}
                     onChange={(e) => {
                       const checked = e.target.checked;
                       setHasReturns(checked);
-                      if (!checked) {
+                      if (checked) {
+                        setIsSection4Open(true);
+                      } else {
                         setReturnsMap({});
                         setHasExtraReturns(false);
                       }
                       syncConfirmationWithBlocks(hasPayment, hasProducts, checked);
                     }}
-                    className="w-4 h-4 text-rose-600 rounded cursor-pointer"
+                    className="w-6 h-6 sm:w-4 sm:h-4 text-rose-600 rounded cursor-pointer shrink-0"
                   />
+                  {isSection4Open ? (
+                    <ChevronUp className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                  ) : (
+                    <ChevronDown className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                  )}
                 </div>
               </div>
 
-              {hasReturns && (
-                <div className="space-y-3 animate-in fade-in duration-150">
+              {isSection4Open && (
+                <div className="space-y-3.5 sm:space-y-3 animate-in fade-in duration-100">
+                  {!hasReturns && !isClosed && (
+                    <div className="p-3.5 rounded-2xl bg-rose-50/60 border border-rose-200 flex items-center justify-between flex-wrap gap-2">
+                      <span className="text-sm sm:text-xs font-semibold text-rose-950">
+                        Mijoz mahsulot qaytargan bo&apos;lsa, qaytarishni yoqing:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHasReturns(true);
+                          syncConfirmationWithBlocks(hasPayment, hasProducts, true);
+                        }}
+                        className="px-4 py-2.5 sm:px-3 sm:py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-sm sm:text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs min-h-[44px] sm:min-h-0"
+                      >
+                        <Undo2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                        <span>Qaytarishni kiritishni boshlash</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {hasReturns && (
+                    <div className="space-y-3.5 sm:space-y-3 animate-in fade-in duration-150">
 
                 {/* 4.1: Berilgan mahsulotlarni omborga qaytarish */}
-                <div className="p-3.5 bg-rose-50/30 rounded-2xl border border-rose-200/80 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-neutral-800">
+                <div className="p-4 sm:p-3.5 bg-rose-50/30 rounded-2xl border border-rose-200/80 space-y-3 sm:space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-1.5">
+                    <span className="text-sm sm:text-xs font-bold text-neutral-900">
                       4.1. Berilgan mahsulotlarni qaytarish
                     </span>
-                    <span className="text-[10px] text-neutral-500">
+                    <span className="text-xs sm:text-[10px] text-neutral-600">
                       Mijozdagi mavjud tovarlar ro'yxatidan
                     </span>
                   </div>
 
                   {clientProducts.length === 0 ? (
-                    <div className="p-2.5 bg-neutral-50 rounded-xl border border-neutral-200 text-neutral-500 text-xs flex items-center gap-2">
-                      <AlertCircle className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                    <div className="p-3 sm:p-2.5 bg-neutral-50 rounded-xl border border-neutral-200 text-neutral-600 text-sm sm:text-xs flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-neutral-400 shrink-0" />
                       <span>Ushbu mijozda hozircha oldin berilgan mahsulotlar mavjud emas.</span>
                     </div>
                   ) : (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5 sm:space-y-2">
                       {clientProducts.map((p) => {
                         const curVal = returnsMap[p.id];
                         return (
                           <div
                             key={p.id}
-                            className="p-2.5 bg-white rounded-xl border border-neutral-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                            className="p-3 sm:p-2.5 bg-white rounded-xl border border-neutral-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-2"
                           >
                             <div className="flex-1 min-w-0">
-                              <div className="font-bold text-[11.5px] sm:text-xs text-neutral-900 leading-snug whitespace-normal break-words">{p.name}</div>
-                              <div className="text-[10px] text-neutral-500 mt-0.5 flex items-center gap-2">
+                              <div className="font-bold text-sm sm:text-xs text-neutral-900 leading-snug whitespace-normal break-words">{p.name}</div>
+                              <div className="text-xs sm:text-[10px] text-neutral-600 mt-1 sm:mt-0.5 flex items-center gap-2">
                                 <span>
-                                  Mijozda: <strong className="text-neutral-800 font-mono">{p.quantity} {p.unit}</strong>
+                                  Mijozda: <strong className="text-neutral-900 font-mono">{p.quantity} {p.unit}</strong>
                                 </span>
                                 {p.unitPrice > 0 && (
                                   <span>• Narx: {formatMoney(p.unitPrice)}</span>
@@ -5120,9 +5163,9 @@ export const ExecutePlanModal: React.FC<Props> = ({
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <div className="flex items-center gap-1.5">
-                                <label className="text-[10px] font-semibold text-neutral-600">
+                            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                              <div className="flex items-center gap-2 sm:gap-1.5">
+                                <label className="text-xs sm:text-[10px] font-semibold text-neutral-700">
                                   Qaytarish:
                                 </label>
                                 <input
@@ -5136,9 +5179,9 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                   onChange={(e) =>
                                     handleReturnQtyChange(p.id, e.target.value, p.quantity)
                                   }
-                                  className="w-20 px-2 py-1 bg-neutral-50 border border-neutral-300 rounded-lg text-xs font-mono font-bold text-neutral-900 text-center outline-none focus:bg-white focus:border-rose-500"
+                                  className="w-24 sm:w-20 px-2.5 py-2 sm:px-2 sm:py-1 bg-neutral-50 border border-neutral-300 rounded-xl sm:rounded-lg text-base sm:text-xs font-mono font-bold text-neutral-900 text-center outline-none focus:bg-white focus:border-rose-500 min-h-[44px] sm:min-h-0"
                                 />
-                                <span className="text-[10px] text-neutral-500 font-medium">
+                                <span className="text-xs sm:text-[10px] text-neutral-600 font-medium">
                                   {p.unit}
                                 </span>
                               </div>
@@ -5147,7 +5190,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                 type="button"
                                 disabled={isClosed}
                                 onClick={() => handleReturnAll(p.id, p.quantity)}
-                                className="text-[10px] font-semibold text-rose-700 hover:text-rose-900 hover:bg-rose-50 px-2 py-1 rounded border border-rose-200 transition cursor-pointer"
+                                className="text-xs sm:text-[10px] font-bold sm:font-semibold text-rose-700 hover:text-rose-900 hover:bg-rose-50 px-3 py-2 sm:px-2 sm:py-1 rounded-xl sm:rounded border border-rose-200 transition cursor-pointer min-h-[44px] sm:min-h-0"
                               >
                                 Barchasi
                               </button>
@@ -5160,9 +5203,9 @@ export const ExecutePlanModal: React.FC<Props> = ({
                 </div>
 
                 {/* 4.2: Berilmagan mahsulot qaytarish (Ombordagi tovarlardan qaytarish) */}
-                <div className="p-3.5 bg-indigo-50/40 rounded-2xl border border-indigo-200/80 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+                <div className="p-4 sm:p-3.5 bg-indigo-50/40 rounded-2xl border border-indigo-200/80 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2.5 sm:gap-2">
                       <input
                         type="checkbox"
                         id="hasExtraReturnsCheck"
@@ -5175,13 +5218,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                             handleAddExtraReturnRow();
                           }
                         }}
-                        className="w-4 h-4 text-indigo-600 rounded cursor-pointer"
+                        className="w-6 h-6 sm:w-4 sm:h-4 text-indigo-600 rounded cursor-pointer shrink-0"
                       />
                       <label
                         htmlFor="hasExtraReturnsCheck"
-                        className="text-xs font-bold text-indigo-950 uppercase tracking-wide cursor-pointer flex items-center gap-1.5"
+                        className="text-sm sm:text-xs font-extrabold text-indigo-950 uppercase tracking-wide cursor-pointer flex items-center gap-1.5"
                       >
-                        <RotateCcw className="w-3.5 h-3.5 text-indigo-700" />
+                        <RotateCcw className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-indigo-700 shrink-0" />
                         <span>4.2. Berilmagan mahsulot qaytarish</span>
                       </label>
                     </div>
@@ -5191,15 +5234,15 @@ export const ExecutePlanModal: React.FC<Props> = ({
                         type="button"
                         disabled={isClosed}
                         onClick={handleAddExtraReturnRow}
-                        className="flex items-center gap-1 text-[11px] font-bold text-indigo-700 bg-white px-2.5 py-1 rounded-lg border border-indigo-200 hover:bg-indigo-50 cursor-pointer shadow-2xs"
+                        className="flex items-center gap-1.5 text-xs sm:text-[11px] font-bold text-indigo-700 bg-white px-3 py-2 sm:px-2.5 sm:py-1 rounded-xl sm:rounded-lg border border-indigo-200 hover:bg-indigo-50 cursor-pointer shadow-2xs min-h-[40px] sm:min-h-0"
                       >
-                        <Plus className="w-3 h-3" />
+                        <Plus className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                         <span>Tovar qo'shish</span>
                       </button>
                     )}
                   </div>
 
-                  <p className="text-[10px] text-neutral-500">
+                  <p className="text-xs sm:text-[10px] text-neutral-600">
                     Mijoz oldin o'ziga berilmagan boshqa mahsulotni qaytarganda ombordagi tovar nomlari bo'yicha qidirib kiritiladi va unga mos o'lcham turi (litr, dona, kanistr, korobka) belgilanadi.
                   </p>
 
@@ -5225,10 +5268,10 @@ export const ExecutePlanModal: React.FC<Props> = ({
                         return (
                           <div
                             key={retItem.id}
-                            className="p-3 bg-white rounded-xl border border-neutral-200 shadow-2xs space-y-2.5"
+                            className="p-3.5 sm:p-3 bg-white rounded-xl border border-neutral-200 shadow-2xs space-y-3 sm:space-y-2.5"
                           >
                             <div className="flex items-center justify-between">
-                              <span className="text-[11px] font-bold text-neutral-700">
+                              <span className="text-xs sm:text-[11px] font-bold text-neutral-700">
                                 Berilmagan qaytarish #{rIdx + 1}
                               </span>
                               <button
@@ -5242,16 +5285,16 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                     onConfirm: () => handleRemoveExtraReturnRow(retItem.id),
                                   })
                                 }
-                                className="p-1 text-neutral-400 hover:text-rose-600 cursor-pointer"
+                                className="p-2 sm:p-1 text-neutral-500 hover:text-rose-600 cursor-pointer"
                                 title="O'chirish"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                               </button>
                             </div>
 
                             {/* Ombordagi mahsulot qidirish va tanlash (multi-word search) */}
                             <div>
-                              <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
+                              <label className="block text-xs sm:text-[10px] font-semibold text-neutral-700 sm:text-neutral-600 mb-1">
                                 Ombordagi mahsulot turi <span className="text-rose-600">*</span>
                               </label>
                               <WarehouseProductSearchSelect
@@ -5264,16 +5307,16 @@ export const ExecutePlanModal: React.FC<Props> = ({
                             </div>
 
                             {/* O'lcham turi (litr, dona, kanistr, korobka), Miqdor, Birlik narx, Jami */}
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-2">
                               <div>
-                                <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
+                                <label className="block text-xs sm:text-[10px] font-semibold text-neutral-700 sm:text-neutral-600 mb-1">
                                   O'lcham turi <span className="text-rose-600">*</span>
                                 </label>
                                 <select
                                   disabled={isClosed}
                                   value={retItem.unit}
                                   onChange={(e) => handleExtraReturnUnitChange(retItem.id, e.target.value)}
-                                  className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-medium text-neutral-900 outline-none h-[34px]"
+                                  className="w-full px-3 py-2 sm:px-2 sm:py-1.5 rounded-xl sm:rounded-lg border border-neutral-300 sm:border-neutral-200 bg-white text-base sm:text-xs font-medium text-neutral-900 outline-none h-[46px] sm:h-[34px]"
                                 >
                                   {availableUnits.map((u) => (
                                     <option key={u} value={u}>
@@ -5284,7 +5327,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                               </div>
 
                               <div>
-                                <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
+                                <label className="block text-xs sm:text-[10px] font-semibold text-neutral-700 sm:text-neutral-600 mb-1">
                                   Qaytarish miqdori <span className="text-rose-600">*</span>
                                 </label>
                                 <input
@@ -5305,12 +5348,12 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                           })
                                     )
                                   }
-                                  className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-mono font-bold text-neutral-900 outline-none focus:border-indigo-500 h-[34px]"
+                                  className="w-full px-3 py-2 sm:px-2 sm:py-1.5 rounded-xl sm:rounded-lg border border-neutral-300 sm:border-neutral-200 bg-white text-base sm:text-xs font-mono font-bold text-neutral-900 outline-none focus:border-indigo-500 h-[46px] sm:h-[34px]"
                                 />
                               </div>
 
                               <div>
-                                <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
+                                <label className="block text-xs sm:text-[10px] font-semibold text-neutral-700 sm:text-neutral-600 mb-1">
                                   Birlik narxi (USD)
                                 </label>
                                 <input
@@ -5331,15 +5374,15 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                           })
                                     )
                                   }
-                                  className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-mono text-neutral-900 outline-none focus:border-indigo-500 h-[34px]"
+                                  className="w-full px-3 py-2 sm:px-2 sm:py-1.5 rounded-xl sm:rounded-lg border border-neutral-300 sm:border-neutral-200 bg-white text-base sm:text-xs font-mono text-neutral-900 outline-none focus:border-indigo-500 h-[46px] sm:h-[34px]"
                                 />
                               </div>
 
                               <div>
-                                <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
+                                <label className="block text-xs sm:text-[10px] font-semibold text-neutral-700 sm:text-neutral-600 mb-1">
                                   Qaytarish summasi
                                 </label>
-                                <div className="px-2 py-1.5 bg-neutral-100 rounded-lg text-xs font-mono font-bold text-neutral-800 flex items-center h-[34px] truncate">
+                                <div className="px-3 py-2 sm:px-2 sm:py-1.5 bg-neutral-100 rounded-xl sm:rounded-lg text-base sm:text-xs font-mono font-bold text-neutral-800 flex items-center h-[46px] sm:h-[34px] truncate">
                                   {formatMoney(retItem.totalPrice || 0)}
                                 </div>
                               </div>
@@ -5369,54 +5412,126 @@ export const ExecutePlanModal: React.FC<Props> = ({
                 )}
                 </div>
               )}
+                </div>
+              )}
             </div>
 
             {/* SECTION 5: Hisobot Izohi */}
-            <div className="space-y-1.5 pt-3 border-t border-rose-100">
-              <label className="block text-xs font-bold text-neutral-800 uppercase tracking-wide">
-                5. Umumiy hisobot izohi
-              </label>
-              <textarea
-                rows={2}
-                disabled={isProductSectionLocked && isFinancialSectionLocked}
-                placeholder="Mijoz bilan suhbat natijasi, konvertatsiya kursi, qaytarilgan tovarlar yoki keyingi qadamlar..."
-                value={reportNote}
-                onChange={(e) => setReportNote(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs text-neutral-900 outline-none focus:border-rose-500"
-              />
+            <div className="space-y-2.5 sm:space-y-2 pt-4 sm:pt-3 border-t border-rose-200 sm:border-rose-100">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setIsSection5Open((prev) => !prev)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsSection5Open((prev) => !prev);
+                  }
+                }}
+                className="flex items-center justify-between gap-2 cursor-pointer select-none py-1 rounded-xl hover:bg-rose-50/40 transition"
+              >
+                <span className="text-sm sm:text-xs font-extrabold text-neutral-900 uppercase tracking-wide">
+                  5. Umumiy hisobot izohi
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {reportNote.trim() && (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs sm:text-[10px] font-bold">
+                      Izoh kiritilgan
+                    </span>
+                  )}
+                  {isSection5Open ? (
+                    <ChevronUp className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                  ) : (
+                    <ChevronDown className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                  )}
+                </div>
+              </div>
+
+              {isSection5Open && (
+                <textarea
+                  rows={3}
+                  disabled={isProductSectionLocked && isFinancialSectionLocked}
+                  placeholder="Mijoz bilan suhbat natijasi, konvertatsiya kursi, qaytarilgan tovarlar yoki keyingi qadamlar..."
+                  value={reportNote}
+                  onChange={(e) => setReportNote(e.target.value)}
+                  className="w-full px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-xl border border-neutral-300 sm:border-neutral-200 text-base sm:text-xs text-neutral-900 outline-none focus:border-rose-500 animate-in fade-in duration-100"
+                />
+              )}
             </div>
 
             {/* SECTION 6: Eslatma qo'yish (Yopilmagan mijoz bilan amaliyot bajarishda) */}
             {!isClosed && (
-              <div className="space-y-3 pt-3 border-t border-amber-200">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
+              <div className="space-y-3 pt-4 sm:pt-3 border-t border-amber-200">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setIsSection6Open((prev) => !prev)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setIsSection6Open((prev) => !prev);
+                    }
+                  }}
+                  className="flex items-center justify-between gap-2 flex-wrap cursor-pointer select-none py-1 rounded-xl hover:bg-amber-50/40 transition"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <BellRing className="w-5 h-5 sm:w-4 sm:h-4 text-amber-600 shrink-0" />
+                    <span className="text-sm sm:text-xs font-extrabold text-amber-900 uppercase tracking-wide">
+                      6. Eslatma qo&apos;yish (Tanlangan sanaga eslatma)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {hasReminder && (
+                      <span className="text-xs sm:text-[11px] font-bold text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-lg border border-amber-200 font-mono">
+                        {formatDateDMY(reminderDate)}
+                      </span>
+                    )}
                     <input
                       type="checkbox"
                       checked={hasReminder}
+                      onClick={(e) => e.stopPropagation()}
                       onChange={(e) => {
-                        setHasReminder(e.target.checked);
+                        const checked = e.target.checked;
+                        setHasReminder(checked);
+                        if (checked) {
+                          setIsSection6Open(true);
+                        }
                         setReminderError(null);
                       }}
-                      className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 cursor-pointer"
+                      className="w-6 h-6 sm:w-4 sm:h-4 rounded text-amber-600 focus:ring-amber-500 cursor-pointer shrink-0"
                     />
-                    <span className="text-xs font-extrabold text-amber-900 uppercase tracking-wide flex items-center gap-1.5">
-                      <BellRing className="w-4 h-4 text-amber-600" />
-                      6. Eslatma qo&apos;yish (Tanlangan sanaga eslatma)
-                    </span>
-                  </label>
-                  {hasReminder && (
-                    <span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-2.5 py-0.5 rounded-full">
-                      Kalendar va eslatmalar jadvalida ko&apos;rinadi
-                    </span>
-                  )}
+                    {isSection6Open ? (
+                      <ChevronUp className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                    ) : (
+                      <ChevronDown className="w-5 h-5 sm:w-4 sm:h-4 text-neutral-500" />
+                    )}
+                  </div>
                 </div>
 
-                {hasReminder && (
-                  <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3 animate-in fade-in">
+                {isSection6Open && (
+                  <div className="space-y-3 animate-in fade-in duration-100">
+                    {!hasReminder ? (
+                      <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 flex items-center justify-between flex-wrap gap-2">
+                        <span className="text-sm sm:text-xs font-semibold text-amber-950">
+                          Kalendar va eslatmalar jadvaliga eslatma qo&apos;shish:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHasReminder(true);
+                            setReminderError(null);
+                          }}
+                          className="px-4 py-2.5 sm:px-3 sm:py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm sm:text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs min-h-[44px] sm:min-h-0"
+                        >
+                          <BellRing className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                          <span>Eslatma qo&apos;shishni yoqish</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="p-4 sm:p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3 animate-in fade-in">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] font-bold text-amber-950 mb-1">
+                        <label className="block text-xs sm:text-[11px] font-bold text-amber-950 mb-1">
                           Eslatma sanasi <span className="text-rose-600">*</span>
                         </label>
                         <div className="relative">
@@ -5428,7 +5543,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                               setReminderDate(e.target.value);
                               setReminderError(null);
                             }}
-                            className="w-full pl-9 pr-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-mono font-bold text-neutral-900 outline-none focus:border-amber-600"
+                            className="w-full pl-9 pr-3 py-2.5 sm:py-2 rounded-xl border border-amber-300 bg-white text-base sm:text-xs font-mono font-bold text-neutral-900 outline-none focus:border-amber-600 min-h-[46px] sm:min-h-0"
                           />
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 mt-2">
@@ -5444,7 +5559,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                 key={preset.label}
                                 type="button"
                                 onClick={() => setReminderDate(targetYmd)}
-                                className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                                className={`px-3 py-1.5 sm:px-2 sm:py-1 rounded-lg text-xs sm:text-[10px] font-bold transition cursor-pointer min-h-[36px] sm:min-h-0 ${
                                   reminderDate === targetYmd
                                     ? 'bg-amber-600 text-white'
                                     : 'bg-white border border-amber-200 text-amber-900 hover:bg-amber-100'
@@ -5458,7 +5573,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold text-amber-950 mb-1">
+                        <label className="block text-xs sm:text-[11px] font-bold text-amber-950 mb-1">
                           Eslatma izohi <span className="text-rose-600">*</span>
                         </label>
                         <textarea
@@ -5469,9 +5584,9 @@ export const ExecutePlanModal: React.FC<Props> = ({
                             setReminderNote(e.target.value);
                             setReminderError(null);
                           }}
-                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs text-neutral-900 outline-none focus:border-amber-600"
+                          className="w-full px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-xl border border-amber-300 bg-white text-base sm:text-xs text-neutral-900 outline-none focus:border-amber-600"
                         />
-                        <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5 mt-2 sm:mt-1.5">
                           {[
                             "To'lov qilishga va'da berdi",
                             "Qayta qo'ng'iroq qilish kerak",
@@ -5486,7 +5601,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                                   prev ? `${prev}, ${chip.toLowerCase()}` : chip
                                 )
                               }
-                              className="px-2 py-0.5 rounded-md bg-white border border-amber-200 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                              className="px-2.5 py-1.5 sm:px-2 sm:py-0.5 rounded-lg sm:rounded-md bg-white border border-amber-200 text-xs sm:text-[10px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
                             >
                               + {chip}
                             </button>
@@ -5496,32 +5611,34 @@ export const ExecutePlanModal: React.FC<Props> = ({
                     </div>
 
                     {reminderError && (
-                      <div className="p-2 rounded-xl bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-1.5">
+                      <div className="p-2.5 sm:p-2 rounded-xl bg-rose-100 border border-rose-200 text-rose-800 text-sm sm:text-xs font-bold flex items-center gap-1.5">
                         <AlertCircle className="w-4 h-4 shrink-0" />
                         <span>{reminderError}</span>
                       </div>
                     )}
 
                     {reminderSuccessMsg && (
-                      <div className="p-2 rounded-xl bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1.5">
+                      <div className="p-2.5 sm:p-2 rounded-xl bg-emerald-100 border border-emerald-200 text-emerald-800 text-sm sm:text-xs font-bold flex items-center gap-1.5">
                         <CheckCircle className="w-4 h-4 shrink-0" />
                         <span>{reminderSuccessMsg}</span>
                       </div>
                     )}
 
                     <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
-                      <span className="text-[11px] text-amber-900">
+                      <span className="text-xs sm:text-[11px] text-amber-900">
                         * &quot;Hisobotni saqlash&quot; bosilganda ham ushbu eslatma avtomatik saqlanadi.
                       </span>
                       <button
                         type="button"
                         onClick={handleSaveReminderOnly}
-                        className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                        className="px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm sm:text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs min-h-[42px] sm:min-h-0"
                       >
-                        <BellRing className="w-3.5 h-3.5" />
+                        <BellRing className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                         <span>Eslatmani hoziroq saqlash</span>
                       </button>
                     </div>
+                  </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -5529,18 +5646,18 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
             {/* Balance Impact Summary (Eski qarzga ta'siri va yangi holati — 6. Eslatma qo'yish pastida) */}
             {balanceImpactSummary.hasAnyPreviewActivity && (
-              <div className="p-3.5 sm:p-4 rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/80 via-white to-emerald-50/40 space-y-2.5 shadow-2xs">
+              <div className="p-4 rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/80 via-white to-emerald-50/40 space-y-3 sm:space-y-2.5 shadow-2xs">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
                       <Calculator className="w-4 h-4" />
                     </div>
-                    <span className="text-xs sm:text-sm font-extrabold text-neutral-900">
+                    <span className="text-sm sm:text-sm font-extrabold text-neutral-900">
                       Mijoz qarziga ta&apos;siri va yangi holat
                     </span>
                   </div>
                   <span
-                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold font-mono border ${
+                    className={`px-2.5 py-1 sm:px-2 sm:py-0.5 rounded-md text-xs sm:text-[11px] font-bold font-mono border ${
                       balanceImpactSummary.totalNetDebtDelta > 0
                         ? 'bg-rose-100 text-rose-800 border-rose-200'
                         : balanceImpactSummary.totalNetDebtDelta < 0
@@ -5559,12 +5676,12 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {/* Eski (Hozirgi) holat */}
-                  <div className="p-2.5 rounded-xl bg-white border border-neutral-200 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-neutral-600">
+                  <div className="p-3 sm:p-2.5 rounded-xl bg-white border border-neutral-200 flex items-center justify-between gap-2">
+                    <span className="text-xs sm:text-[11px] font-semibold text-neutral-600">
                       Hozirgi (eski) holat:
                     </span>
                     <span
-                      className={`text-xs sm:text-sm font-extrabold font-mono ${
+                      className={`text-sm sm:text-sm font-extrabold font-mono ${
                         currentClientDebt > 0
                           ? 'text-rose-700'
                           : currentClientAdvance > 0
@@ -5582,17 +5699,17 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
                   {/* Yangi holat (saqlangandan keyin) */}
                   <div
-                    className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+                    className={`p-3 sm:p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
                       balanceImpactSummary.projectedDebt > 0
                         ? 'bg-rose-50/70 border-rose-200'
                         : 'bg-emerald-50/80 border-emerald-200'
                     }`}
                   >
-                    <span className="text-[11px] font-bold text-neutral-800">
+                    <span className="text-xs sm:text-[11px] font-bold text-neutral-800">
                       Yangi holat (saqlangandan keyin):
                     </span>
                     <span
-                      className={`text-xs sm:text-sm font-extrabold font-mono ${
+                      className={`text-sm sm:text-sm font-extrabold font-mono ${
                         balanceImpactSummary.projectedDebt > 0
                           ? 'text-rose-800'
                           : 'text-emerald-800'
@@ -5608,7 +5725,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                 </div>
 
                 {/* Tafsilotlar */}
-                <div className="p-2.5 rounded-xl bg-white/90 border border-indigo-100 space-y-1 text-[11px]">
+                <div className="p-3 sm:p-2.5 rounded-xl bg-white/90 border border-indigo-100 space-y-1.5 sm:space-y-1 text-xs sm:text-[11px]">
                   {(balanceImpactSummary.newFinAmt > 0 || balanceImpactSummary.oldFinAmt > 0) && (
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-neutral-600 font-medium">
@@ -5691,10 +5808,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                 </div>
               </div>
             )}
+          </form>
 
+          {/* Sticky Footer with Validation Errors & Large Action Buttons */}
+          <div className="shrink-0 px-4 py-3 sm:px-6 sm:py-3.5 bg-white border-t-2 sm:border-t border-rose-200 shadow-[0_-6px_20px_rgba(0,0,0,0.08)] space-y-2.5">
             {/* Validation errors & warnings */}
             {(deliveryValidation.errors.length > 0 || deliveryValidation.warnings.length > 0 || submitError) && (
-              <div className="space-y-2">
+              <div className="space-y-1.5 max-h-28 overflow-y-auto">
                 {deliveryValidation.warnings.map((w, idx) => (
                   <div
                     key={`warn_${idx}`}
@@ -5718,26 +5838,15 @@ export const ExecutePlanModal: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Modal Actions: Print Yuk xati ONLY shown when 2, 3, or 4 is active */}
-            <div className="pt-3 border-t border-rose-100 flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                {hasPayment || hasProducts || totalReturnCount > 0 ? (
-                  <button
-                    type="button"
-                    onClick={handleOpenNakladnoy}
-                    className="px-3.5 py-2 rounded-xl bg-neutral-900 hover:bg-black text-white text-xs font-bold transition cursor-pointer min-h-[40px] flex items-center gap-1.5 shadow-xs"
-                  >
-                    <Printer className="w-4 h-4" />
-                    <span>Print / Yuk xati (PDF)</span>
-                  </button>
-                ) : null}
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
+            {/* Modal Actions */}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2">
+              <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-3.5 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer min-h-[40px]"
+                  className={`px-3.5 py-2.5 sm:py-2 rounded-xl border border-neutral-300 sm:border-neutral-200 text-sm sm:text-xs font-bold sm:font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer min-h-[48px] sm:min-h-[40px] ${
+                    isClosed ? '' : 'col-span-2 sm:col-span-1 order-3 sm:order-1'
+                  }`}
                 >
                   Bekor qilish
                 </button>
@@ -5745,23 +5854,25 @@ export const ExecutePlanModal: React.FC<Props> = ({
                 {isClosed ? (
                   <button
                     type="submit"
+                    form="execute-plan-form"
                     disabled={deliveryValidation.errors.length > 0}
-                    className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-900 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-xs transition cursor-pointer min-h-[40px] flex items-center gap-1.5"
+                    className="px-4 py-2.5 sm:py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-900 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm sm:text-xs font-extrabold shadow-xs transition cursor-pointer min-h-[48px] sm:min-h-[40px] flex items-center justify-center gap-1.5"
                   >
-                    <CheckCircle className="w-4 h-4" />
+                    <CheckCircle className="w-4 h-4 shrink-0" />
                     <span>O&apos;zgarishlarni bazaga saqlash</span>
                   </button>
                 ) : (
                   <>
                     <button
                       type="submit"
+                      form="execute-plan-form"
                       disabled={deliveryValidation.errors.length > 0}
-                      className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 active:bg-rose-900 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-xs transition cursor-pointer min-h-[40px] flex items-center gap-1.5"
+                      className="px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl bg-rose-700 hover:bg-rose-800 active:bg-rose-900 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm sm:text-xs font-extrabold shadow-xs transition cursor-pointer min-h-[48px] sm:min-h-[40px] flex items-center justify-center gap-1.5 order-1 sm:order-2"
                     >
-                      <CheckCircle className="w-4 h-4" />
-                      <span>
+                      <CheckCircle className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
                         {isEditingSoldProducts || isEditingFinancialAction || hasExistingFinancialAction || hasExistingSoldProducts
-                          ? "O'zgarishlarni va hisobotni saqlash"
+                          ? "O'zgarishlarni saqlash"
                           : 'Hisobotni saqlash'}
                       </span>
                     </button>
@@ -5770,30 +5881,23 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       type="button"
                       disabled={deliveryValidation.errors.length > 0}
                       onClick={() => executeSaveReport(true)}
-                      className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-xs transition cursor-pointer min-h-[40px] flex items-center gap-1.5"
+                      className="px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm sm:text-xs font-extrabold shadow-xs transition cursor-pointer min-h-[48px] sm:min-h-[40px] flex items-center justify-center gap-1.5 order-2 sm:order-3"
                       title="Hisobotni saqlash va ushbu mijoz rejasini bir vaqtda yakunlab yopish (agar amal bajarildi belgilanmagan bo'lsa, bajarilmasdan yopiladi)"
                     >
-                      <Lock className="w-4 h-4" />
-                      <span>
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
                         {isEditingSoldProducts || isEditingFinancialAction || hasExistingFinancialAction || hasExistingSoldProducts
-                          ? "O'zgarishlarni saqlash va yopish"
-                          : 'Hisobotni saqlash va yopish'}
+                          ? 'Saqlash va yopish'
+                          : 'Saqlash va yopish'}
                       </span>
                     </button>
                   </>
                 )}
               </div>
             </div>
-          </form>
+          </div>
         </div>
       </div>
-
-      {/* Black-bordered Printable / PDF Nakladnoy Modal */}
-      <NakladnoyModal
-        isOpen={!!nakladnoyData}
-        onClose={() => setNakladnoyData(null)}
-        data={nakladnoyData}
-      />
 
       {/* O'chirish / Bekor qilish tasdiqlash modali */}
       {confirmDeleteAction && (

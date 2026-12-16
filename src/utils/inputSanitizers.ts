@@ -516,6 +516,12 @@ export function sanitizeDailyPlanRecord(plan: DailyPlanItem): DailyPlanItem {
     ...(plan.plannedAmount !== undefined
       ? { plannedAmount: sanitizeNonNegativeNumber(plan.plannedAmount, 0, { decimals: 2 }) }
       : {}),
+    ...(plan.closedClientDebt !== undefined
+      ? { closedClientDebt: sanitizeNonNegativeNumber(plan.closedClientDebt, 0, { decimals: 2 }) }
+      : {}),
+    ...(plan.closedClientAdvance !== undefined
+      ? { closedClientAdvance: sanitizeNonNegativeNumber(plan.closedClientAdvance, 0, { decimals: 2 }) }
+      : {}),
     ...(plan.financialAction
       ? {
           financialAction: {

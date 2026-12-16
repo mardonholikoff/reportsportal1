@@ -210,6 +210,8 @@ export interface DailyPlanItem {
   closedAt?: string;
   closeReason?: string;
   closedBy?: string;
+  closedClientDebt?: number;
+  closedClientAdvance?: number;
   reopenedAt?: string;
   reopenedBy?: string;
   reopenReason?: string;
@@ -367,6 +369,7 @@ export interface WarehouseZakupIntake {
   purchasePrice: number; // Tanlangan birlik (1 unitLabel) uchun kirim narxi
   totalSum: number; // quantity * purchasePrice
   intakeDate: string; // YYYY-MM-DD
+  supplierName?: string; // Yetkazib beruvchi nomi
   note?: string;
   createdBy: string;
   createdAt: string;

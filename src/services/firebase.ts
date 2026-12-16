@@ -1570,7 +1570,7 @@ function computeZakupIntakesSliceSig(items?: WarehouseZakupIntake[]): string {
   return items
     .map(
       (z) =>
-        `${z.id}:${z.warehouseProductId}:${z.quantity}:${z.purchasePrice}:${z.totalSum}:${z.intakeDate}:${z.updatedAt || z.createdAt || ''}`
+        `${z.id}:${z.warehouseProductId}:${z.quantity}:${z.purchasePrice}:${z.totalSum}:${z.intakeDate}:${z.supplierName || ''}:${z.updatedAt || z.createdAt || ''}`
     )
     .sort()
     .join('|');
@@ -2198,6 +2198,8 @@ function preparePlanPayloadForFirestore(plan: DailyPlanItem): any {
     payload.closedUpdatedAt = null;
     payload.closedBy = null;
     payload.closeReason = null;
+    payload.closedClientDebt = null;
+    payload.closedClientAdvance = null;
     if (plan.planDate) {
       payload.planDate = plan.planDate;
     }

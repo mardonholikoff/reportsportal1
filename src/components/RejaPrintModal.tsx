@@ -3,8 +3,16 @@ import { createPortal } from 'react-dom';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Client, DailyPlanItem } from '../types';
-import { formatDateDMY, formatMoney, getAgentDisplayName } from '../utils/format';
-import { getClientLastOperations } from '../utils/clientActivityDates';
+import {
+  formatDateDMY,
+  formatMoney,
+  getAgentDisplayName,
+  getClientLogNetDelta,
+} from '../utils/format';
+import {
+  getClientLastOperations,
+  ClientLastOperationsInfo,
+} from '../utils/clientActivityDates';
 import {
   computePlanTotals,
   exportPlansDetailedToExcel,
@@ -64,8 +72,9 @@ function sanitizePdfText(input: string | undefined | null): string {
   return String(input)
     .replace(/[\u2018\u2019\u02BB\u02BC\u0060\u00B4]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
     .replace(/\u2116/g, '#')
-    .replace(/[^\x20-\x7E\xA0-\xFF]/g, ' ');
+    .replace(/[^\n\x20-\x7E\xA0-\xFF]/g, ' ');
 }
 
 function buildExecutedActionSummary(item: DailyPlanItem): string {
@@ -74,15 +83,18 @@ function buildExecutedActionSummary(item: DailyPlanItem): string {
     lines.push(`Bajarilgan: ${formatPlannedActionLabel(item.actionDone)}`);
   }
 
-  const historyList =
+  let historyList =
     item.actionsHistory && item.actionsHistory.length > 0
-      ? item.actionsHistory
-      : item.actionDone
+      ? [...item.actionsHistory]
+      : item.actionDone ||
+        (item.productsDelivered && item.productsDelivered.length > 0) ||
+        (item.financialAction && item.financialAction.amount > 0) ||
+        (item.productsReturned && item.productsReturned.length > 0)
       ? [
           {
             timestamp: item.completedAt || item.createdAt,
             author: item.lastExecutedBy || item.agentUsername,
-            actionDone: item.actionDone,
+            actionDone: item.actionDone || 'joyiga borildi',
             financialAction: item.financialAction,
             productsDelivered: item.productsDelivered,
             deliveryPayment: item.deliveryPayment,
@@ -92,50 +104,144 @@ function buildExecutedActionSummary(item: DailyPlanItem): string {
         ]
       : [];
 
+  // Fallback: if closed/legacy plan has root financialAction or productsDelivered not duplicated inside actionsHistory
+  if (item.actionsHistory && item.actionsHistory.length > 0) {
+    const hasHistoryFin = item.actionsHistory.some(
+      (act) => act.financialAction && act.financialAction.amount > 0
+    );
+    const hasHistoryProd = item.actionsHistory.some(
+      (act) => act.productsDelivered && act.productsDelivered.length > 0
+    );
+    const hasHistoryRet = item.actionsHistory.some(
+      (act) => act.productsReturned && act.productsReturned.length > 0
+    );
+    const needRootFin = Boolean(!hasHistoryFin && item.financialAction && item.financialAction.amount > 0);
+    const needRootProd = Boolean(!hasHistoryProd && item.productsDelivered && item.productsDelivered.length > 0);
+    const needRootRet = Boolean(!hasHistoryRet && item.productsReturned && item.productsReturned.length > 0);
+
+    if (needRootFin || needRootProd || needRootRet) {
+      historyList.push({
+        timestamp: item.completedAt || item.createdAt,
+        author: item.lastExecutedBy || item.agentUsername,
+        actionDone: item.actionDone || 'joyiga borildi',
+        financialAction: needRootFin ? item.financialAction : undefined,
+        productsDelivered: needRootProd ? item.productsDelivered : undefined,
+        deliveryPayment: needRootProd ? item.deliveryPayment : undefined,
+        productsReturned: needRootRet ? item.productsReturned : undefined,
+      });
+    }
+  }
+
   historyList.forEach((act, idx) => {
     const prefix = historyList.length > 1 ? `[#${idx + 1}] ` : '';
     if (act.financialAction && act.financialAction.amount > 0) {
       const fa = act.financialAction;
-      let payStr = `${prefix}To'lov (${fa.methodLabel}): ${formatMoney(fa.amount)} USD`;
-      if (fa.amountUzs && fa.exchangeRate) {
-        payStr += ` (${new Intl.NumberFormat('en-US').format(fa.amountUzs)} so'm @ ${new Intl.NumberFormat('en-US').format(fa.exchangeRate)})`;
-      }
-      if (fa.splits && fa.splits.length > 0) {
-        const sp = fa.splits
-          .map((s) => `${s.methodLabel}: ${formatMoney(s.amount)}$`)
-          .join(' + ');
-        payStr += ` [${sp}]`;
-      }
-      lines.push(payStr);
+      const isNaqdMethod = (fa.methodLabel || fa.method || '').toLowerCase().includes('naqd');
+      const statusLabel = isNaqdMethod ? 'Naqd' : `Naqd (${fa.methodLabel || "To'lov"})`;
+
+      const paymentRows =
+        fa.splits && fa.splits.length > 0
+          ? fa.splits.filter((s) => (s.amount || 0) > 0)
+          : [
+              {
+                method: fa.method || 'naqd',
+                methodLabel: fa.methodLabel || "To'lov",
+                amount: fa.amount,
+                amountUzs: fa.amountUzs,
+                exchangeRate: fa.exchangeRate,
+              },
+            ];
+
+      lines.push(`${prefix}To'lovlar:`);
+      paymentRows.forEach((sp, sIdx) => {
+        let rowLine = `${sIdx + 1}. ${sp.methodLabel || "To'lov"} — ${formatMoney(sp.amount)}`;
+        if (sp.amountUzs && sp.exchangeRate) {
+          rowLine += ` (${new Intl.NumberFormat('en-US').format(sp.amountUzs)} so'm @ ${new Intl.NumberFormat('en-US').format(sp.exchangeRate)})`;
+        }
+        lines.push(rowLine);
+      });
+      lines.push(`Umumiy to'lov: ${formatMoney(fa.amount)} | Holat: ${statusLabel}`);
     }
 
     if (act.productsDelivered && act.productsDelivered.length > 0) {
-      const pList = act.productsDelivered
-        .map(
-          (p) =>
-            `${p.name} (${p.quantity} ${p.unit} = ${formatMoney(
-              p.totalPrice || p.quantity * p.unitPrice
-            )})`
-        )
-        .join(', ');
-      let dpText = '';
-      if (act.deliveryPayment) {
-        const dp = act.deliveryPayment;
-        dpText = ` [${dp.paymentLabel}`;
-        if (dp.paidAmount && dp.paidAmount > 0) {
-          dpText += `: to'landi ${formatMoney(dp.paidAmount)}`;
-        }
-        if (dp.debtAmount && dp.debtAmount > 0) {
-          dpText += `, nasiya +${formatMoney(dp.debtAmount)}`;
-        }
-        dpText += ']';
+      const dp = act.deliveryPayment || (historyList.length === 1 ? item.deliveryPayment : undefined);
+      const productsTotal =
+        Math.round(
+          act.productsDelivered.reduce(
+            (sum, p) => sum + (p.totalPrice || p.quantity * p.unitPrice),
+            0
+          ) * 100
+        ) / 100;
+      const effectiveTotal = dp?.totalAmount && dp.totalAmount > 0 ? dp.totalAmount : productsTotal;
+      const paidAmt = Math.round((dp?.paidAmount || 0) * 100) / 100;
+      const debtAmt = Math.round((dp?.debtAmount || 0) * 100) / 100;
+      const payType = dp?.paymentType || 'qarzga';
+
+      const isPureCredit = !dp || payType === 'qarzga' || (paidAmt <= 0 && debtAmt > 0);
+      const isPartialCredit = !isPureCredit && debtAmt > 0 && paidAmt > 0;
+
+      const frontModeTag = isPureCredit
+        ? 'Qarzga'
+        : isPartialCredit
+        ? payType === 'naqd'
+          ? 'Naqdga / Qarzga'
+          : `${dp?.paymentLabel || 'Naqdga'} / Qarzga`
+        : payType === 'naqd'
+        ? 'Naqdga'
+        : `Naqdga (${dp?.paymentLabel || payType})`;
+
+      lines.push(`${prefix}${frontModeTag} berilgan mahsulotlar:`);
+      act.productsDelivered.forEach((p, pIdx) => {
+        const lineSum = p.totalPrice || p.quantity * p.unitPrice;
+        lines.push(`${pIdx + 1}. ${p.name} — ${p.quantity} ${p.unit} (${formatMoney(lineSum)})`);
+      });
+
+      if (paidAmt > 0) {
+        const delivSplits =
+          dp?.splits && dp.splits.length > 0
+            ? dp.splits.filter((s) => (s.amount || 0) > 0)
+            : [
+                {
+                  methodLabel:
+                    dp?.paymentLabel || (payType === 'naqd' ? 'Naqd pul' : payType),
+                  amount: paidAmt,
+                  amountUzs: dp?.paidAmountUzs,
+                  exchangeRate: dp?.exchangeRate,
+                },
+              ];
+        lines.push(`To'lovlar:`);
+        delivSplits.forEach((sp, sIdx) => {
+          let spLine = `${sIdx + 1}. ${sp.methodLabel || "To'lov"} — ${formatMoney(sp.amount)}`;
+          if (sp.amountUzs && sp.exchangeRate) {
+            spLine += ` (${new Intl.NumberFormat('en-US').format(sp.amountUzs)} so'm @ ${new Intl.NumberFormat('en-US').format(sp.exchangeRate)})`;
+          }
+          lines.push(spLine);
+        });
       }
-      lines.push(`${prefix}Berildi: ${pList}${dpText}`);
+
+      let statusText = 'Qarz';
+      if (isPureCredit) {
+        statusText = 'Qarz';
+      } else if (isPartialCredit) {
+        statusText = `Qarz / Naqd (To'lov: ${formatMoney(paidAmt)}, Qarz: ${formatMoney(debtAmt)})`;
+      } else {
+        const paidDisplay = paidAmt > 0 ? paidAmt : effectiveTotal;
+        const methodPart =
+          payType === 'naqd'
+            ? 'Naqd'
+            : `${dp?.paymentLabel || payType} (Naqd)`;
+        statusText =
+          paidDisplay > 0
+            ? `${methodPart} — To'lov: ${formatMoney(paidDisplay)}`
+            : methodPart;
+      }
+
+      lines.push(`Umumiy summa: ${formatMoney(effectiveTotal)} | Holat: ${statusText}`);
     }
 
     if (act.productsReturned && act.productsReturned.length > 0) {
       const rList = act.productsReturned
-        .map((r) => `${r.name} (${r.quantity} ${r.unit})`)
+        .map((r, rIdx) => `${rIdx + 1}. ${r.name} — ${r.quantity} ${r.unit}`)
         .join(', ');
       lines.push(`${prefix}Qaytarildi: ${rList}`);
     }
@@ -145,6 +251,78 @@ function buildExecutedActionSummary(item: DailyPlanItem): string {
     return "Hali amal bajarilmagan";
   }
   return lines.join('\n');
+}
+
+function getPlanBalanceAtDisplay(
+  item: DailyPlanItem,
+  client: Client | undefined,
+  lastOps: ClientLastOperationsInfo
+): { isClosed: boolean; debt: number; advance: number } {
+  const isClosed = Boolean(item.isClosed || item.status === 'yopildi');
+  if (!isClosed) {
+    return {
+      isClosed: false,
+      debt: lastOps.currentDebt,
+      advance: lastOps.currentAdvance,
+    };
+  }
+
+  if (item.closedClientDebt !== undefined || item.closedClientAdvance !== undefined) {
+    return {
+      isClosed: true,
+      debt: Math.round(Math.max(0, Number(item.closedClientDebt) || 0) * 100) / 100,
+      advance: Math.round(Math.max(0, Number(item.closedClientAdvance) || 0) * 100) / 100,
+    };
+  }
+
+  if (!client) {
+    return {
+      isClosed: true,
+      debt: lastOps.currentDebt,
+      advance: lastOps.currentAdvance,
+    };
+  }
+
+  const closeRaw =
+    (item as any).closedDisplayDate ||
+    item.closedAt ||
+    (item.planDate ? `${item.planDate}T23:59:59.999` : item.createdAt);
+  const closeDateKey =
+    (item as any).lastClosedDateKey ||
+    (item.closedAt ? String(item.closedAt).slice(0, 10) : '') ||
+    (item.planDate ? String(item.planDate).slice(0, 10) : '');
+  const closeMs = closeRaw ? new Date(closeRaw).getTime() : NaN;
+
+  if (!Number.isFinite(closeMs) || !Array.isArray(client.logs) || client.logs.length === 0) {
+    return {
+      isClosed: true,
+      debt: lastOps.currentDebt,
+      advance: lastOps.currentAdvance,
+    };
+  }
+
+  let laterDelta = 0;
+  for (const log of client.logs) {
+    if (!log) continue;
+    if ((log as any).planId && (log as any).planId === item.id) continue;
+    const logMs = log.timestamp ? new Date(log.timestamp).getTime() : NaN;
+    if (!Number.isFinite(logMs)) continue;
+    const logDateKey = String(log.timestamp).slice(0, 10);
+    const isStrictlyLaterDay = Boolean(closeDateKey && logDateKey && logDateKey > closeDateKey);
+    const isLaterOnDiffPlan =
+      Boolean((log as any).planId && (log as any).planId !== item.id) && logMs > closeMs;
+    if (isStrictlyLaterDay || isLaterOnDiffPlan || (!closeDateKey && logMs > closeMs)) {
+      laterDelta += getClientLogNetDelta(log);
+    }
+  }
+
+  const currentNet = Math.round(((client.currentDebt || 0) - (client.currentAdvance || 0)) * 100) / 100;
+  const netAtClose = Math.round((currentNet - laterDelta) * 100) / 100;
+  return {
+    isClosed: true,
+    debt: netAtClose > 0 ? netAtClose : 0,
+    advance: netAtClose < 0 ? Math.round(Math.abs(netAtClose) * 100) / 100 : 0,
+  };
 }
 
 function wrapCanvasText(
@@ -234,6 +412,16 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
   );
   const printedAtStr = formatDateDMY(new Date().toISOString());
 
+  const closedPlansCount = effectivePlans.filter((p) =>
+    Boolean(p.isClosed || p.status === 'yopildi')
+  ).length;
+  const balanceColumnTitle =
+    effectivePlans.length > 0 && closedPlansCount === effectivePlans.length
+      ? 'Yopilgan holatdagi qarzdorlik / Haqdorlik'
+      : closedPlansCount > 0
+      ? 'Qarzdorlik / Haqdorlik (Yopilgan va Joriy)'
+      : 'Joriy qarz / Haqdorlik';
+
   const showTempMessage = (msg: string) => {
     setStatusMessage(msg);
     setTimeout(() => setStatusMessage(null), 4000);
@@ -242,7 +430,9 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
   const buildRowsData = () => {
     return effectivePlans.map((item, index) => {
       const plannedLabel = formatPlannedActionLabel(item.plannedAction || item.actionDone);
+      const clientObj = clients.find((c) => c.id === item.clientId);
       const lastOps = getClientLastOperations(item.clientId, clients, allSystemPlans);
+      const balSnap = getPlanBalanceAtDisplay(item, clientObj, lastOps);
 
       const agentName = getAgentDisplayName(item.agentUsername);
       const executor =
@@ -264,13 +454,27 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
         : addressCell;
 
       const debtLines: string[] = [];
-      if (lastOps.currentDebt > 0) {
-        debtLines.push(`Qarzdorlik: ${formatMoney(lastOps.currentDebt)}`);
+      if (balSnap.isClosed) {
+        if (balSnap.debt > 0) {
+          debtLines.push(`Yopilgandagi qarzdorlik: ${formatMoney(balSnap.debt)}`);
+        }
+        if (balSnap.advance > 0) {
+          debtLines.push(`Yopilgandagi haqdorlik: ${formatMoney(balSnap.advance)}`);
+        }
+      } else {
+        if (balSnap.debt > 0) {
+          debtLines.push(`Qarzdorlik: ${formatMoney(balSnap.debt)}`);
+        }
+        if (balSnap.advance > 0) {
+          debtLines.push(`Haqdorlik: ${formatMoney(balSnap.advance)}`);
+        }
       }
-      if (lastOps.currentAdvance > 0) {
-        debtLines.push(`Haqdorlik: ${formatMoney(lastOps.currentAdvance)}`);
-      }
-      const debtAdvanceCell = debtLines.length > 0 ? debtLines.join('\n') : '0 USD';
+      const debtAdvanceCell =
+        debtLines.length > 0
+          ? debtLines.join('\n')
+          : balSnap.isClosed
+          ? 'Yopilganda: 0 USD'
+          : '0 USD';
 
       const payDetail =
         lastOps.lastPaymentDateFormatted && lastOps.lastPaymentAmount && lastOps.lastPaymentAmount > 0
@@ -345,7 +549,7 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
     const padY = 24;
     const innerWidth = logicalWidth - padX * 2;
 
-    const colRatios = [0.035, 0.11, 0.12, 0.09, 0.125, 0.105, 0.165, 0.15, 0.1];
+    const colRatios = [0.035, 0.11, 0.12, 0.09, 0.125, 0.105, 0.155, 0.16, 0.1];
     const colWidths = colRatios.map((r) => Math.floor(innerWidth * r));
     const usedWidth = colWidths.slice(0, -1).reduce((a, b) => a + b, 0);
     colWidths[colWidths.length - 1] = innerWidth - usedWidth;
@@ -356,8 +560,8 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
       'Mijoz F.I.Sh',
       'Telefon',
       'Manzil',
-      'Joriy qarz / Haqdorlik',
-      'Oxirgi marta pul bergan va mahsulot amaliyoti (d/m/y)',
+      balanceColumnTitle,
+      'Oxirgi marta pul bergan va mahsulot amaliyoti',
       "Rejadagi va Bajarilgan amallar (To'lov / Mahsulot)",
       'Holati / Sabab / Izoh',
     ];
@@ -666,8 +870,8 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
             'Mijoz F.I.Sh',
             'Telefon',
             'Manzil',
-            'Joriy qarz / Haqdorlik',
-            "Oxirgi marta pul bergan va mahsulot amaliyoti (d/m/y)",
+            balanceColumnTitle,
+            "Oxirgi marta pul bergan va mahsulot amaliyoti",
             "Rejadagi va Bajarilgan amallar (To'lov / Mahsulot)",
             'Holati / Sabab / Izoh',
           ],
@@ -699,8 +903,8 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
           3: { cellWidth: 24 },
           4: { cellWidth: 34 },
           5: { cellWidth: 29, fontStyle: 'bold' },
-          6: { cellWidth: 46 },
-          7: { cellWidth: 50 },
+          6: { cellWidth: 44 },
+          7: { cellWidth: 52 },
           8: { cellWidth: 30 },
         },
         didDrawPage: (data) => {
@@ -769,10 +973,10 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
               Manzil
             </th>
             <th className="border border-black px-1.5 py-1.5 text-left font-extrabold w-[10.5%]">
-              Joriy qarz / Haqdorlik
+              {balanceColumnTitle}
             </th>
             <th className="border border-black px-1.5 py-1.5 text-left font-extrabold w-[16%]">
-              Oxirgi marta pul bergan va mahsulot amaliyoti (d/m/y)
+              Oxirgi marta pul bergan va mahsulot amaliyoti
             </th>
             <th className="border border-black px-1.5 py-1.5 text-left font-extrabold w-[17%]">
               Rejadagi va Bajarilgan amallar (To&apos;lov / Mahsulot)
@@ -787,7 +991,9 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
             const plannedLabel = formatPlannedActionLabel(
               item.plannedAction || item.actionDone
             );
+            const clientObj = clients.find((c) => c.id === item.clientId);
             const lastOps = getClientLastOperations(item.clientId, clients, allSystemPlans);
+            const balSnap = getPlanBalanceAtDisplay(item, clientObj, lastOps);
             const payDetail =
               lastOps.lastPaymentDateFormatted && lastOps.lastPaymentAmount && lastOps.lastPaymentAmount > 0
                 ? `${lastOps.lastPaymentDateFormatted} — ${formatMoney(lastOps.lastPaymentAmount)} (${lastOps.lastPaymentMethod || "To'lov"})`
@@ -830,18 +1036,20 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
                   {item.clientLandmark ? ` (${item.clientLandmark})` : ''}
                 </td>
                 <td className="border border-black px-1.5 py-1.5 align-top font-mono text-[10px] break-words">
-                  {lastOps.currentDebt > 0 && (
+                  {balSnap.debt > 0 && (
                     <div className="font-extrabold">
-                      Qarzdorlik: {formatMoney(lastOps.currentDebt)}
+                      {balSnap.isClosed ? 'Yopilgandagi qarzdorlik: ' : 'Qarzdorlik: '}
+                      {formatMoney(balSnap.debt)}
                     </div>
                   )}
-                  {lastOps.currentAdvance > 0 && (
-                    <div className={`font-extrabold ${lastOps.currentDebt > 0 ? 'mt-0.5' : ''}`}>
-                      Haqdorlik: {formatMoney(lastOps.currentAdvance)}
+                  {balSnap.advance > 0 && (
+                    <div className={`font-extrabold ${balSnap.debt > 0 ? 'mt-0.5' : ''}`}>
+                      {balSnap.isClosed ? 'Yopilgandagi haqdorlik: ' : 'Haqdorlik: '}
+                      {formatMoney(balSnap.advance)}
                     </div>
                   )}
-                  {lastOps.currentDebt <= 0 && lastOps.currentAdvance <= 0 && (
-                    <span>0 USD</span>
+                  {balSnap.debt <= 0 && balSnap.advance <= 0 && (
+                    <span>{balSnap.isClosed ? 'Yopilganda: 0 USD' : '0 USD'}</span>
                   )}
                 </td>
                 <td className="border border-black px-1.5 py-1.5 align-top text-[10px] break-words">

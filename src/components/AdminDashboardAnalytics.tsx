@@ -85,6 +85,7 @@ import {
   Globe,
   Cpu,
   Clock,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 interface Props {
@@ -1760,6 +1761,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const [minActionCount, setMinActionCount] = useState<string>('');
   const [maxActionCount, setMaxActionCount] = useState<string>('');
   const [actionCountSort, setActionCountSort] = useState<'date_desc' | 'count_desc' | 'count_asc'>('date_desc');
+  const [isBlock4MobileFiltersOpen, setIsBlock4MobileFiltersOpen] = useState(false);
 
   const toggleClientExpand = (key: string) => {
     setExpandedClientKeys((prev) => {
@@ -6130,8 +6132,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       {effectiveBlockView === 'block4' && (
         <div className="bg-white rounded-3xl border border-rose-100 shadow-xs overflow-hidden">
           {/* Banner */}
-          <div className="p-4 sm:p-6 bg-gradient-to-r from-neutral-950 via-rose-950 to-neutral-900 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
+          <div className="p-3 sm:p-6 bg-gradient-to-r from-neutral-950 via-rose-950 to-neutral-900 text-white flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-4">
+            <div className="hidden sm:block">
               <div className="flex items-center gap-2 mb-1">
                 <div className="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-xs">
                   <Activity className="w-4 h-4" />
@@ -6145,8 +6147,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               </p>
             </div>
 
-            {/* Quick KPI & Excel Export */}
-            <div className="flex items-center gap-2 flex-wrap">
+            {/* Quick KPI, Mobile Filters Toggle & Compact Excel Export */}
+            <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
               {!isAgent && (
                 <>
                   <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
@@ -6165,22 +6167,54 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 </>
               )}
 
+              {/* Mobile-only collapsible filter toggle */}
+              <button
+                type="button"
+                onClick={() => setIsBlock4MobileFiltersOpen((prev) => !prev)}
+                className={`sm:hidden flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition min-h-[34px] cursor-pointer ${
+                  isBlock4MobileFiltersOpen || isActionFilterActive
+                    ? 'bg-rose-600 border-rose-500 text-white'
+                    : 'bg-white/10 hover:bg-white/20 border-white/20 text-white'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Filtrlar</span>
+                {isActionFilterActive && (
+                  <span className="px-1 py-0.2 rounded bg-white/20 text-[9px] font-extrabold">
+                    Faol
+                  </span>
+                )}
+                {isBlock4MobileFiltersOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+
               {/* 4-Blok Excel Export with Black Borders */}
               <button
                 type="button"
                 onClick={handleExportActionsExcel}
                 disabled={isExportingActions || filteredActionItems.length === 0}
-                className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-50 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[40px] cursor-pointer shrink-0"
+                className="flex items-center gap-1.5 sm:gap-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-50 text-white px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[34px] sm:min-h-[40px] cursor-pointer shrink-0"
                 title="4-blokni Excel (.xlsx) formatda qora borderlar bilan yuklab olish"
               >
-                <Download className={`w-4 h-4 ${isExportingActions ? 'animate-bounce' : ''}`} />
-                <span>{isExportingActions ? "Yuklanmoqda..." : "4-Blok Excel (.xlsx)"}</span>
+                <Download className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isExportingActions ? 'animate-bounce' : ''}`} />
+                <span className="sm:hidden">{isExportingActions ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}</span>
+                <span className="hidden sm:inline">{isExportingActions ? "Yuklanmoqda..." : "4-Blok Excel (.xlsx)"}</span>
               </button>
             </div>
           </div>
 
           {/* 4-Blok Workflow Controls: Step 1 (Dates), Step 2 (Action Type), Step 3 (Region/District) */}
-          <div className="p-4 bg-neutral-50/80 border-b border-neutral-200/80 space-y-3.5">
+          <div
+            className={
+              isBlock4MobileFiltersOpen || !isAgent
+                ? 'p-3 sm:p-4 bg-neutral-50/80 border-b border-neutral-200/80 space-y-3.5'
+                : 'hidden sm:block p-4 bg-neutral-50/80 border-b border-neutral-200/80 space-y-3.5'
+            }
+          >
+            <div className={`${isBlock4MobileFiltersOpen ? 'block' : 'hidden sm:block'} space-y-3.5`}>
             {/* STEP 1: Eng avval ma'lum muddat oralig'ini tanlash */}
             <div className="p-3 bg-white rounded-2xl border border-neutral-200/90 shadow-2xs space-y-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -6545,6 +6579,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                   )}
                 </div>
               </div>
+            </div>
             </div>
 
             {/* 4-Blok Summary Metric Cards: Faqat admin uchun (agentlarda yashirin) */}

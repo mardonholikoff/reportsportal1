@@ -184,8 +184,8 @@ export const AgentRemindersSection: React.FC<AgentRemindersSectionProps> = ({
 
   return (
     <div className="bg-white rounded-2xl border border-amber-200 shadow-xs overflow-hidden mb-5">
-      {/* Top Banner Header */}
-      <div className="px-4 sm:px-6 py-4 bg-gradient-to-r from-amber-500 via-amber-600 to-orange-600 text-white flex flex-wrap items-center justify-between gap-3">
+      {/* Top Banner Header (hidden on mobile per agent mobile UX) */}
+      <div className="hidden sm:flex px-4 sm:px-6 py-4 bg-gradient-to-r from-amber-500 via-amber-600 to-orange-600 text-white flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0">
             <BellRing className="w-5 h-5 text-white" />
@@ -238,33 +238,33 @@ export const AgentRemindersSection: React.FC<AgentRemindersSectionProps> = ({
       </div>
 
       {/* Section 1: Interactive Calendar */}
-      <div className="p-4 sm:p-5 bg-amber-50/40 border-b border-amber-200/80">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <div className="flex items-center gap-2">
-            <CalendarIcon className="w-4 h-4 text-amber-600" />
-            <h3 className="text-sm font-extrabold text-neutral-900">
-              Eslatmalar Kalendari — {UZ_MONTH_NAMES[currentMonthDate.getMonth()]}{' '}
-              {currentMonthDate.getFullYear()}
+      <div className="p-2.5 sm:p-5 bg-amber-50/40 border-b border-amber-200/80">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 mb-2.5 sm:mb-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <CalendarIcon className="w-4 h-4 text-amber-600 hidden sm:block" />
+            <h3 className="text-xs sm:text-sm font-extrabold text-neutral-900">
+              <span className="hidden sm:inline">Eslatmalar Kalendari — </span>
+              {UZ_MONTH_NAMES[currentMonthDate.getMonth()]} {currentMonthDate.getFullYear()}
             </h3>
             {selectedDate && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-600 text-white text-xs font-bold">
-                <span>Tanlangan sana: {formatYMDToUz(selectedDate)}</span>
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg bg-amber-600 text-white text-[11px] sm:text-xs font-bold">
+                <span>{formatYMDToUz(selectedDate)}</span>
                 <button
                   type="button"
                   onClick={() => setSelectedDate(null)}
-                  className="underline ml-1 hover:text-amber-100 cursor-pointer"
+                  className="underline ml-0.5 hover:text-amber-100 cursor-pointer"
                 >
-                  Barchasini ko&apos;rsatish
+                  Hammasi
                 </button>
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               onClick={handlePrevMonth}
-              className="p-2 rounded-xl bg-white border border-neutral-200 hover:bg-neutral-100 text-neutral-700 cursor-pointer shadow-2xs"
+              className="p-1.5 sm:p-2 rounded-xl bg-white border border-neutral-200 hover:bg-neutral-100 text-neutral-700 cursor-pointer shadow-2xs"
               title="Oldingi oy"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -272,15 +272,16 @@ export const AgentRemindersSection: React.FC<AgentRemindersSectionProps> = ({
             <button
               type="button"
               onClick={handleJumpToday}
-              className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 hover:bg-amber-50 text-xs font-bold text-neutral-800 cursor-pointer shadow-2xs"
+              className="px-2.5 py-1.5 rounded-xl bg-white border border-neutral-200 hover:bg-amber-50 text-[11px] sm:text-xs font-bold text-neutral-800 cursor-pointer shadow-2xs"
             >
-              Bugun ({formatYMDToUz(todayYMD)})
+              <span className="sm:hidden">Bugun</span>
+              <span className="hidden sm:inline">Bugun ({formatYMDToUz(todayYMD)})</span>
             </button>
             {selectedDate && (
               <button
                 type="button"
                 onClick={() => setSelectedDate(null)}
-                className="px-3 py-1.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-xs font-bold text-white cursor-pointer shadow-2xs"
+                className="hidden sm:inline-block px-3 py-1.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-xs font-bold text-white cursor-pointer shadow-2xs"
               >
                 Barcha sanalar
               </button>
@@ -288,7 +289,7 @@ export const AgentRemindersSection: React.FC<AgentRemindersSectionProps> = ({
             <button
               type="button"
               onClick={handleNextMonth}
-              className="p-2 rounded-xl bg-white border border-neutral-200 hover:bg-neutral-100 text-neutral-700 cursor-pointer shadow-2xs"
+              className="p-1.5 sm:p-2 rounded-xl bg-white border border-neutral-200 hover:bg-neutral-100 text-neutral-700 cursor-pointer shadow-2xs"
               title="Keyingi oy"
             >
               <ChevronRight className="w-4 h-4" />
@@ -410,8 +411,8 @@ export const AgentRemindersSection: React.FC<AgentRemindersSectionProps> = ({
         </div>
       </div>
 
-      {/* Section 2: Reminders Filter Bar & Simplified Table Below Calendar */}
-      <div className="p-4 sm:p-5 border-b border-neutral-200 bg-white flex flex-wrap items-center justify-between gap-3">
+      {/* Section 2: Reminders Filter Bar & Search (hidden on mobile) */}
+      <div className="hidden sm:flex p-4 sm:p-5 border-b border-neutral-200 bg-white flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 text-xs font-extrabold text-neutral-700 mr-1">
             <Filter className="w-3.5 h-3.5 text-amber-600" />

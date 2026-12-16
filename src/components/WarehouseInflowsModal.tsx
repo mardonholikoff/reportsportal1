@@ -502,6 +502,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           z.productName || '',
           z.mark1 || '',
           z.unitLabel || '',
+          z.supplierName || '',
           z.createdBy || '',
           z.note || '',
         ].join(' ');
@@ -1585,6 +1586,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                         <th className="py-3 px-3">Brend / Mahsulot nomi</th>
                         <th className="py-3 px-3 text-right">Miqdor</th>
                         <th className="py-3 px-3 text-right">Kirim narxi</th>
+                        <th className="py-3 px-3">Yetkazib beruvchi</th>
                         <th className="py-3 px-3 text-right">Jami summa</th>
                         <th className="py-3 px-3">Kim kiritdi</th>
                         <th className="py-3 px-3">Izoh</th>
@@ -1597,7 +1599,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                       {filteredZakup.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={onDeleteZakupIntake ? 9 : 8}
+                            colSpan={onDeleteZakupIntake ? 10 : 9}
                             className="py-10 text-center text-neutral-500 text-xs"
                           >
                             Tanlangan sana va qidiruv bo&apos;yicha zakup kirimlari topilmadi.
@@ -1654,6 +1656,9 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                   {' '}
                                   / {z.unitLabel || 'dona'}
                                 </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-xs font-semibold text-violet-900">
+                                {z.supplierName || <span className="text-neutral-400 font-normal">-</span>}
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono font-extrabold text-violet-950 whitespace-nowrap">
                                 {formatMoney(z.totalSum)}
@@ -1719,6 +1724,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                             {formatNumber(stats.zakupTotalPieces)} dona
                           </td>
                           <td className="py-3 px-3 text-right text-neutral-500">—</td>
+                          <td className="py-3 px-3 text-neutral-500">—</td>
                           <td className="py-3 px-3 text-right font-mono font-extrabold text-violet-950 text-sm whitespace-nowrap">
                             {formatMoney(stats.zakupTotalSum)}
                           </td>

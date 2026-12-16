@@ -43,6 +43,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
   Check,
   Calendar,
   TrendingUp,
@@ -203,6 +205,10 @@ export const ClientTable: React.FC<Props> = ({
     const next = !allSummaryRevealed;
     setRevealedSummary({ debt: next, advance: next, netBalance: next });
   };
+
+  const [isBlock1FiltersOpen, setIsBlock1FiltersOpen] = useState(false);
+  const [isBlock1SummaryOpen, setIsBlock1SummaryOpen] = useState(false);
+  const [isBlock2FiltersOpen, setIsBlock2FiltersOpen] = useState(false);
 
   // =========================================================================
   // 2-BLOK STATES (Mahsulotlar asosida filtr, maxsus vaqt oralig'i, ko'p/kam olganlar)
@@ -1972,6 +1978,37 @@ export const ClientTable: React.FC<Props> = ({
               )}
             </div>
 
+            {/* Collapsible Toggle for Block 1 Filters, Daily Range & Excel */}
+            <button
+              type="button"
+              onClick={() => setIsBlock1FiltersOpen((prev) => !prev)}
+              className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer min-h-[42px] ${
+                isBlock1FiltersOpen || isBlock1FilterActive
+                  ? 'bg-rose-50 text-rose-900 border-rose-300'
+                  : 'bg-neutral-50 hover:bg-neutral-100 text-neutral-800 border-neutral-200'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-rose-700 shrink-0" />
+                <span>Filtrlar, kunlik va Excel (.xlsx)</span>
+                {isBlock1FilterActive && (
+                  <span className="px-2 py-0.5 rounded-md bg-rose-700 text-white text-[10px] font-extrabold">
+                    Faol
+                  </span>
+                )}
+              </span>
+              <span className="flex items-center gap-1 text-[11px] text-neutral-600">
+                <span>{isBlock1FiltersOpen ? 'Yopish' : 'Ochish'}</span>
+                {isBlock1FiltersOpen ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </span>
+            </button>
+
+            {isBlock1FiltersOpen && (
+              <div className="space-y-3.5 pt-1">
             {/* Filters & Export Row (Faqat Viloyat, Tuman va Yangi qo'shilganlar saralash) */}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-2">
@@ -2297,17 +2334,32 @@ export const ClientTable: React.FC<Props> = ({
                 </button>
               )}
             </div>
+              </div>
+            )}
           </div>
 
-          {/* 1-Blok Xulosaviy qiymatlar (Mahsulotlar jami qiymati olib tashlangan) */}
+          {/* 1-Blok Xulosaviy qiymatlar (Yopiq turadi, bossa ochiladi) */}
           <div
-            className={`rounded-2xl p-4 border shadow-xs transition ${
+            className={`rounded-2xl p-3.5 sm:p-4 border shadow-xs transition ${
               isBlock1FilterActive
                 ? 'bg-gradient-to-r from-rose-50/90 via-white to-emerald-50/60 border-rose-300 ring-1 ring-rose-200/70'
                 : 'bg-white border-rose-100'
             }`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-neutral-200/80">
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => setIsBlock1SummaryOpen((prev) => !prev)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setIsBlock1SummaryOpen((prev) => !prev);
+                }
+              }}
+              className={`flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none ${
+                isBlock1SummaryOpen ? 'pb-3 mb-3 border-b border-neutral-200/80' : ''
+              }`}
+            >
               <div className="flex items-center gap-2 flex-wrap">
                 <span
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold uppercase tracking-wider ${
@@ -2359,7 +2411,15 @@ export const ClientTable: React.FC<Props> = ({
                 )}
                 <button
                   type="button"
-                  onClick={toggleAllSummaryVisibility}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!isBlock1SummaryOpen) {
+                      setIsBlock1SummaryOpen(true);
+                      if (!allSummaryRevealed) toggleAllSummaryVisibility();
+                    } else {
+                      toggleAllSummaryVisibility();
+                    }
+                  }}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
                     allSummaryRevealed
                       ? 'bg-neutral-900 text-white border-neutral-900'
@@ -2378,9 +2438,17 @@ export const ClientTable: React.FC<Props> = ({
                   )}
                   <span>{allSummaryRevealed ? 'Yashirish' : "Xulosani ko'rish"}</span>
                 </button>
+                <span className="p-1 rounded-lg bg-neutral-100 text-neutral-700">
+                  {isBlock1SummaryOpen ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </span>
               </div>
             </div>
 
+            {isBlock1SummaryOpen && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
               {/* 1. Mijozlar soni va holati (ixcham) */}
               <div className="p-2.5 rounded-xl bg-neutral-50 border border-neutral-200/90 flex flex-col justify-center">
@@ -2536,6 +2604,7 @@ export const ClientTable: React.FC<Props> = ({
                 )}
               </div>
             </div>
+            )}
           </div>
 
           {/* Empty State */}
@@ -2966,7 +3035,7 @@ export const ClientTable: React.FC<Props> = ({
       {activeClientBlock === 'block2' && (
         <>
           <div className="bg-white rounded-2xl p-4 sm:p-5 border border-indigo-100 shadow-xs space-y-4">
-            {/* Search & Excel Export Row */}
+            {/* Search & Collapsible Filters Toggle Row */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="relative flex-1">
                 <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-indigo-600">
@@ -2992,15 +3061,44 @@ export const ClientTable: React.FC<Props> = ({
               </div>
 
               <button
-                onClick={handleExportBlock2Excel}
-                disabled={isExportingBlock2 || block2FilteredRows.length === 0}
-                className="flex items-center justify-center gap-1.5 px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 rounded-xl border border-emerald-200 text-xs font-bold text-emerald-900 transition min-h-[42px] disabled:opacity-50 cursor-pointer shrink-0"
-                title="2-Blok jadvalini Excel (.xlsx) formatida yuklab olish"
+                type="button"
+                onClick={() => setIsBlock2FiltersOpen((prev) => !prev)}
+                className={`flex items-center justify-between sm:justify-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold transition min-h-[42px] cursor-pointer shrink-0 ${
+                  isBlock2FiltersOpen || isBlock2FilterActive
+                    ? 'bg-indigo-700 text-white border-indigo-700 shadow-xs'
+                    : 'bg-neutral-50 hover:bg-indigo-50/70 text-indigo-950 border-indigo-200'
+                }`}
               >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-                <span>{isExportingBlock2 ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}</span>
+                <span className="flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                  <span>Filtrlar, sana va Excel (.xlsx)</span>
+                  {isBlock2FilterActive && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/20 text-[10px] font-extrabold">
+                      Faol
+                    </span>
+                  )}
+                </span>
+                {isBlock2FiltersOpen ? (
+                  <ChevronUp className="w-4 h-4 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 shrink-0" />
+                )}
               </button>
             </div>
+
+            {isBlock2FiltersOpen && (
+              <div className="space-y-4 pt-1 border-t border-indigo-100/80">
+                <div className="flex items-center justify-end">
+                  <button
+                    onClick={handleExportBlock2Excel}
+                    disabled={isExportingBlock2 || block2FilteredRows.length === 0}
+                    className="flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-50 hover:bg-emerald-100 rounded-xl border border-emerald-200 text-xs font-bold text-emerald-900 transition min-h-[38px] disabled:opacity-50 cursor-pointer shrink-0"
+                    title="2-Blok jadvalini Excel (.xlsx) formatida yuklab olish"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                    <span>{isExportingBlock2 ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}</span>
+                  </button>
+                </div>
 
             {/* 1-Qadam: Maxsus kun yoki vaqt oralig'ini tanlash */}
             <div className="p-3.5 rounded-2xl bg-indigo-50/50 border border-indigo-100 space-y-2.5">
@@ -3488,6 +3586,8 @@ export const ClientTable: React.FC<Props> = ({
                   <X className="w-3.5 h-3.5" />
                   <span>2-Blok filtrlarini tozalash</span>
                 </button>
+              </div>
+            )}
               </div>
             )}
           </div>

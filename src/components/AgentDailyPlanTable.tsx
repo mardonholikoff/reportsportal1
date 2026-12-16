@@ -545,7 +545,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
         </div>
 
         {/* Export & Create Plan Buttons */}
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto sm:flex sm:items-center sm:gap-2">
           {(displayedPlans.length > 0 || validPlans.length > 0) && (
             <>
               <button
@@ -574,10 +574,10 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                     `Sana: ${formatDateDMY(todayStr)}`
                   );
                 }}
-                className="flex items-center gap-1 bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-900 text-white px-2.5 py-1 rounded-lg text-[11px] font-semibold shadow-xs transition min-h-[30px] cursor-pointer"
+                className="flex items-center justify-center gap-1.5 bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-900 text-white px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-xs font-bold shadow-xs transition min-h-[36px] sm:min-h-[34px] cursor-pointer whitespace-nowrap"
                 title="Bugungi faol rejani qora chegarali alohida Excel (.xlsx) formatda yuklab olish"
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
                 <span>Excel agent</span>
               </button>
 
@@ -599,20 +599,20 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                     'Agent_Reja_va_Amallar'
                   )
                 }
-                className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white px-2.5 py-1 rounded-lg text-[11px] font-semibold shadow-xs transition min-h-[30px] cursor-pointer"
+                className="flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-xs font-bold shadow-xs transition min-h-[36px] sm:min-h-[34px] cursor-pointer whitespace-nowrap"
                 title="Yopilgan va yopilmagan amallar jadvalini to'liq va batafsil Excel (.xlsx) formatda yuklab olish"
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
                 <span>Excel</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setIsPlanPdfModalOpen(true)}
-                className="flex items-center gap-1 bg-neutral-900 hover:bg-black text-white px-2.5 py-1 rounded-lg text-[11px] font-semibold shadow-xs transition min-h-[30px] cursor-pointer"
+                className="flex items-center justify-center gap-1.5 bg-neutral-900 hover:bg-black text-white px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-xs font-bold shadow-xs transition min-h-[36px] sm:min-h-[34px] cursor-pointer whitespace-nowrap"
                 title="Yopilgan va yopilmagan amallar jadvalini batafsil PDF / Print / Excel formatda yuklab olish"
               >
-                <Printer className="w-3.5 h-3.5" />
+                <Printer className="w-3.5 h-3.5 shrink-0" />
                 <span>PDF / Print</span>
               </button>
             </>
@@ -620,18 +620,20 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
 
           <button
             onClick={onOpenCreatePlan}
-            className="flex items-center gap-1.5 bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[34px] sm:min-h-[38px] cursor-pointer"
+            className={`flex items-center justify-center gap-1.5 bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white px-3 py-1.5 rounded-xl text-[11.5px] sm:text-sm font-bold shadow-xs transition min-h-[36px] sm:min-h-[38px] cursor-pointer whitespace-nowrap ${
+              displayedPlans.length === 0 && validPlans.length === 0 ? 'col-span-2 sm:col-span-1' : ''
+            }`}
           >
-            <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
+            <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] shrink-0" />
             <span>Reja tuzish</span>
           </button>
         </div>
       </div>
 
       {/* Collapsible Filter Toggles Strip */}
-      <div className="px-3.5 sm:px-4 py-2 bg-rose-50/30 border-b border-rose-100 space-y-2 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 flex-wrap">
+      <div className="px-3 sm:px-4 py-2 sm:py-2.5 bg-rose-50/30 border-b border-rose-100 space-y-2 text-xs">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2">
+          <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto sm:flex sm:items-center sm:flex-wrap">
             {/* Bugungi faol rejalar (Default) */}
             <button
               type="button"
@@ -639,14 +641,14 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                 setDateFilter('today_active');
                 setClosureTypeFilter('all');
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold border transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer min-h-[36px] sm:min-h-[32px] leading-tight text-center ${
                 dateFilter === 'today_active'
                   ? 'bg-rose-700 text-white border-rose-700 shadow-2xs'
                   : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
               }`}
             >
               <Clock className="w-3.5 h-3.5 shrink-0" />
-              <span>Bugungi faol rejalar</span>
+              <span className="truncate">Bugungi faol rejalar</span>
             </button>
 
             {/* Hamma ochiq rejalar (aniq sanaga oid emas, barcha yopilmagan rejalar) */}
@@ -656,21 +658,21 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                 setDateFilter('all_open');
                 setClosureTypeFilter('all');
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold border transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer min-h-[36px] sm:min-h-[32px] leading-tight text-center ${
                 dateFilter === 'all_open'
                   ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
                   : 'bg-white text-amber-900 border-amber-200 hover:bg-amber-50'
               }`}
             >
               <Unlock className="w-3.5 h-3.5 shrink-0" />
-              <span>Hamma ochiq rejalar ({allOpenPlansCount})</span>
+              <span className="truncate">Hamma ochiq ({allOpenPlansCount})</span>
             </button>
 
             {/* Sana bo'yicha filtr toggle */}
             <button
               type="button"
               onClick={() => setIsDateFilterOpen((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold border transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer min-h-[36px] sm:min-h-[32px] leading-tight text-center ${
                 isDateFilterOpen ||
                 (dateFilter !== 'today_active' && dateFilter !== 'all_open')
                   ? 'bg-rose-700 text-white border-rose-700 shadow-2xs'
@@ -678,8 +680,8 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
               }`}
             >
               <Calendar className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                Sana bo'yicha filtr
+              <span className="truncate">
+                Sana
                 {dateFilter === 'all'
                   ? ': Barchasi'
                   : dateFilter === 'today'
@@ -688,7 +690,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                   ? ': Kecha'
                   : dateFilter === 'custom' && customDate
                   ? `: ${formatDateDMY(customDate)}`
-                  : ''}
+                  : " bo'yicha"}
               </span>
               {isDateFilterOpen ? (
                 <ChevronUp className="w-3.5 h-3.5 shrink-0" />
@@ -701,19 +703,19 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setIsClosureFilterOpen((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold border transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer min-h-[36px] sm:min-h-[32px] leading-tight text-center ${
                 isClosureFilterOpen || closureTypeFilter !== 'all'
                   ? 'bg-neutral-800 text-white border-neutral-800 shadow-2xs'
                   : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
               }`}
             >
-              <span>
-                Yopilish holati
+              <span className="truncate">
+                Yopilish
                 {closureTypeFilter === 'done_closed'
-                  ? ': Bajarib yopilgan'
+                  ? ': Bajarildi'
                   : closureTypeFilter === 'undone_closed'
-                  ? ': Bajarilmasdan yopilgan'
-                  : ''}
+                  ? ': Bajarilmadi'
+                  : ' holati'}
               </span>
               {isClosureFilterOpen ? (
                 <ChevronUp className="w-3.5 h-3.5 shrink-0" />
@@ -726,21 +728,21 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setIsPaymentFilterOpen((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold border transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer min-h-[36px] sm:min-h-[32px] leading-tight text-center ${
                 isPaymentFilterOpen || paymentFilter !== 'all'
                   ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
                   : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
               }`}
             >
-              <span>
-                To'lov bo'yicha
+              <span className="truncate">
+                To'lov
                 {paymentFilter === 'paid_only'
-                  ? ': Pul berganlar'
+                  ? ': Pul bergan'
                   : paymentFilter === 'last_paid'
-                  ? ': Oxirgi pul bergan'
+                  ? ': Oxirgi to\'lov'
                   : paymentFilter === 'most_paid'
-                  ? ": Ko'p pul bergan"
-                  : ''}
+                  ? ": Ko'p to'lov"
+                  : " bo'yicha"}
               </span>
               {isPaymentFilterOpen ? (
                 <ChevronUp className="w-3.5 h-3.5 shrink-0" />
@@ -748,9 +750,14 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                 <ChevronDown className="w-3.5 h-3.5 shrink-0" />
               )}
             </button>
+
+            {/* Mobile compact count badge inside 2nd column beside To'lov bo'yicha */}
+            <div className="sm:hidden inline-flex items-center justify-center px-2.5 py-1.5 rounded-xl bg-white border border-rose-100 text-[11px] font-medium text-neutral-600 min-h-[36px] truncate">
+              Ko&apos;rsatilmoqda: <strong className="text-neutral-900 ml-1">{displayedPlans.length} ta</strong>
+            </div>
           </div>
 
-          <div className="text-[11px] font-medium text-neutral-500">
+          <div className="hidden sm:block text-[11px] font-medium text-neutral-500">
             Ko'rsatilmoqda: <strong className="text-neutral-800">{displayedPlans.length} ta</strong> rejadagi mijoz
           </div>
         </div>
