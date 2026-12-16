@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import { Client, DailyPlanItem } from '../types';
 import { getClientLastOperations } from './clientActivityDates';
 import { getPlanSoldProductsData } from '../services/storage';
+import { getAgentDisplayName } from './format';
 
 export function formatPhoneList(phones?: string[]): string {
   if (!phones || phones.length === 0) return '—';
@@ -626,8 +627,7 @@ export async function exportAgentActivePlanToExcel(
     sheet.getColumn(i + 1).width = w;
   });
 
-  let totalDebtSum = 0;
-  let totalAdvanceSum = 0;
+  let totalPlannedAmountSum = 0;
 
   const estimateWrappedLines = (text: string, colWidth: number): number => {
     if (!text) return 1;
@@ -664,18 +664,16 @@ export async function exportAgentActivePlanToExcel(
       .join('\n');
 
     const lastOps = getClientLastOperations(plan.clientId, clients, allSystemPlans);
-    totalDebtSum += lastOps.currentDebt;
-    totalAdvanceSum += lastOps.currentAdvance;
 
     const debtLines: string[] = [];
     if (lastOps.currentDebt > 0) {
-      debtLines.push(`Qarzdorlik: ${formatMoney(lastOps.currentDebt)} USD`);
+      debtLines.push(formatMoney(lastOps.currentDebt));
     }
     if (lastOps.currentAdvance > 0) {
-      debtLines.push(`Haqdorlik: ${formatMoney(lastOps.currentAdvance)} USD`);
+      debtLines.push(`Haqdorlik: ${formatMoney(lastOps.currentAdvance)}`);
     }
     if (debtLines.length === 0) {
-      debtLines.push('0 USD');
+      debtLines.push('0');
     }
     const debtText = debtLines.join('\n');
 
@@ -691,7 +689,18 @@ export async function exportAgentActivePlanToExcel(
       `${prodDateLabel}: ${lastOps.lastProductFormatted || "Amaliyot yo'q"}`,
     ].join('\n');
 
-    const noteText = plan.planNote && plan.planNote.trim() ? plan.planNote.trim() : '—';
+    const creatorUsername = plan.createdBy || plan.agentUsername;
+    const creatorDisplayName = creatorUsername ? getAgentDisplayName(creatorUsername) : '';
+    const creatorInitial =
+      creatorDisplayName && creatorDisplayName !== "Noma'lum"
+        ? creatorDisplayName.trim().charAt(0).toUpperCase()
+        : '';
+    const rawPlanNote = plan.planNote && plan.planNote.trim() ? plan.planNote.trim() : '';
+    const noteText = creatorInitial
+      ? rawPlanNote
+        ? `${creatorInitial} — ${rawPlanNote}`
+        : creatorInitial
+      : rawPlanNote || '—';
 
     const amaliyotParts: string[] = [];
     if (plan.plannedAction || (plan.plannedAmount && plan.plannedAmount > 0)) {
@@ -700,7 +709,8 @@ export async function exportAgentActivePlanToExcel(
         planBits.push(`Reja: ${getActionLabel(plan.plannedAction, 'planned')}`);
       }
       if (plan.plannedAmount && plan.plannedAmount > 0) {
-        planBits.push(`Undirish: ${formatMoney(plan.plannedAmount)} USD`);
+        totalPlannedAmountSum += plan.plannedAmount;
+        planBits.push(`Undirish: ${formatMoney(plan.plannedAmount)}`);
       }
       amaliyotParts.push(planBits.join(' | '));
     }
@@ -719,7 +729,7 @@ export async function exportAgentActivePlanToExcel(
     if (allDelivered.length > 0) {
       allDelivered.forEach((p) => {
         const linePrice = p.totalPrice ?? p.quantity * p.unitPrice;
-        amaliyotParts.push(`• ${p.quantity} ${p.unit} ${p.name} (${formatMoney(linePrice)} USD)`);
+        amaliyotParts.push(`• ${p.quantity} ${p.unit} ${p.name} (${formatMoney(linePrice)})`);
       });
     }
 
@@ -781,19 +791,15 @@ export async function exportAgentActivePlanToExcel(
     });
   });
 
-  const summaryDebtParts: string[] = [];
-  if (totalDebtSum > 0) summaryDebtParts.push(`Jami qarz: ${formatMoney(totalDebtSum)} USD`);
-  if (totalAdvanceSum > 0) summaryDebtParts.push(`Jami haqdorlik: ${formatMoney(totalAdvanceSum)} USD`);
-
   const footerRow = sheet.addRow([
     '',
     `JAMI: ${plans.length} ta mijoz`,
-    summaryDebtParts.join('\n') || '0 USD',
     '',
     '',
     '',
+    `Jami: ${formatMoney(totalPlannedAmountSum)}`,
   ]);
-  footerRow.height = summaryDebtParts.length > 1 ? 34 : 24;
+  footerRow.height = 24;
   footerRow.eachCell((cell, colNumber) => {
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
     cell.fill = {
