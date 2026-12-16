@@ -36,6 +36,7 @@ interface Props {
   onDeletePlan?: () => void;
   clients?: Client[];
   dailyPlans?: DailyPlanItem[];
+  precomputedProgress?: ReturnType<typeof storageService.calculateMonthlyPlanProgress> | null;
 }
 
 export const MonthlyPlanProgressCard: React.FC<Props> = ({
@@ -45,6 +46,7 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
   onDeletePlan,
   clients,
   dailyPlans,
+  precomputedProgress,
 }) => {
   // 1 oylik qarz undirish rejasining foizi va tafsilotlari faqat ko'z ("Ochish") bosilsa ko'rinadi
   const [isDetailsOpen, setIsDetailsOpen] = useState<boolean>(false);
@@ -64,8 +66,9 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
 
   const progress = useMemo(() => {
     if (!plan) return null;
+    if (precomputedProgress) return precomputedProgress;
     return storageService.calculateMonthlyPlanProgress(plan);
-  }, [plan, clients, dailyPlans]);
+  }, [plan, clients, dailyPlans, precomputedProgress]);
 
   const filteredPaidClients = useMemo(() => {
     if (!progress) return [];

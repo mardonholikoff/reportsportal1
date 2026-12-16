@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Calendar,
-  Copy,
   Download,
   FileText,
   Image as ImageIcon,
@@ -17,7 +16,6 @@ import {
   DualYukXatiAssets,
   YukXatiData,
   YukXatiVariant,
-  buildYukXatiSummaryText,
   extractYukXatiData,
   generateAllYukXatiAssets,
   getYukXatiDebtText,
@@ -203,21 +201,6 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
     triggerFileDownload(format === 'png' ? selected.pngFile : selected.file);
   };
 
-  const handleCopyFullCaption = async () => {
-    if (!activeYukXati) return;
-    const text = buildYukXatiSummaryText(activeYukXati, activeVariant);
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-        setShareFeedback('Yuk xati matni nusxalandi.');
-        return;
-      }
-    } catch {
-      // ignore
-    }
-    setShareFeedback('Matnni nusxalashda brauzer ruxsati cheklangan.');
-  };
-
   const handlePrintPdf = () => {
     if (!activeYukXati) return;
     const printableEl = document.getElementById('yuk-xati-printable-area');
@@ -248,12 +231,26 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
             activeYukXati.clientName
           )}</title>
           <style>
-            @page { size: A4 portrait; margin: 14mm; }
-            body { font-family: Arial, "Segoe UI", Roboto, sans-serif; color: #000; margin: 0; }
+            @page { size: A4 portrait; margin: 0; }
+            html, body {
+              margin: 0;
+              padding: 0;
+              background: #fff;
+              color: #000;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
+            }
+            body {
+              font-family: Arial, "Segoe UI", Roboto, sans-serif;
+              padding: 14mm;
+              box-sizing: border-box;
+            }
             .yx-title { font-size: 20px; font-weight: 800; margin-bottom: 10px; }
             .yx-meta { border: 1.5px solid #000; background: #f8fafc; padding: 10px 12px; font-size: 13px; font-weight: 700; margin-bottom: 16px; }
             .yx-sec-title { font-size: 13px; font-weight: 700; margin: 12px 0 6px; }
             table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
+            thead { display: table-header-group; }
+            tr { break-inside: avoid; }
             th, td { border: 1px solid #000; padding: 6px 8px; }
             th { background: #1e293b; color: #fff; font-weight: 700; }
             tfoot td { background: #e2e8f0; font-weight: 800; }
@@ -508,15 +505,6 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>PDF{activeVariant === 'standard' ? '1' : '2'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCopyFullCaption}
-                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-neutral-700 hover:bg-neutral-600 text-white text-xs font-bold transition cursor-pointer"
-                      title="Matnni nusxalash"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Matn</span>
                     </button>
                     <button
                       type="button"

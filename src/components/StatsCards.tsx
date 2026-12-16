@@ -15,47 +15,39 @@ export const StatsCards: React.FC<Props> = ({ stats, userRole = 'admin' }) => {
 
   if (isAgent) {
     return (
-      <div className="grid grid-cols-1 mb-6">
-        {/* Faqat Jami mijozlar soni ko'rinadi (qarz va haqdorlik balansi agentda ko'rinmaydi) */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-rose-100/80 shadow-xs transition hover:border-rose-200 max-w-sm">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="text-xs font-semibold text-neutral-600 truncate">
-              Umumiy mijozlar soni
-            </span>
-            <div className="w-8 h-8 rounded-xl bg-neutral-100 flex items-center justify-center text-neutral-800 shrink-0">
-              <Users className="w-4 h-4" />
-            </div>
+      <div className="mb-3 sm:mb-4">
+        {/* Ixcham mijozlar soni ko'rsatkichi */}
+        <div className="inline-flex items-center gap-2.5 bg-white rounded-xl px-3 py-1.5 border border-rose-100/90 shadow-xs">
+          <div className="w-6 h-6 rounded-lg bg-neutral-100 flex items-center justify-center text-neutral-800 shrink-0">
+            <Users className="w-3.5 h-3.5" />
           </div>
-          <div className="text-2xl sm:text-3xl font-bold font-display text-neutral-900 tracking-tight tabular-nums">
-            {stats.totalClients}
-          </div>
-          <div className="mt-1 text-[11px] text-neutral-500 truncate">
-            Faol mijozlar ro'yxati
-          </div>
+          <span className="text-xs font-semibold text-neutral-600">
+            Mijozlar soni:
+          </span>
+          <span className="text-sm font-bold font-display text-neutral-900 tracking-tight tabular-nums">
+            {stats.totalClients} ta
+          </span>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mb-6">
-      {/* 1. Jami Mijozlar */}
-      <div className="bg-white rounded-2xl p-4 sm:p-5 border border-rose-100/80 shadow-xs transition hover:border-rose-200">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="text-xs font-semibold text-neutral-600 truncate">
-            Jami mijozlar
-          </span>
-          <div className="w-8 h-8 rounded-xl bg-neutral-100 flex items-center justify-center text-neutral-800 shrink-0">
-            <Users className="w-4 h-4" />
-          </div>
+    <div className="space-y-3 mb-5">
+      {/* 1. Ixcham Jami Mijozlar soni */}
+      <div className="inline-flex items-center gap-2 bg-white rounded-xl px-3 py-1.5 border border-rose-100/90 shadow-xs">
+        <div className="w-6 h-6 rounded-lg bg-neutral-100 flex items-center justify-center text-neutral-800 shrink-0">
+          <Users className="w-3.5 h-3.5" />
         </div>
-        <div className="text-2xl sm:text-3xl font-bold font-display text-neutral-900 tracking-tight tabular-nums">
-          {stats.totalClients}
-        </div>
-        <div className="mt-1 text-[11px] text-neutral-500 truncate">
-          Faol xaridorlar ro'yxati
-        </div>
+        <span className="text-xs font-semibold text-neutral-600">
+          Jami mijozlar:
+        </span>
+        <span className="text-sm font-bold font-display text-neutral-900 tracking-tight tabular-nums">
+          {stats.totalClients} ta
+        </span>
       </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
 
       {/* 2. Joriy Qarzdorlik (Faqat ko'z bosilsa ko'rinadi) */}
       <div className="bg-rose-50/70 rounded-2xl p-4 sm:p-5 border border-rose-200/90 shadow-xs transition hover:border-rose-300">
@@ -133,6 +125,7 @@ export const StatsCards: React.FC<Props> = ({ stats, userRole = 'admin' }) => {
         <div className="mt-1 text-[11px] font-medium text-emerald-700 truncate">
           {stats.creditorsCount} ta mijoz avans bergan
         </div>
+      </div>
       </div>
     </div>
   );

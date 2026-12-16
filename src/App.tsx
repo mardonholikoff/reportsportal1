@@ -1687,9 +1687,6 @@ export default function App() {
         setSelectedClient((prev) => (prev && prev.id === updated.id ? updated : prev));
         syncClientToFirestore(updated);
       }
-      const updatedWhAfterEdit = storageService.getWarehouseProducts();
-      setWarehouseProducts(updatedWhAfterEdit);
-      syncWarehouseProductsBulkToFirestore(updatedWhAfterEdit);
       addSystemLog({
         userId: currentUsername,
         userRole: user?.role || 'admin',
@@ -1707,9 +1704,6 @@ export default function App() {
       }
       const saved = storageService.addClient(data, currentUsername);
       syncClientToFirestore(saved);
-      const updatedWhAfterAdd = storageService.getWarehouseProducts();
-      setWarehouseProducts(updatedWhAfterAdd);
-      syncWarehouseProductsBulkToFirestore(updatedWhAfterAdd);
       addSystemLog({
         userId: currentUsername,
         userRole: user?.role || 'admin',
@@ -3554,6 +3548,7 @@ export default function App() {
                         plan={activeMonthlyPlan}
                         clients={clients}
                         dailyPlans={dailyPlans}
+                        precomputedProgress={adminMonthlyIndicator.debt}
                         userRole={user.role}
                         currentUsername={user.username}
                         onOpenCreatePlan={
@@ -3572,6 +3567,7 @@ export default function App() {
                         plan={activeMonthlyProductPlan}
                         clients={clients}
                         dailyPlans={dailyPlans}
+                        precomputedProgress={adminMonthlyIndicator.product}
                         canEdit={agentMonthlyPlanPermission.enabled}
                         userRole={user.role}
                         currentUsername={user.username}
@@ -4416,6 +4412,7 @@ export default function App() {
                               plan={activeMonthlyPlan}
                               clients={clients}
                               dailyPlans={dailyPlans}
+                              precomputedProgress={adminMonthlyIndicator.debt}
                               userRole={user.role}
                               currentUsername={user.username}
                               onOpenCreatePlan={() => {
@@ -4431,6 +4428,7 @@ export default function App() {
                               plan={activeMonthlyProductPlan}
                               clients={clients}
                               dailyPlans={dailyPlans}
+                              precomputedProgress={adminMonthlyIndicator.product}
                               userRole={user.role}
                               currentUsername={user.username}
                               onOpenCreatePlan={() => {

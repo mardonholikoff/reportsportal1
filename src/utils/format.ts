@@ -68,20 +68,47 @@ export function formatShortDate(isoString: string): string {
 
 const MANAGED_PROFILES_STORAGE_KEY = 'savdo_managed_profiles_v1';
 
-function readStoredProfilesFast(): Array<{
+type StoredProfileFast = {
   username?: string;
   name?: string;
   role?: string;
   status?: string;
-}> {
-  if (typeof window === 'undefined') return [];
+};
+
+let _cachedProfilesRaw: string | null | undefined = undefined;
+let _cachedProfilesList: StoredProfileFast[] = [];
+let _cachedProfileNameByUsername = new Map<string, string>();
+let _cachedAssignableAgents: Array<{ username: string; name: string }> | null = null;
+
+function ensureProfilesCacheFresh(): void {
+  if (typeof window === 'undefined') return;
   try {
-    const raw = localStorage.getItem(MANAGED_PROFILES_STORAGE_KEY);
-    if (!raw) return [];
+    const raw = localStorage.getItem(MANAGED_PROFILES_STORAGE_KEY) || '';
+    if (raw === _cachedProfilesRaw) return;
+    _cachedProfilesRaw = raw;
+    if (!raw) {
+      _cachedProfilesList = [];
+      _cachedProfileNameByUsername = new Map();
+      _cachedAssignableAgents = null;
+      return;
+    }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const list: StoredProfileFast[] = Array.isArray(parsed) ? parsed : [];
+    _cachedProfilesList = list;
+    const nameMap = new Map<string, string>();
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (typeof p?.username === 'string' && typeof p?.name === 'string' && p.name.trim()) {
+        nameMap.set(p.username.trim().toLowerCase(), p.name.trim());
+      }
+    }
+    _cachedProfileNameByUsername = nameMap;
+    _cachedAssignableAgents = null;
   } catch {
-    return [];
+    _cachedProfilesRaw = '';
+    _cachedProfilesList = [];
+    _cachedProfileNameByUsername = new Map();
+    _cachedAssignableAgents = null;
   }
 }
 
@@ -89,13 +116,9 @@ export function getAgentDisplayName(username?: string | null): string {
   if (!username) return "Noma'lum";
   const raw = username.trim();
   const clean = raw.replace(/^@/, '').toLowerCase();
-  const stored = readStoredProfilesFast();
-  const matched = stored.find(
-    (p) => typeof p?.username === 'string' && p.username.trim().toLowerCase() === clean
-  );
-  if (matched && typeof matched.name === 'string' && matched.name.trim()) {
-    return matched.name.trim();
-  }
+  ensureProfilesCacheFresh();
+  const cachedName = _cachedProfileNameByUsername.get(clean);
+  if (cachedName) return cachedName;
   if (clean === 'agentc1' || clean === 'eldorbek') return 'Eldorbek';
   if (clean === 'agentp1' || clean === 'mirsaid') return 'Mirsaid';
   if (clean === 'adminc1') return 'Administrator (adminc1)';
@@ -109,15 +132,24 @@ export const ASSIGNABLE_AGENTS = [
 ] as const;
 
 export function getAssignableAgents(): Array<{ username: string; name: string }> {
-  const stored = readStoredProfilesFast();
+  ensureProfilesCacheFresh();
+  if (_cachedAssignableAgents) {
+    return _cachedAssignableAgents;
+  }
+  const stored = _cachedProfilesList;
   if (stored.length === 0) {
-    return ASSIGNABLE_AGENTS.map((a) => ({ username: a.username, name: a.name }));
+    _cachedAssignableAgents = ASSIGNABLE_AGENTS.map((a) => ({ username: a.username, name: a.name }));
+    return _cachedAssignableAgents;
   }
   const byUsername = new Map<string, { username: string; name: string }>();
+  const storedByUname = new Map<string, StoredProfileFast>();
+  for (let i = 0; i < stored.length; i++) {
+    const p = stored[i];
+    const uname = typeof p?.username === 'string' ? p.username.trim().toLowerCase() : '';
+    if (uname && !storedByUname.has(uname)) storedByUname.set(uname, p);
+  }
   for (const def of ASSIGNABLE_AGENTS) {
-    const found = stored.find(
-      (p) => typeof p?.username === 'string' && p.username.trim().toLowerCase() === def.username
-    );
+    const found = storedByUname.get(def.username);
     if (!found || found.status !== 'deleted') {
       byUsername.set(def.username, {
         username: def.username,
@@ -135,7 +167,8 @@ export function getAssignableAgents(): Array<{ username: string; name: string }>
       });
     }
   }
-  return Array.from(byUsername.values());
+  _cachedAssignableAgents = Array.from(byUsername.values());
+  return _cachedAssignableAgents;
 }
 
 export const MIRSAID_DEFAULT_CLIENT_CODES = new Set<string>([

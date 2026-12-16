@@ -247,8 +247,30 @@ export const ClientTable: React.FC<Props> = ({
 
   const resolveCanonicalProduct = useMemo(() => {
     const whById = new Map<string, WarehouseProduct>();
+    const normAlnum = (s?: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    // Track unique normalized keys for O(1) first-hit lookup (null marks ambiguous multi-match)
+    const whUniqueByNorm = new Map<string, WarehouseProduct | null>();
+    const registerNormKey = (key: string, wh: WarehouseProduct) => {
+      if (!key) return;
+      if (!whUniqueByNorm.has(key)) {
+        whUniqueByNorm.set(key, wh);
+      } else if (whUniqueByNorm.get(key)?.id !== wh.id) {
+        whUniqueByNorm.set(key, null);
+      }
+    };
+
     warehouseProducts.forEach((w) => {
-      if (w && w.id) whById.set(w.id, w);
+      if (w && w.id) {
+        whById.set(w.id, w);
+        const kFull = normAlnum([w.brand, w.name, w.mark1, w.mark2].filter(Boolean).join(' '));
+        const kPrimary = normAlnum([w.brand, w.name, w.mark1].filter(Boolean).join(' '));
+        const kNameMark1 = normAlnum([w.name, w.mark1].filter(Boolean).join(' '));
+        const kName = normAlnum(w.name);
+        registerNormKey(kFull, w);
+        registerNormKey(kPrimary, w);
+        registerNormKey(kNameMark1, w);
+        registerNormKey(kName, w);
+      }
     });
     const cache = new Map<
       string,
@@ -268,9 +290,23 @@ export const ClientTable: React.FC<Props> = ({
         matchedWh = whById.get(prod.id);
       }
       if (!matchedWh && prod.name) {
-        matchedWh = warehouseProducts.find((wh) =>
-          isMatchingWarehouseProduct(wh, prod as ProductItem, warehouseProducts)
+        const kProdFull = normAlnum(
+          [(prod as any).brand, prod.name, (prod as any).mark1, (prod as any).mark2]
+            .filter(Boolean)
+            .join(' ')
         );
+        const kProdName = normAlnum(prod.name);
+        const cand =
+          (kProdFull ? whUniqueByNorm.get(kProdFull) : undefined) ||
+          (kProdName ? whUniqueByNorm.get(kProdName) : undefined) ||
+          undefined;
+        if (cand && isMatchingWarehouseProduct(cand, prod as ProductItem, warehouseProducts)) {
+          matchedWh = cand;
+        } else {
+          matchedWh = warehouseProducts.find((wh) =>
+            isMatchingWarehouseProduct(wh, prod as ProductItem, warehouseProducts)
+          );
+        }
       }
       const res = matchedWh
         ? {
@@ -1400,75 +1436,62 @@ export const ClientTable: React.FC<Props> = ({
     });
   };
 
-  // Compute filtered & sorted Block 2 rows
-  const block2FilteredRows = useMemo<ClientBlock2ComputedItem[]>(() => {
-    const selectedSet = new Set(selectedProducts);
-    const minQ = minProductQty.trim() !== '' ? Number(minProductQty) : null;
-    const maxQ = maxProductQty.trim() !== '' ? Number(maxProductQty) : null;
-    const qSearch = deferredBlock2Search.toLowerCase().trim();
+  // Pre-aggregate per-client Block 2 product summaries independently of search/filter/sort controls
+  const block2ClientAggBase = useMemo(() => {
+    if (activeClientBlock !== 'block2') return [];
+    interface ClientAggBaseEntry {
+      client: Client;
+      aggByKey: Map<string, ClientAggregatedProductRow>;
+      maxPriorAdvanceByKey: Map<string, number>;
+      allMatchedProducts: ClientAggregatedProductRow[];
+      distinctProductTypesCount: number;
+      allTotals: {
+        totalTimesDelivered: number;
+        totalQuantity: number;
+        totalSumUsd: number;
+        paidSumUsd: number;
+        creditSumUsd: number;
+        priorAdvanceAtCreditUsd: number;
+      };
+      searchHaystack: string;
+    }
 
-    const rows: ClientBlock2ComputedItem[] = [];
+    const baseList: ClientAggBaseEntry[] = [];
 
     clients.forEach((client) => {
       const rawOccurrences = allDeliveryOccurrencesByClient.get(client.id) || [];
+      if (rawOccurrences.length === 0) return;
 
-      // Filter occurrences by date range and historical assigned agent first
-      const dateMatchedOccurrences = rawOccurrences.filter((occ) => {
-        if (effectiveBlock2Start && occ.date < effectiveBlock2Start) return false;
-        if (effectiveBlock2End && occ.date > effectiveBlock2End) return false;
+      const prodAggMap = new Map<string, ClientAggregatedProductRow>();
+      const maxPriorAdvanceByKey = new Map<string, number>();
+
+      for (let i = 0; i < rawOccurrences.length; i++) {
+        const occ = rawOccurrences[i];
+        if (effectiveBlock2Start && occ.date < effectiveBlock2Start) continue;
+        if (effectiveBlock2End && occ.date > effectiveBlock2End) continue;
         if (block2AssignedAgent !== 'all') {
           const assignedAtOcc = getClientAssignedAgentAtTime(client, occ.date);
-          if (assignedAtOcc !== block2AssignedAgent) return false;
+          if (assignedAtOcc !== block2AssignedAgent) continue;
         }
-        return true;
-      });
 
-      if (dateMatchedOccurrences.length === 0) return;
-
-      // All distinct product types taken by this client in the selected period
-      const allPeriodProductKeys = new Set(dateMatchedOccurrences.map((o) => o.productKey));
-
-      // If specific products are selected:
-      if (selectedSet.size > 0) {
-        if (productMatchMode === 'all') {
-          let hasAll = true;
-          selectedSet.forEach((selKey) => {
-            if (!allPeriodProductKeys.has(selKey)) hasAll = false;
-          });
-          if (!hasAll) return;
-        } else {
-          let hasAny = false;
-          selectedSet.forEach((selKey) => {
-            if (allPeriodProductKeys.has(selKey)) hasAny = true;
-          });
-          if (!hasAny) return;
+        let existing = prodAggMap.get(occ.productKey);
+        if (!existing) {
+          const normUnit = !occ.unit || occ.unit.toLowerCase() === 'birlik' ? 'dona' : occ.unit;
+          existing = {
+            productName: occ.productName,
+            productKey: occ.productKey,
+            unit: normUnit,
+            timesDelivered: 0,
+            totalQuantity: 0,
+            totalSumUsd: 0,
+            paidSumUsd: 0,
+            creditSumUsd: 0,
+            dates: [],
+            deliveries: [],
+          };
+          prodAggMap.set(occ.productKey, existing);
         }
-      }
 
-      // Filter occurrences to selected products (if any selected)
-      const relevantOccurrences =
-        selectedSet.size > 0
-          ? dateMatchedOccurrences.filter((o) => selectedSet.has(o.productKey))
-          : dateMatchedOccurrences;
-
-      if (relevantOccurrences.length === 0) return;
-
-      // Group by productKey to compute how many times each product was delivered ("nechchi marta berilgani")
-      const prodAggMap = new Map<string, ClientAggregatedProductRow>();
-      relevantOccurrences.forEach((occ) => {
-        const normUnit = !occ.unit || occ.unit.toLowerCase() === 'birlik' ? 'dona' : occ.unit;
-        const existing = prodAggMap.get(occ.productKey) || {
-          productName: occ.productName,
-          productKey: occ.productKey,
-          unit: normUnit,
-          timesDelivered: 0,
-          totalQuantity: 0,
-          totalSumUsd: 0,
-          paidSumUsd: 0,
-          creditSumUsd: 0,
-          dates: [],
-          deliveries: [],
-        };
         existing.timesDelivered += 1;
         existing.totalQuantity = Math.round((existing.totalQuantity + occ.quantity) * 100) / 100;
         existing.totalSumUsd = Math.round((existing.totalSumUsd + occ.totalPriceUsd) * 100) / 100;
@@ -1484,71 +1507,154 @@ export const ClientTable: React.FC<Props> = ({
           rawQuantity: occ.rawQuantity,
           rawUnit: occ.rawUnit,
         });
-        prodAggMap.set(occ.productKey, existing);
-      });
-
-      prodAggMap.forEach((agg) => {
-        agg.dates.sort((a, b) => b.localeCompare(a));
-        agg.deliveries.sort((a, b) => b.date.localeCompare(a.date));
-      });
-
-      const matchedProducts = Array.from(prodAggMap.values()).sort(
-        (a, b) => b.totalQuantity - a.totalQuantity || b.timesDelivered - a.timesDelivered
-      );
-
-      const distinctProductTypesCount = allPeriodProductKeys.size;
-
-      // Filter by 1 turdagi vs 2+ turdagi mahsulot olganlar
-      if (productTypeCountFilter === 'single_type' && distinctProductTypesCount !== 1) {
-        return;
+        if (occ.creditUsd > 0) {
+          const prevMax = maxPriorAdvanceByKey.get(occ.productKey) || 0;
+          const curAdv = occ.priorAdvanceUsd || 0;
+          if (curAdv > prevMax) {
+            maxPriorAdvanceByKey.set(occ.productKey, curAdv);
+          }
+        }
       }
-      if (productTypeCountFilter === 'multi_type' && distinctProductTypesCount < 2) {
-        return;
-      }
+
+      if (prodAggMap.size === 0) return;
 
       let totalTimesDelivered = 0;
       let totalQuantity = 0;
       let totalSumUsd = 0;
       let paidSumUsd = 0;
       let creditSumUsd = 0;
+      let maxPriorAdvance = 0;
 
-      matchedProducts.forEach((mp) => {
-        totalTimesDelivered += mp.timesDelivered;
-        totalQuantity += mp.totalQuantity;
-        totalSumUsd += mp.totalSumUsd;
-        paidSumUsd += mp.paidSumUsd;
-        creditSumUsd += mp.creditSumUsd;
+      prodAggMap.forEach((agg, k) => {
+        agg.dates.sort((a, b) => b.localeCompare(a));
+        agg.deliveries.sort((a, b) => b.date.localeCompare(a.date));
+        totalTimesDelivered += agg.timesDelivered;
+        totalQuantity += agg.totalQuantity;
+        totalSumUsd += agg.totalSumUsd;
+        paidSumUsd += agg.paidSumUsd;
+        creditSumUsd += agg.creditSumUsd;
+        const kMax = maxPriorAdvanceByKey.get(k) || 0;
+        if (kMax > maxPriorAdvance) maxPriorAdvance = kMax;
       });
 
-      totalQuantity = Math.round(totalQuantity * 100) / 100;
-      totalSumUsd = Math.round(totalSumUsd * 100) / 100;
-      paidSumUsd = Math.round(paidSumUsd * 100) / 100;
+      const allMatchedProducts = Array.from(prodAggMap.values()).sort(
+        (a, b) => b.totalQuantity - a.totalQuantity || b.timesDelivered - a.timesDelivered
+      );
+
       creditSumUsd = Math.round(creditSumUsd * 100) / 100;
+      baseList.push({
+        client,
+        aggByKey: prodAggMap,
+        maxPriorAdvanceByKey,
+        allMatchedProducts,
+        distinctProductTypesCount: prodAggMap.size,
+        allTotals: {
+          totalTimesDelivered,
+          totalQuantity: Math.round(totalQuantity * 100) / 100,
+          totalSumUsd: Math.round(totalSumUsd * 100) / 100,
+          paidSumUsd: Math.round(paidSumUsd * 100) / 100,
+          creditSumUsd,
+          priorAdvanceAtCreditUsd:
+            creditSumUsd > 0 ? Math.round(maxPriorAdvance * 100) / 100 : 0,
+        },
+        searchHaystack: `${client.name} ${client.phone} ${client.address || ''} ${client.region || ''} ${client.district || ''}`.toLowerCase(),
+      });
+    });
 
-      if (minQ !== null && !isNaN(minQ) && totalQuantity < minQ) return;
-      if (maxQ !== null && !isNaN(maxQ) && totalQuantity > maxQ) return;
+    return baseList;
+  }, [
+    activeClientBlock,
+    clients,
+    allDeliveryOccurrencesByClient,
+    effectiveBlock2Start,
+    effectiveBlock2End,
+    block2AssignedAgent,
+  ]);
 
-      if (qSearch) {
-        const matchesClient =
-          client.name.toLowerCase().includes(qSearch) ||
-          client.phone.toLowerCase().includes(qSearch) ||
-          (client.address || '').toLowerCase().includes(qSearch) ||
-          (client.region || '').toLowerCase().includes(qSearch) ||
-          (client.district || '').toLowerCase().includes(qSearch);
-        const matchesProd = matchedProducts.some((mp) =>
-          mp.productName.toLowerCase().includes(qSearch)
-        );
-        if (!matchesClient && !matchesProd) return;
+  // Compute filtered & sorted Block 2 rows
+  const block2FilteredRows = useMemo<ClientBlock2ComputedItem[]>(() => {
+    if (activeClientBlock !== 'block2') return [];
+    const selectedSet = new Set(selectedProducts);
+    const minQ = minProductQty.trim() !== '' ? Number(minProductQty) : null;
+    const maxQ = maxProductQty.trim() !== '' ? Number(maxProductQty) : null;
+    const qSearch = deferredBlock2Search.toLowerCase().trim();
+
+    const rows: ClientBlock2ComputedItem[] = [];
+
+    for (let i = 0; i < block2ClientAggBase.length; i++) {
+      const base = block2ClientAggBase[i];
+      const { client, aggByKey, maxPriorAdvanceByKey, distinctProductTypesCount } = base;
+
+      // Filter by 1 turdagi vs 2+ turdagi mahsulot olganlar
+      if (productTypeCountFilter === 'single_type' && distinctProductTypesCount !== 1) {
+        continue;
+      }
+      if (productTypeCountFilter === 'multi_type' && distinctProductTypesCount < 2) {
+        continue;
       }
 
-      const priorAdvanceAtCreditUsd =
-        creditSumUsd > 0
-          ? Math.round(
-              relevantOccurrences
-                .filter((o) => o.creditUsd > 0)
-                .reduce((max, o) => Math.max(max, o.priorAdvanceUsd || 0), 0) * 100
-            ) / 100
-          : 0;
+      let matchedProducts: ClientAggregatedProductRow[];
+      let totalTimesDelivered = 0;
+      let totalQuantity = 0;
+      let totalSumUsd = 0;
+      let paidSumUsd = 0;
+      let creditSumUsd = 0;
+      let priorAdvanceAtCreditUsd = 0;
+
+      if (selectedSet.size > 0) {
+        const subset: ClientAggregatedProductRow[] = [];
+        let hasAll = true;
+        let maxPrior = 0;
+
+        selectedSet.forEach((selKey) => {
+          const agg = aggByKey.get(selKey);
+          if (agg) {
+            subset.push(agg);
+            totalTimesDelivered += agg.timesDelivered;
+            totalQuantity += agg.totalQuantity;
+            totalSumUsd += agg.totalSumUsd;
+            paidSumUsd += agg.paidSumUsd;
+            creditSumUsd += agg.creditSumUsd;
+            const kMax = maxPriorAdvanceByKey.get(selKey) || 0;
+            if (kMax > maxPrior) maxPrior = kMax;
+          } else if (productMatchMode === 'all') {
+            hasAll = false;
+          }
+        });
+
+        if (productMatchMode === 'all' && !hasAll) continue;
+        if (subset.length === 0) continue;
+
+        subset.sort(
+          (a, b) => b.totalQuantity - a.totalQuantity || b.timesDelivered - a.timesDelivered
+        );
+        matchedProducts = subset;
+        totalQuantity = Math.round(totalQuantity * 100) / 100;
+        totalSumUsd = Math.round(totalSumUsd * 100) / 100;
+        paidSumUsd = Math.round(paidSumUsd * 100) / 100;
+        creditSumUsd = Math.round(creditSumUsd * 100) / 100;
+        priorAdvanceAtCreditUsd =
+          creditSumUsd > 0 ? Math.round(maxPrior * 100) / 100 : 0;
+      } else {
+        matchedProducts = base.allMatchedProducts;
+        totalTimesDelivered = base.allTotals.totalTimesDelivered;
+        totalQuantity = base.allTotals.totalQuantity;
+        totalSumUsd = base.allTotals.totalSumUsd;
+        paidSumUsd = base.allTotals.paidSumUsd;
+        creditSumUsd = base.allTotals.creditSumUsd;
+        priorAdvanceAtCreditUsd = base.allTotals.priorAdvanceAtCreditUsd;
+      }
+
+      if (minQ !== null && !isNaN(minQ) && totalQuantity < minQ) continue;
+      if (maxQ !== null && !isNaN(maxQ) && totalQuantity > maxQ) continue;
+
+      if (qSearch) {
+        const matchesClient = base.searchHaystack.includes(qSearch);
+        const matchesProd =
+          !matchesClient &&
+          matchedProducts.some((mp) => mp.productName.toLowerCase().includes(qSearch));
+        if (!matchesClient && !matchesProd) continue;
+      }
 
       rows.push({
         client,
@@ -1561,7 +1667,7 @@ export const ClientTable: React.FC<Props> = ({
         creditSumUsd,
         priorAdvanceAtCreditUsd,
       });
-    });
+    }
 
     rows.sort((a, b) => {
       if (block2OrderMode === 'qty_desc') {
@@ -1595,17 +1701,14 @@ export const ClientTable: React.FC<Props> = ({
 
     return rows;
   }, [
-    clients,
-    allDeliveryOccurrencesByClient,
-    effectiveBlock2Start,
-    effectiveBlock2End,
+    activeClientBlock,
+    block2ClientAggBase,
     selectedProducts,
     productMatchMode,
     productTypeCountFilter,
     minProductQty,
     maxProductQty,
     deferredBlock2Search,
-    block2AssignedAgent,
     block2OrderMode,
   ]);
 
@@ -1791,7 +1894,7 @@ export const ClientTable: React.FC<Props> = ({
             </div>
           </div>
           <span
-            className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold shrink-0 ${
+            className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-bold shrink-0 ${
               activeClientBlock === 'block1'
                 ? 'bg-white/20 text-white'
                 : 'bg-white text-neutral-700 border border-neutral-200'
@@ -2279,15 +2382,17 @@ export const ClientTable: React.FC<Props> = ({
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {/* 1. Mijozlar soni va holati */}
-              <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200/90">
-                <div className="text-[10px] font-bold uppercase text-neutral-500">
-                  Jadvaldagi mijozlar
+              {/* 1. Mijozlar soni va holati (ixcham) */}
+              <div className="p-2.5 rounded-xl bg-neutral-50 border border-neutral-200/90 flex flex-col justify-center">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-bold uppercase text-neutral-500">
+                    Mijozlar
+                  </span>
+                  <span className="text-sm font-extrabold font-mono text-neutral-900 tabular-nums">
+                    {filteredSummary.totalCount} ta
+                  </span>
                 </div>
-                <div className="text-base sm:text-lg font-extrabold font-mono text-neutral-900 mt-0.5">
-                  {filteredSummary.totalCount} ta
-                </div>
-                <div className="text-[10px] text-neutral-500 mt-0.5">
+                <div className="text-[10px] text-neutral-500 mt-1">
                   Qarzdor: {filteredSummary.debtorsCount} • Haqdor: {filteredSummary.creditorsCount}
                 </div>
               </div>

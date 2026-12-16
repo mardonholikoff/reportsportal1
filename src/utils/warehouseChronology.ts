@@ -8,13 +8,22 @@ import {
 } from '../types';
 import { getPlanDateKey, getClosedDateKey } from './planDates';
 
+let _lastRawSysLogs: string | null = null;
+let _lastParsedSysLogs: SystemLog[] = [];
+
 function readLocalSystemLogsSafe(): SystemLog[] {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return [];
-    const raw = window.localStorage.getItem('savdo_system_logs_v1');
-    if (!raw) return [];
+    const raw = window.localStorage.getItem('savdo_system_logs_v1') || '';
+    if (raw === _lastRawSysLogs) return _lastParsedSysLogs;
+    _lastRawSysLogs = raw;
+    if (!raw) {
+      _lastParsedSysLogs = [];
+      return [];
+    }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    _lastParsedSysLogs = Array.isArray(parsed) ? parsed : [];
+    return _lastParsedSysLogs;
   } catch {
     return [];
   }

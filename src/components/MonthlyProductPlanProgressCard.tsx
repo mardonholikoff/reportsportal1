@@ -42,6 +42,7 @@ interface MonthlyProductPlanProgressCardProps {
   agentLabel?: string;
   clients?: Client[];
   dailyPlans?: DailyPlanItem[];
+  precomputedProgress?: ReturnType<typeof storageService.calculateMonthlyProductPlanProgress> | null;
 }
 
 const PAYMENT_METHOD_LABELS: Record<string, string> = {
@@ -70,6 +71,7 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
   agentLabel,
   clients,
   dailyPlans,
+  precomputedProgress,
 }) => {
   const handleOpen = onOpenCreatePlan || onOpenModal || (() => {});
   const [isCardExpanded, setIsCardExpanded] = useState(false);
@@ -107,11 +109,12 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
 
   const progress = useMemo(() => {
     if (!plan) return null;
+    if (precomputedProgress && !isCustomDateRange) return precomputedProgress;
     return storageService.calculateMonthlyProductPlanProgress(plan, {
       startDate: filterStartDate || plan.startDate,
       endDate: filterEndDate || plan.endDate,
     });
-  }, [plan, clients, dailyPlans, filterStartDate, filterEndDate]);
+  }, [plan, clients, dailyPlans, filterStartDate, filterEndDate, isCustomDateRange, precomputedProgress]);
 
   const handleExportExcel = async () => {
     if (!plan || !progress) return;

@@ -442,7 +442,35 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
         setRestockErrorMsg("Zakup uchun kirim narxini kiriting.");
         return;
       }
+      if (chronology.initialDate && effRestockDate < chronology.initialDate) {
+        setRestockErrorMsg(
+          `Kirim sanasi mahsulot bazaga kiritilgan sanadan (${chronology.initialDate}) oldin bo'lishi mumkin emas.`
+        );
+        return;
+      }
       setRestockErrorMsg(null);
+
+      const userNote = restockNote.trim();
+      const warehouseRestockNote = `[Zakup: ${formatMoney(parsedZakupPrice)} / ${unitLabel}]${
+        userNote ? ` ${userNote}` : ''
+      }`;
+
+      const updated = storageService.addWarehouseProductRestock(
+        activeProduct.id,
+        {
+          quantity: parsedRestockQty,
+          unitType: selectedUnitType,
+          intakeDate: effRestockDate,
+          note: warehouseRestockNote,
+          baseInitialPiecesOverride: chronology.initialPieces,
+          currentPiecesOverride: chronology.currentPieces,
+        },
+        editorUsername
+      );
+      if (!updated) {
+        setRestockErrorMsg("Zakup kirimini omborga qo'shishda xatolik yuz berdi.");
+        return;
+      }
 
       const createdZakup = storageService.addZakupIntake(
         {
@@ -451,34 +479,38 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
           unitType: selectedUnitType,
           purchasePrice: parsedZakupPrice,
           intakeDate: effRestockDate,
-          note: restockNote.trim() || undefined,
+          note: userNote || undefined,
         },
         editorUsername
       );
+
+      syncWarehouseProductToFirestore(updated);
       syncZakupIntakeToFirestore(createdZakup);
 
       addSystemLog({
         userId: editorUsername,
         userRole: 'admin',
         actionType: 'ombor_kirimi',
-        actionTitle: `Zakup kirimi (alohida baza): ${activeProduct.brand} - ${activeProduct.name}`,
-        details: `${createdZakup.quantity} ${createdZakup.unitLabel} (${createdZakup.totalPieces} dona) | Kirim narxi: ${formatMoney(createdZakup.purchasePrice)} / ${createdZakup.unitLabel} | Jami summa: ${formatMoney(createdZakup.totalSum)} | Sana: ${createdZakup.intakeDate}. Asosiy ombor zaxirasiga ta'sir qilmadi.${createdZakup.note ? ` Izoh: ${createdZakup.note}` : ''}`,
+        actionTitle: `Zakup kirimi (omborga qo'shildi): ${activeProduct.brand} - ${activeProduct.name}`,
+        details: `+${createdZakup.quantity} ${createdZakup.unitLabel} (+${createdZakup.totalPieces} dona) omborga qo'shildi va Zakup ro'yxatiga saqlandi | Zakup narxi: ${formatMoney(createdZakup.purchasePrice)} / ${createdZakup.unitLabel} | Jami zakup summasi: ${formatMoney(createdZakup.totalSum)} | Sana: ${createdZakup.intakeDate}. Yangi ombor qoldig'i: ${updated.totalPieces} dona. Ombordagi mavjud kirim narxi o'zgarmadi.${createdZakup.note ? ` Izoh: ${createdZakup.note}` : ''}`,
         metadata: {
           productId: activeProduct.id,
           zakupId: createdZakup.id,
           isZakup: true,
+          addedPieces: createdZakup.totalPieces,
           purchasePrice: createdZakup.purchasePrice,
           totalSum: createdZakup.totalSum,
           intakeDate: createdZakup.intakeDate,
         },
       });
 
+      const formattedAfter = formatPiecesForWarehouseProduct(updated, updated.totalPieces);
       setStorageTick((t) => t + 1);
       setRestockQtyStr('');
       setZakupPriceStr('');
       setRestockNote('');
       setRestockSuccessMsg(
-        `Zakup alohida bazaga saqlandi: ${createdZakup.quantity} ${createdZakup.unitLabel} × ${formatMoney(createdZakup.purchasePrice)} = ${formatMoney(createdZakup.totalSum)}. Asosiy ombor zaxirasi o'zgarmadi.`
+        `Zakup saqlandi va +${createdZakup.quantity} ${createdZakup.unitLabel} (+${createdZakup.totalPieces} dona) omborga qo'shildi! Yangi qoldiq: ${formattedAfter.primary} (${updated.totalPieces} dona). Ombordagi mavjud kirim narxi o'zgarmadi.`
       );
       return;
     }
@@ -1329,7 +1361,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                         }`}
                       >
                         {restockMode === 'zakup'
-                          ? "Alohida baza (ombor zaxirasiga ta'sir qilmaydi)"
+                          ? "Omborga kirim bo'ladi (mavjud kirim narxi o'zgarmaydi)"
                           : 'Omborga yangi partiya kirim qilish'}
                       </span>
                     </div>
@@ -1391,7 +1423,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                       </div>
                       {restockMode === 'zakup' && (
                         <span className="text-[11px] font-semibold text-violet-800 px-1">
-                          Alohida zakup bazasida saqlanadi — asosiy ombor soniga qo&apos;shilmaydi
+                          Omborga qo&apos;shiladi va zakup ro&apos;yxatida saqlanadi — ombordagi mavjud kirim narxiga ta&apos;sir qilmaydi
                         </span>
                       )}
                     </div>
@@ -1713,7 +1745,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                             </span>
                           </div>
                           <span className="text-[10.5px] font-semibold text-violet-700">
-                            Asosiy ombor qoldig&apos;i ({chronology.currentPieces} dona) o&apos;zgarmaydi
+                            Yangi ombor qoldig&apos;i: {previewAfterRestockFormatted.primary} ({previewAfterRestockPieces} dona) • Mavjud kirim narxi o&apos;zgarmaydi
                           </span>
                         </div>
                       ) : (

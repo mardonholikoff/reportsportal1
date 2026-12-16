@@ -445,25 +445,111 @@ export default async function handler(req: any, res: any) {
 
     if (req.method === 'POST') {
       const incoming = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
-      const currentCloud = await pullCloudState(cfg);
-      const merged = mergeTwoStates(currentCloud, incoming);
 
-      const hasIncomingChanges =
+      const hasHeavyChanges =
         (Array.isArray(incoming.clients) && incoming.clients.length > 0) ||
         (Array.isArray(incoming.warehouseProducts) && incoming.warehouseProducts.length > 0) ||
-        (Array.isArray(incoming.zakupIntakes) && incoming.zakupIntakes.length > 0) ||
         (Array.isArray(incoming.dailyPlans) && incoming.dailyPlans.length > 0) ||
         (Array.isArray(incoming.systemLogs) && incoming.systemLogs.length > 0) ||
-        (Array.isArray(incoming.managedProfiles) && incoming.managedProfiles.length > 0) ||
-        (Array.isArray(incoming.deviceSessions) && incoming.deviceSessions.length > 0) ||
         Boolean(incoming.agentMonthlyPlanPermission) ||
         (Array.isArray(incoming.deletedClientIds) && incoming.deletedClientIds.length > 0) ||
         (Array.isArray(incoming.deletedWarehouseIds) && incoming.deletedWarehouseIds.length > 0) ||
-        (Array.isArray(incoming.deletedZakupIds) && incoming.deletedZakupIds.length > 0) ||
         (Array.isArray(incoming.deletedPlanIds) && incoming.deletedPlanIds.length > 0) ||
         (Array.isArray(incoming.deletedLogIds) && incoming.deletedLogIds.length > 0);
 
-      if (hasIncomingChanges) {
+      const hasDeviceChange = Array.isArray(incoming.deviceSessions) && incoming.deviceSessions.length > 0;
+      const hasProfileChange = Array.isArray(incoming.managedProfiles) && incoming.managedProfiles.length > 0;
+      const hasZakupChange =
+        (Array.isArray(incoming.zakupIntakes) && incoming.zakupIntakes.length > 0) ||
+        (Array.isArray(incoming.deletedZakupIds) && incoming.deletedZakupIds.length > 0);
+
+      // Fast path for heartbeats / profile / zakup-only updates: never download or rewrite all client/warehouse/plan chunks!
+      if (!hasHeavyChanges && (hasDeviceChange || hasProfileChange || hasZakupChange)) {
+        const nowIso = new Date().toISOString();
+        const tasks: Promise<any>[] = [];
+        const respPatch: Record<string, any> = { updatedAt: Date.now(), ok: true };
+
+        if (hasDeviceChange) {
+          tasks.push(
+            readFirestoreDoc(cfg, DEVICE_SESSIONS_DOC_ID).then(async (devDoc) => {
+              const existing = Array.isArray(devDoc)
+                ? devDoc
+                : Array.isArray(devDoc?.sessions)
+                ? devDoc.sessions
+                : [];
+              const mergedSessions = mergeDeviceSessionsLists([existing, incoming.deviceSessions]);
+              respPatch.deviceSessions = mergedSessions;
+              await patchFirestoreDoc(
+                cfg,
+                DEVICE_SESSIONS_DOC_ID,
+                JSON.stringify({ sessions: mergedSessions, updatedAt: nowIso })
+              );
+            })
+          );
+        }
+        if (hasProfileChange) {
+          tasks.push(
+            readFirestoreDoc(cfg, MANAGED_PROFILES_DOC_ID).then(async (profDoc) => {
+              const existing = Array.isArray(profDoc)
+                ? profDoc
+                : Array.isArray(profDoc?.profiles)
+                ? profDoc.profiles
+                : [];
+              const mergedProfiles = mergeManagedProfilesLists([existing, incoming.managedProfiles]);
+              respPatch.managedProfiles = mergedProfiles;
+              await patchFirestoreDoc(
+                cfg,
+                MANAGED_PROFILES_DOC_ID,
+                JSON.stringify({ profiles: mergedProfiles, updatedAt: nowIso })
+              );
+            })
+          );
+        }
+        if (hasZakupChange) {
+          tasks.push(
+            readFirestoreDoc(cfg, ZAKUP_INTAKES_DOC_ID).then(async (zakupDoc) => {
+              const existingItems = Array.isArray(zakupDoc)
+                ? zakupDoc
+                : Array.isArray(zakupDoc?.items)
+                ? zakupDoc.items
+                : [];
+              const delSet = new Set<string>([
+                ...(Array.isArray(zakupDoc?.deletedIds) ? zakupDoc.deletedIds : []),
+                ...(Array.isArray(incoming.deletedZakupIds) ? incoming.deletedZakupIds : []),
+              ]);
+              const zMap = new Map<string, any>();
+              for (const src of [existingItems, incoming.zakupIntakes]) {
+                if (!Array.isArray(src)) continue;
+                for (const z of src) {
+                  if (!z || !z.id || delSet.has(z.id) || isLegacyWipedRecord(z.id)) continue;
+                  const ex = zMap.get(z.id);
+                  if (!ex || getRecordTimestamp(z) >= getRecordTimestamp(ex)) {
+                    zMap.set(z.id, z);
+                  }
+                }
+              }
+              const items = Array.from(zMap.values());
+              const deletedIds = Array.from(delSet);
+              respPatch.zakupIntakes = items;
+              respPatch.deletedZakupIds = deletedIds;
+              await patchFirestoreDoc(
+                cfg,
+                ZAKUP_INTAKES_DOC_ID,
+                JSON.stringify({ items, deletedIds, updatedAt: nowIso })
+              );
+            })
+          );
+        }
+
+        await Promise.all(tasks);
+        res.status(200).json(respPatch);
+        return;
+      }
+
+      const currentCloud = await pullCloudState(cfg);
+      const merged = mergeTwoStates(currentCloud, incoming);
+
+      if (hasHeavyChanges || hasDeviceChange || hasProfileChange || hasZakupChange) {
         const compactClients = merged.clients.map((c: any) => ({
           ...c,
           logs:
@@ -488,52 +574,54 @@ export default async function handler(req: any, res: any) {
         const warehouseChunks = chunkItemsBySize(compactWh, 320_000);
         const planChunks = chunkItemsBySize(merged.dailyPlans, 320_000);
 
+        const nowIso = new Date().toISOString();
+        const chunkPatches: Promise<any>[] = [];
         for (let i = 0; i < clientChunks.length; i++) {
-          await patchFirestoreDoc(
-            cfg,
-            `sync_snap_v2_clients_${i}`,
-            JSON.stringify({ items: clientChunks[i] })
+          chunkPatches.push(
+            patchFirestoreDoc(cfg, `sync_snap_v2_clients_${i}`, JSON.stringify({ items: clientChunks[i] }))
           );
         }
         for (let i = 0; i < warehouseChunks.length; i++) {
-          await patchFirestoreDoc(
-            cfg,
-            `sync_snap_v2_warehouse_${i}`,
-            JSON.stringify({ items: warehouseChunks[i] })
+          chunkPatches.push(
+            patchFirestoreDoc(cfg, `sync_snap_v2_warehouse_${i}`, JSON.stringify({ items: warehouseChunks[i] }))
           );
         }
         for (let i = 0; i < planChunks.length; i++) {
-          await patchFirestoreDoc(
-            cfg,
-            `sync_snap_v2_plans_${i}`,
-            JSON.stringify({ items: planChunks[i] })
+          chunkPatches.push(
+            patchFirestoreDoc(cfg, `sync_snap_v2_plans_${i}`, JSON.stringify({ items: planChunks[i] }))
           );
         }
-
-        const nowIso = new Date().toISOString();
-        await patchFirestoreDoc(
-          cfg,
-          MANAGED_PROFILES_DOC_ID,
-          JSON.stringify({ profiles: merged.managedProfiles, updatedAt: nowIso })
+        chunkPatches.push(
+          patchFirestoreDoc(
+            cfg,
+            MANAGED_PROFILES_DOC_ID,
+            JSON.stringify({ profiles: merged.managedProfiles, updatedAt: nowIso })
+          )
         );
         if (Array.isArray(merged.deviceSessions) && merged.deviceSessions.length > 0) {
-          await patchFirestoreDoc(
-            cfg,
-            DEVICE_SESSIONS_DOC_ID,
-            JSON.stringify({ sessions: merged.deviceSessions, updatedAt: nowIso })
+          chunkPatches.push(
+            patchFirestoreDoc(
+              cfg,
+              DEVICE_SESSIONS_DOC_ID,
+              JSON.stringify({ sessions: merged.deviceSessions, updatedAt: nowIso })
+            )
           );
         }
         if (merged.zakupIntakes.length > 0 || merged.deletedZakupIds.length > 0) {
-          await patchFirestoreDoc(
-            cfg,
-            ZAKUP_INTAKES_DOC_ID,
-            JSON.stringify({
-              items: merged.zakupIntakes,
-              deletedIds: merged.deletedZakupIds,
-              updatedAt: nowIso,
-            })
+          chunkPatches.push(
+            patchFirestoreDoc(
+              cfg,
+              ZAKUP_INTAKES_DOC_ID,
+              JSON.stringify({
+                items: merged.zakupIntakes,
+                deletedIds: merged.deletedZakupIds,
+                updatedAt: nowIso,
+              })
+            )
           );
         }
+
+        await Promise.all(chunkPatches);
 
         await patchFirestoreDoc(
           cfg,

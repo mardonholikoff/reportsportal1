@@ -49,9 +49,10 @@ import {
   convertQuantityToPieces,
   isMatchingWarehouseProduct,
   buildWarehouseProductChronology,
+  buildWarehouseChronologyMap,
   resolveWarehouseProductIntakeDate,
 } from '../utils/warehouseChronology';
-import { getPlanDateKey, getClosedDateKey } from '../utils/planDates';
+import { getPlanDateKey, getClosedDateKey, parseIsoToLocalYmdCached } from '../utils/planDates';
 import {
   sanitizeClientRecord,
   sanitizeWarehouseProductRecord,
@@ -118,13 +119,7 @@ export function toLocalDateKey(raw?: string | Date | null): string {
     if (isNaN(raw.getTime())) return '';
     return `${raw.getFullYear()}-${String(raw.getMonth() + 1).padStart(2, '0')}-${String(raw.getDate()).padStart(2, '0')}`;
   }
-  const trimmed = String(raw).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  const d = new Date(trimmed);
-  if (!isNaN(d.getTime())) {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  }
-  return trimmed.length >= 10 ? trimmed.slice(0, 10) : '';
+  return parseIsoToLocalYmdCached(String(raw));
 }
 
 function buildDateSyncedIso(ymd: string, refNow: Date = new Date()): string {
@@ -1404,55 +1399,102 @@ class StorageService {
       };
     };
 
+    const existingIdxByClientDate = new Map<string, number>();
+    for (let i = 0; i < resultPlans.length; i++) {
+      const p = resultPlans[i];
+      const pk = getPlanDateKey(p);
+      if (pk) {
+        const k1 = `${p.clientId}_${pk}`;
+        if (!existingIdxByClientDate.has(k1)) existingIdxByClientDate.set(k1, i);
+      }
+      const ck = getClosedDateKey(p);
+      if (ck && ck !== pk) {
+        const k2 = `${p.clientId}_${ck}`;
+        if (!existingIdxByClientDate.has(k2)) existingIdxByClientDate.set(k2, i);
+      }
+    }
+
     for (const client of clients) {
       if (!client || !client.id || !Array.isArray(client.logs) || client.logs.length === 0) {
         continue;
       }
 
-      // Find all close logs for this client
+      // Single-pass scan over client.logs to collect closeLogs, reopen/remove timestamps, and same-date product/payment logs
       const closeLogsByDate = new Map<string, { log: ClientAuditLog; wallMs: number }>();
+      let latestReopenOrRemoveMs = -Infinity;
+      let hasProdEditLog = false;
+      let hasFinEditLog = false;
+      const explicitProdLogByDate = new Map<string, ClientAuditLog>();
+      const sameDatePaymentLogByDate = new Map<string, ClientAuditLog>();
+
       for (const l of client.logs) {
         if (!l) continue;
+        const lid = l.id || '';
+        if (lid.endsWith('_prod_edit')) hasProdEditLog = true;
+        if (lid.endsWith('_fin_edit')) hasFinEditLog = true;
+
+        if (
+          lid.endsWith('_reopen') ||
+          l.title === 'Reja qayta ochildi' ||
+          lid.includes('_plan_rem_') ||
+          l.title === 'Rejadan olib tashlandi'
+        ) {
+          const rMs = getLogWallMs(l);
+          if (rMs > latestReopenOrRemoveMs) latestReopenOrRemoveMs = rMs;
+        }
+
         const isCloseLog =
-          l.id?.endsWith('_close') ||
+          lid.endsWith('_close') ||
           l.title === 'Reja bajarilmasdan yopildi' ||
           l.title === 'Reja yakunlandi va yopildi';
-        if (!isCloseLog) continue;
+        if (isCloseLog) {
+          const dateKey = l.timestamp ? parseIsoToLocalYmdCached(l.timestamp) : '';
+          if (dateKey) {
+            const wallMs = getLogWallMs(l);
+            const prev = closeLogsByDate.get(dateKey);
+            if (!prev || wallMs > prev.wallMs) {
+              closeLogsByDate.set(dateKey, { log: l, wallMs });
+            }
+          }
+        }
 
-        const dateKey = getPlanDateKey({ createdAt: l.timestamp } as DailyPlanItem);
-        if (!dateKey) continue;
-
-        const wallMs = getLogWallMs(l);
-        const prev = closeLogsByDate.get(dateKey);
-        if (!prev || wallMs > prev.wallMs) {
-          closeLogsByDate.set(dateKey, { log: l, wallMs });
+        if (l.type === 'product_added' && (lid.endsWith('_prod') || l.title === 'Yangi mahsulotlar topshirildi')) {
+          const pDateKey = l.timestamp ? parseIsoToLocalYmdCached(l.timestamp) : '';
+          if (pDateKey && !explicitProdLogByDate.has(pDateKey)) {
+            explicitProdLogByDate.set(pDateKey, l);
+          }
+        } else if (l.type === 'payment' && (l.amountChanged || 0) > 0) {
+          const payDateKey = l.timestamp ? parseIsoToLocalYmdCached(l.timestamp) : '';
+          if (payDateKey && !sameDatePaymentLogByDate.has(payDateKey)) {
+            sameDatePaymentLogByDate.set(payDateKey, l);
+          }
         }
       }
 
       if (closeLogsByDate.size === 0) continue;
 
+      const sameDateProductsByDate = new Map<string, ProductItem[]>();
+      if (Array.isArray(client.products) && client.products.length > 0) {
+        for (const prod of client.products) {
+          const prodDate = (prod as any).date || (prod as any).deliveredAt;
+          if (!prodDate) continue;
+          const dKey = parseIsoToLocalYmdCached(String(prodDate));
+          if (!dKey || !closeLogsByDate.has(dKey)) continue;
+          const arr = sameDateProductsByDate.get(dKey);
+          if (arr) arr.push(prod);
+          else sameDateProductsByDate.set(dKey, [prod]);
+        }
+      }
+
       for (const [dateKey, { log: closeLog, wallMs: closeWallMs }] of closeLogsByDate.entries()) {
-        // Check if there is a newer reopen or removal log after this closeLog
-        const hasNewerReopenOrRemove = client.logs.some((l) => {
-          if (!l || l.id === closeLog.id) return false;
-          const isReopenOrRemove =
-            l.id?.endsWith('_reopen') ||
-            l.title === 'Reja qayta ochildi' ||
-            l.id?.includes('_plan_rem_') ||
-            l.title === 'Rejadan olib tashlandi';
-          if (!isReopenOrRemove) return false;
-          return getLogWallMs(l) > closeWallMs;
-        });
+        const hasNewerReopenOrRemove = latestReopenOrRemoveMs > closeWallMs;
 
         const recId = `plan_rec_${client.id}_${dateKey}`;
         if (deletedPlanIds.has(recId)) continue;
 
-        // Check if plans already has a plan for this client & dateKey (by planDate or closedAt)
-        const existingIdx = resultPlans.findIndex(
-          (p) =>
-            p.clientId === client.id &&
-            (getPlanDateKey(p) === dateKey || getClosedDateKey(p) === dateKey)
-        );
+        // O(1) lookup for existing plan for this client & dateKey
+        const existingIdxVal = existingIdxByClientDate.get(`${client.id}_${dateKey}`);
+        const existingIdx = existingIdxVal !== undefined ? existingIdxVal : -1;
         if (existingIdx === -1 && hasNewerReopenOrRemove) continue;
 
         const isUnperformed =
@@ -1470,33 +1512,9 @@ class StorageService {
           }
         }
 
-        const explicitProdLog = client.logs.find(
-          (l) =>
-            l &&
-            l.type === 'product_added' &&
-            (l.id?.endsWith('_prod') || l.title === 'Yangi mahsulotlar topshirildi') &&
-            getPlanDateKey({ createdAt: l.timestamp } as DailyPlanItem) === dateKey
-        );
-
-        const sameDateProducts = (client.products || []).filter((prod) => {
-          const prodDate = (prod as any).date || (prod as any).deliveredAt;
-          if (!prodDate) return false;
-          return getPlanDateKey({ createdAt: prodDate } as DailyPlanItem) === dateKey;
-        });
-
-        const sameDatePaymentLogForExisting = client.logs.find(
-          (l) =>
-            l &&
-            l.type === 'payment' &&
-            getPlanDateKey({ createdAt: l.timestamp } as DailyPlanItem) === dateKey &&
-            (l.amountChanged || 0) > 0
-        );
-        const hasProdEditLog = client.logs.some(
-          (l) => l && l.id?.endsWith('_prod_edit')
-        );
-        const hasFinEditLog = client.logs.some(
-          (l) => l && l.id?.endsWith('_fin_edit')
-        );
+        const explicitProdLog = explicitProdLogByDate.get(dateKey);
+        const sameDateProducts = sameDateProductsByDate.get(dateKey) || [];
+        const sameDatePaymentLogForExisting = sameDatePaymentLogByDate.get(dateKey);
 
         if (existingIdx !== -1) {
           const existingPlan = resultPlans[existingIdx];
@@ -1677,12 +1695,7 @@ class StorageService {
           }
         }
 
-        const sameDatePaymentLog = client.logs.find(
-          (l) =>
-            l.type === 'payment' &&
-            getPlanDateKey({ createdAt: l.timestamp } as DailyPlanItem) === dateKey &&
-            (l.amountChanged || 0) > 0
-        );
+        const sameDatePaymentLog = sameDatePaymentLogForExisting;
 
         const financialAction: DailyPlanItem['financialAction'] = sameDatePaymentLog
           ? {
@@ -1746,6 +1759,7 @@ class StorageService {
           ? new Date(closeWallMs).toISOString()
           : new Date().toISOString();
 
+        existingIdxByClientDate.set(`${client.id}_${dateKey}`, resultPlans.length);
         resultPlans.push(recoveredPlan);
         recoveredAny = true;
       }
@@ -2103,6 +2117,10 @@ class StorageService {
 
     const allClients = this.getClients();
     const oldPlanEffDate = getClosedDateKey(plan) || getPlanDateKey(plan);
+    const batchChronMap =
+      reqPiecesByWhId.size > 1
+        ? buildWarehouseChronologyMap(warehouseProducts, allPlans, allClients)
+        : null;
 
     for (const [whId, reqPieces] of reqPiecesByWhId.entries()) {
       const wh = whMap.get(whId);
@@ -2116,13 +2134,15 @@ class StorageService {
         };
       }
 
-      const chron = buildWarehouseProductChronology(
-        wh,
-        allPlans,
-        allClients,
-        undefined,
-        warehouseProducts
-      );
+      const chron = batchChronMap
+        ? batchChronMap.get(whId)
+        : buildWarehouseProductChronology(
+            wh,
+            allPlans,
+            allClients,
+            undefined,
+            warehouseProducts
+          );
       const livePieces = chron ? chron.currentPieces : wh.totalPieces || 0;
       const oldPieces = oldPiecesByWhId.get(whId) || 0;
       const availNow = Math.round((livePieces + oldPieces) * 100) / 100;
@@ -6193,7 +6213,7 @@ class StorageService {
     const clients = this.getClients();
     const clientsMap = this.clientsMapCache || new Map(clients.map((c) => [c.id, c]));
     const deletedIds = getDeletedClientIds();
-    const dailyPlans = this.deduplicatePlansByClient(this.getDailyPlans()).uniquePlans;
+    const dailyPlans = this.getDailyPlans();
 
     // Strictly track ONLY clients included in this product plan (ignore non-plan clients)
     const activeProductClientPlans = (plan.productClientPlans || []).filter(
@@ -6963,8 +6983,8 @@ class StorageService {
     const clients = this.getClients();
     const clientsMap = this.clientsMapCache || new Map(clients.map((c) => [c.id, c]));
     const deletedIds = getDeletedClientIds();
-    // Always deduplicate dailyPlans by clientId+dateKey so duplicate records can never double-count payments
-    const dailyPlans = this.deduplicatePlansByClient(this.getDailyPlans()).uniquePlans;
+    // getDailyPlans() already returns deduplicated uniquePlans cached by clientId+dateKey
+    const dailyPlans = this.getDailyPlans();
 
     // Index dailyPlans by clientId in O(M)
     const plansByClient = new Map<string, DailyPlanItem[]>();

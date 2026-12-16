@@ -1562,7 +1562,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                     <span>Zakup kirimlari (Alohida baza)</span>
                   </h3>
                   <p className="text-[11px] text-neutral-500">
-                    &quot;Yangi keldi&quot; oynasida Zakup sifatida kiritilgan barcha kirimlar. Asosiy ombor zaxirasi soniga ta&apos;sir qilmaydi.
+                    &quot;Yangi keldi&quot; oynasida Zakup sifatida kiritilgan barcha kirimlar yozuvi. Mahsulot soni omborga ham qo&apos;shiladi, lekin ombordagi mavjud kirim narxiga ta&apos;sir qilmaydi.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">

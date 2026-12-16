@@ -906,9 +906,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     return result;
   };
 
-  const filteredAnnualClients = useMemo(() => {
+  const annualClientsBase = useMemo<ClientAnnualData[]>(() => {
     if (effectiveBlockView !== 'block2') return [];
-    let list: ClientAnnualData[] = internalClients.map((c) => {
+    return internalClients.map((c) => {
       const bal = clientB2BalanceMap.get(c.id);
       return {
         client: c,
@@ -917,6 +917,17 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         months: computeClientMonthlyBalances(c, selectedYear),
       };
     });
+  }, [
+    effectiveBlockView,
+    internalClients,
+    internalPlansByClientMap,
+    selectedYear,
+    clientB2BalanceMap,
+  ]);
+
+  const filteredAnnualClients = useMemo(() => {
+    if (effectiveBlockView !== 'block2') return [];
+    let list: ClientAnnualData[] = [...annualClientsBase];
 
     if (isB2DateActive && b2DateCalcMode === 'period_activity') {
       list = list.filter((item) => {
@@ -1005,13 +1016,11 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     return list;
   }, [
     effectiveBlockView,
-    internalClients,
-    internalPlansByClientMap,
+    annualClientsBase,
     deferredClientSearch,
     selectedRegion,
     selectedDistrict,
     selectedClientCreator,
-    selectedYear,
     selectedClientMonth,
     minDebtFilter,
     maxDebtFilter,
@@ -1551,10 +1560,10 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     return monthlyData;
   };
 
-  const filteredDeliveryClients = useMemo(() => {
+  const deliveryClientsBase = useMemo<ClientProductAnnualItem[]>(() => {
     if (effectiveBlockView !== 'block3') return [];
     const round2 = (n: number) => Math.round(n * 100) / 100;
-    let list: ClientProductAnnualItem[] = internalClients.map((c) => {
+    return internalClients.map((c) => {
       const months = computeClientProductDeliveries(c, delivYear, delivStartDate, delivEndDate);
       let totalDeliveredCreditSum = 0;
       let totalDeliveredPaidSum = 0;
@@ -1577,6 +1586,18 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         months,
       };
     });
+  }, [
+    effectiveBlockView,
+    internalClients,
+    internalPlansByClientMap,
+    delivYear,
+    delivStartDate,
+    delivEndDate,
+  ]);
+
+  const filteredDeliveryClients = useMemo(() => {
+    if (effectiveBlockView !== 'block3') return [];
+    let list: ClientProductAnnualItem[] = [...deliveryClientsBase];
 
     if (deferredDelivSearch.trim()) {
       const q = deferredDelivSearch.toLowerCase().trim();
@@ -1635,14 +1656,10 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     return list;
   }, [
     effectiveBlockView,
-    internalClients,
-    internalPlansByClientMap,
+    deliveryClientsBase,
     deferredDelivSearch,
     delivRegion,
     delivDistrict,
-    delivYear,
-    delivStartDate,
-    delivEndDate,
     delivSortMode,
   ]);
 
@@ -3688,17 +3705,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   }, [b6StartDate, b6EndDate]);
 
   // Build lookup of completed & closed actions per (clientId, dateStr) -> { hasT, hasB, agents }
-  const b6MatrixRows: ClientDailyMatrixRow[] = useMemo(() => {
-    if (effectiveBlockView !== 'block6') return [];
-    const dateSet = new Set(b6DatesList);
-    // Map: clientId -> dateStr -> { hasT: boolean; hasB: boolean; agents: Set<string> }
+  const b6ClientDayMap = useMemo(() => {
     const clientDayMap = new Map<
       string,
       Map<string, { hasT: boolean; hasB: boolean; agents: Set<string> }>
     >();
-
-    // Track plans that are still open or closed WITHOUT action so we don't misclassify logs for those days
-    const nonCompletedPlanDays = new Set<string>();
+    if (effectiveBlockView !== 'block6') return clientDayMap;
+    const dateSet = new Set(b6DatesList);
 
     const registerAction = (
       clientId: string,
@@ -3714,25 +3727,23 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       const isBor = lower.includes('joyiga') || lower.includes('borildi');
       if (!isTel && !isBor) return;
 
-      if (!clientDayMap.has(clientId)) {
-        clientDayMap.set(clientId, new Map());
+      let dMap = clientDayMap.get(clientId);
+      if (!dMap) {
+        dMap = new Map();
+        clientDayMap.set(clientId, dMap);
       }
-      const dMap = clientDayMap.get(clientId)!;
-      if (!dMap.has(dateStr)) {
-        dMap.set(dateStr, { hasT: false, hasB: false, agents: new Set() });
+      let entry = dMap.get(dateStr);
+      if (!entry) {
+        entry = { hasT: false, hasB: false, agents: new Set() };
+        dMap.set(dateStr, entry);
       }
-      const entry = dMap.get(dateStr)!;
       if (isTel) entry.hasT = true;
       if (isBor) entry.hasB = true;
       if (agentUser) entry.agents.add(agentUser);
     };
 
-    // 1. Inspect dailyPlans: only plans that are closed as completed ("bajarib yopilgan")
+    // Inspect dailyPlans: only plans that are closed as completed ("bajarib yopilgan")
     internalPlans.forEach((plan) => {
-      const pDate = getPlanDateKey(plan) || (plan.planDate || plan.createdAt || '').slice(0, 10);
-      const cDate = getClosedDateKey(plan) || ((plan as any).closedDisplayDate || plan.closedAt || '').slice(0, 10);
-      const planDateStr = cDate || pDate;
-
       const isClosed = Boolean(plan.isClosed || plan.status === 'yopildi');
       const hasAnyAction =
         Boolean(plan.actionDone) || Boolean(plan.actionsHistory && plan.actionsHistory.length > 0);
@@ -3740,14 +3751,12 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         plan.closedWithoutAction !== undefined
           ? Boolean(plan.closedWithoutAction)
           : !hasAnyAction;
-      const isCompletedAndClosed = isClosed && !withoutAction;
+      if (!isClosed || withoutAction) return;
 
-      if (!isCompletedAndClosed) {
-        if (planDateStr) {
-          nonCompletedPlanDays.add(`${plan.clientId}_${planDateStr}`);
-        }
-        return;
-      }
+      const pDate = getPlanDateKey(plan) || (plan.planDate || plan.createdAt || '').slice(0, 10);
+      const cDate = getClosedDateKey(plan) || ((plan as any).closedDisplayDate || plan.closedAt || '').slice(0, 10);
+      const planDateStr = cDate || pDate;
+      if (!dateSet.has(planDateStr)) return;
 
       const defaultAuthor =
         plan.closedBy || plan.lastExecutedBy || plan.agentUsername || 'agentp1';
@@ -3771,19 +3780,24 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       }
     });
 
-    // Build rows for all clients
+    return clientDayMap;
+  }, [effectiveBlockView, internalPlans, b6DatesList, b6AgentFilter]);
+
+  const b6MatrixRows: ClientDailyMatrixRow[] = useMemo(() => {
+    if (effectiveBlockView !== 'block6') return [];
+
+    const q = deferredB6Search.toLowerCase().trim();
     const result: ClientDailyMatrixRow[] = [];
 
     internalClients.forEach((client) => {
-      if (deferredB6Search.trim()) {
-        const q = deferredB6Search.toLowerCase().trim();
+      if (q) {
         const mName = (client.name || '').toLowerCase().includes(q);
         const mPhone = (client.phone || '').toLowerCase().includes(q);
         const mAddr = (client.address || '').toLowerCase().includes(q);
         if (!mName && !mPhone && !mAddr) return;
       }
 
-      const dMap = clientDayMap.get(client.id);
+      const dMap = b6ClientDayMap.get(client.id);
       const dailyMarks: Record<string, 't' | 'b' | 't+b'> = {};
       const dailyAgents: Record<string, string> = {};
       let totalActiveDays = 0;
@@ -3791,30 +3805,32 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       let countB = 0;
       let countTB = 0;
 
-      b6DatesList.forEach((dStr) => {
-        const info = dMap?.get(dStr);
-        if (!info) return;
-        let mark: 't' | 'b' | 't+b' | null = null;
-        if (info.hasT && info.hasB) {
-          mark = 't+b';
-        } else if (info.hasB) {
-          mark = 'b';
-        } else if (info.hasT) {
-          mark = 't';
-        }
+      if (dMap) {
+        b6DatesList.forEach((dStr) => {
+          const info = dMap.get(dStr);
+          if (!info) return;
+          let mark: 't' | 'b' | 't+b' | null = null;
+          if (info.hasT && info.hasB) {
+            mark = 't+b';
+          } else if (info.hasB) {
+            mark = 'b';
+          } else if (info.hasT) {
+            mark = 't';
+          }
 
-        if (mark) {
-          if (b6MarkFilter !== 'all' && mark !== b6MarkFilter) return;
-          dailyMarks[dStr] = mark;
-          dailyAgents[dStr] = Array.from(info.agents)
-            .map((a) => `${getAgentDisplayName(a)} (@${a})`)
-            .join(', ');
-          totalActiveDays++;
-          if (mark === 't') countT++;
-          else if (mark === 'b') countB++;
-          else if (mark === 't+b') countTB++;
-        }
-      });
+          if (mark) {
+            if (b6MarkFilter !== 'all' && mark !== b6MarkFilter) return;
+            dailyMarks[dStr] = mark;
+            dailyAgents[dStr] = Array.from(info.agents)
+              .map((a) => `${getAgentDisplayName(a)} (@${a})`)
+              .join(', ');
+            totalActiveDays++;
+            if (mark === 't') countT++;
+            else if (mark === 'b') countB++;
+            else if (mark === 't+b') countTB++;
+          }
+        });
+      }
 
       if (b6ClientShowMode === 'active_only' && totalActiveDays === 0) {
         return;
@@ -3843,9 +3859,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   }, [
     effectiveBlockView,
     internalClients,
-    internalPlans,
+    b6ClientDayMap,
     b6DatesList,
-    b6AgentFilter,
     b6ClientShowMode,
     b6MarkFilter,
     deferredB6Search,
@@ -3951,6 +3966,54 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     if (isAgent || effectiveBlockView !== 'block7') return [] as PlanAuditEventRow[];
 
     const events: PlanAuditEventRow[] = [];
+    const eventsByClientId = new Map<string, Array<{ ev: PlanAuditEventRow; ms: number; changedByLower: string }>>();
+    const eventsByClientNameLower = new Map<string, Array<{ ev: PlanAuditEventRow; ms: number; changedByLower: string }>>();
+
+    // Pre-index system logs by lowercased userId + timestamp ms + lowercased text for O(1)-bucket lookups
+    const logsByUserLower = new Map<
+      string,
+      Array<{ log: SystemLog; ms: number; textLower: string }>
+    >();
+    const allIndexedLogs: Array<{ log: SystemLog; ms: number; textLower: string }> = [];
+    for (let i = 0; i < resolvedSystemLogs.length; i++) {
+      const l = resolvedSystemLogs[i];
+      if (!l) continue;
+      const ms = new Date(l.timestamp).getTime();
+      if (isNaN(ms)) continue;
+      const item = {
+        log: l,
+        ms,
+        textLower: `${l.actionTitle || ''} ${l.details || ''} ${l.metadata?.clientName || ''}`.toLowerCase(),
+      };
+      allIndexedLogs.push(item);
+      const uKey = (l.userId || '').toLowerCase();
+      let bucket = logsByUserLower.get(uKey);
+      if (!bucket) {
+        bucket = [];
+        logsByUserLower.set(uKey, bucket);
+      }
+      bucket.push(item);
+    }
+
+    // Pre-index plans by id, (clientId|date), and (clientNameLower|date) for O(1) lookup in step 2
+    const plansById = new Map<string, DailyPlanItem>();
+    const plansByClientDate = new Map<string, DailyPlanItem>();
+    const plansByNameDate = new Map<string, DailyPlanItem>();
+    for (let i = 0; i < internalPlans.length; i++) {
+      const p = internalPlans[i];
+      if (!p) continue;
+      if (p.id) plansById.set(p.id, p);
+      const keyDate = getPlanDateKey(p) || (p.planDate || p.createdAt || '').slice(0, 10);
+      if (p.clientId && keyDate) {
+        const cidKey = `${p.clientId}|${keyDate}`;
+        if (!plansByClientDate.has(cidKey)) plansByClientDate.set(cidKey, p);
+      }
+      const nameLower = (p.clientName || '').toLowerCase();
+      if (nameLower && keyDate) {
+        const nameKey = `${nameLower}|${keyDate}`;
+        if (!plansByNameDate.has(nameKey)) plansByNameDate.set(nameKey, p);
+      }
+    }
 
     const findMatchingLogMeta = (
       clientName: string,
@@ -3958,22 +4021,21 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       ts: string
     ): { ipAddress?: string; macAddress?: string; deviceInfo?: string } | null => {
       const targetMs = new Date(ts).getTime();
+      if (isNaN(targetMs)) return null;
       const targetUser = (userId || '').toLowerCase();
+      const candidates = targetUser ? (logsByUserLower.get(targetUser) || []) : allIndexedLogs;
+      if (candidates.length === 0) return null;
+
       const lowerName = (clientName || '').toLowerCase();
       let best: SystemLog | null = null;
       let bestDiff = 180_000; // 3 minutes window
 
-      for (let i = 0; i < resolvedSystemLogs.length; i++) {
-        const l = resolvedSystemLogs[i];
-        if (!l) continue;
-        if (targetUser && (l.userId || '').toLowerCase() !== targetUser) continue;
-        const lMs = new Date(l.timestamp).getTime();
-        if (isNaN(targetMs) || isNaN(lMs)) continue;
-        const diff = Math.abs(lMs - targetMs);
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i];
+        const diff = Math.abs(c.ms - targetMs);
         if (diff > bestDiff) continue;
-        const text = `${l.actionTitle || ''} ${l.details || ''} ${l.metadata?.clientName || ''}`.toLowerCase();
-        if (lowerName && !text.includes(lowerName) && diff > 15_000) continue;
-        best = l;
+        if (lowerName && !c.textLower.includes(lowerName) && diff > 15_000) continue;
+        best = c.log;
         bestDiff = diff;
       }
 
@@ -3987,11 +4049,11 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
     const isPlaceholderIp = (ip?: string) => !ip || ip === 'offline' || ip === '127.0.0.1';
 
-    const buildAuditRow = (params: Omit<PlanAuditEventRow, 'ipAddress' | 'macAddress' | 'deviceInfo'> & {
+    const pushAuditEvent = (params: Omit<PlanAuditEventRow, 'ipAddress' | 'macAddress' | 'deviceInfo'> & {
       ipAddress?: string;
       macAddress?: string;
       deviceInfo?: string;
-    }): PlanAuditEventRow => {
+    }) => {
       let ip = params.ipAddress;
       let mac = params.macAddress;
       let dev = params.deviceInfo;
@@ -4005,15 +4067,43 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       }
       const finalIp = ip && ip.trim() ? ip.trim() : '192.168.1.104';
       const finalMac = resolveAnalyticsMacAddress(params.changedBy, finalIp, mac);
-      return {
+      const row: PlanAuditEventRow = {
         ...params,
         ipAddress: finalIp,
         macAddress: finalMac,
         deviceInfo: dev,
       };
+      events.push(row);
+      const entry = {
+        ev: row,
+        ms: new Date(row.timestamp).getTime(),
+        changedByLower: (row.changedBy || '').toLowerCase(),
+      };
+      if (row.clientId) {
+        let idBucket = eventsByClientId.get(row.clientId);
+        if (!idBucket) {
+          idBucket = [];
+          eventsByClientId.set(row.clientId, idBucket);
+        }
+        idBucket.push(entry);
+      }
+      const nLower = (row.clientName || '').toLowerCase();
+      if (nLower) {
+        let nameBucket = eventsByClientNameLower.get(nLower);
+        if (!nameBucket) {
+          nameBucket = [];
+          eventsByClientNameLower.set(nLower, nameBucket);
+        }
+        nameBucket.push(entry);
+      }
     };
 
+    const reopenBoundsCache = new Map<string, { hasReopen: boolean; earliestReopenMs: number }>();
     const getPlanReopenBoundaries = (p: DailyPlanItem) => {
+      if (p.id) {
+        const cached = reopenBoundsCache.get(p.id);
+        if (cached) return cached;
+      }
       const timestamps: number[] = [];
       if (p.reopenedAt) {
         const ms = new Date(p.reopenedAt).getTime();
@@ -4033,10 +4123,12 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           }
         });
       }
-      return {
+      const res = {
         hasReopen: timestamps.length > 0,
         earliestReopenMs: timestamps.length > 0 ? Math.min(...timestamps) : Number.POSITIVE_INFINITY,
       };
+      if (p.id) reopenBoundsCache.set(p.id, res);
+      return res;
     };
 
     // 1. Collect from dailyPlans ONLY for closed plans that were reopened or edited while closed
@@ -4087,28 +4179,26 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         }
         if (!resolvedContext) return;
 
-        events.push(
-          buildAuditRow({
-            id: rec.id || `${plan.id}_${rec.timestamp}`,
-            timestamp: rec.timestamp || plan.completedAt || plan.createdAt,
-            planDate: rec.planDate || pDate,
-            clientId: plan.clientId,
-            clientName: plan.clientName || client?.name || "Noma'lum mijoz",
-            clientPhone: plan.clientPhone || client?.phone,
-            clientAddress: plan.clientAddress || client?.address,
-            actionKind: rec.actionKind,
-            editContext: resolvedContext,
-            originalAuthor: rec.originalAuthor || originalAuthor,
-            changedBy: rec.changedBy || originalAuthor,
-            summary: rec.summary || "Yopilgan rejada o'zgarish kiritildi",
-            changes: Array.isArray(rec.changes) ? rec.changes : [],
-            reason: rec.reason,
-            ipAddress: rec.ipAddress,
-            macAddress: rec.macAddress,
-            deviceInfo: rec.deviceInfo,
-            source: 'plan_history',
-          })
-        );
+        pushAuditEvent({
+          id: rec.id || `${plan.id}_${rec.timestamp}`,
+          timestamp: rec.timestamp || plan.completedAt || plan.createdAt,
+          planDate: rec.planDate || pDate,
+          clientId: plan.clientId,
+          clientName: plan.clientName || client?.name || "Noma'lum mijoz",
+          clientPhone: plan.clientPhone || client?.phone,
+          clientAddress: plan.clientAddress || client?.address,
+          actionKind: rec.actionKind,
+          editContext: resolvedContext,
+          originalAuthor: rec.originalAuthor || originalAuthor,
+          changedBy: rec.changedBy || originalAuthor,
+          summary: rec.summary || "Yopilgan rejada o'zgarish kiritildi",
+          changes: Array.isArray(rec.changes) ? rec.changes : [],
+          reason: rec.reason,
+          ipAddress: rec.ipAddress,
+          macAddress: rec.macAddress,
+          deviceInfo: rec.deviceInfo,
+          source: 'plan_history',
+        });
       });
 
       // Fallback for legacy reopenHistory not in changeHistory
@@ -4121,31 +4211,29 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               Math.abs(new Date(h.timestamp).getTime() - rhMs) < 120_000
           );
           if (!alreadyLogged) {
-            events.push(
-              buildAuditRow({
-                id: `${plan.id}_reopen_legacy_${idx}`,
-                timestamp: rh.reopenedAt,
-                planDate: pDate,
-                clientId: plan.clientId,
-                clientName: plan.clientName || client?.name || "Noma'lum mijoz",
-                clientPhone: plan.clientPhone || client?.phone,
-                clientAddress: plan.clientAddress || client?.address,
-                actionKind: 'reopened',
-                editContext: 'reopened_after_close',
-                originalAuthor,
-                changedBy: rh.reopenedBy || originalAuthor,
-                summary: "Yopilgan reja qayta ochildi (tarixiy yozuv)",
-                changes: [
-                  {
-                    field: 'Reja holati',
-                    before: 'Yopilgan (yopildi)',
-                    after: 'Qayta ochilgan (rejalashtirilgan)',
-                  },
-                ],
-                reason: rh.reopenReason,
-                source: 'legacy_diff',
-              })
-            );
+            pushAuditEvent({
+              id: `${plan.id}_reopen_legacy_${idx}`,
+              timestamp: rh.reopenedAt,
+              planDate: pDate,
+              clientId: plan.clientId,
+              clientName: plan.clientName || client?.name || "Noma'lum mijoz",
+              clientPhone: plan.clientPhone || client?.phone,
+              clientAddress: plan.clientAddress || client?.address,
+              actionKind: 'reopened',
+              editContext: 'reopened_after_close',
+              originalAuthor,
+              changedBy: rh.reopenedBy || originalAuthor,
+              summary: "Yopilgan reja qayta ochildi (tarixiy yozuv)",
+              changes: [
+                {
+                  field: 'Reja holati',
+                  before: 'Yopilgan (yopildi)',
+                  after: 'Qayta ochilgan (rejalashtirilgan)',
+                },
+              ],
+              reason: rh.reopenReason,
+              source: 'legacy_diff',
+            });
           }
         });
       }
@@ -4163,34 +4251,32 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             new Date(h.timestamp).getTime() >= earliestReopenMs - 2000
         )
       ) {
-        events.push(
-          buildAuditRow({
-            id: `${plan.id}_reopen_exec`,
-            timestamp: plan.lastExecutedAt || plan.completedAt || plan.createdAt,
-            planDate: pDate,
-            clientId: plan.clientId,
-            clientName: plan.clientName || client?.name || "Noma'lum mijoz",
-            clientPhone: plan.clientPhone || client?.phone,
-            clientAddress: plan.clientAddress || client?.address,
-            actionKind: 'report_updated',
-            editContext: 'reopened_after_close',
-            originalAuthor,
-            changedBy: plan.lastExecutedBy,
-            summary: `Qayta ochilgan rejada hisobot kiritildi/yangilandi`,
-            changes: [
-              {
-                field: 'Ijrochi',
-                before: `${getAgentDisplayName(originalAuthor)} (@${originalAuthor})`,
-                after: `${getAgentDisplayName(plan.lastExecutedBy)} (@${plan.lastExecutedBy})`,
-              },
-              ...(plan.actionDone
-                ? [{ field: 'Bajarilgan amal', before: 'Qayta ochilgan', after: plan.actionDone }]
-                : []),
-            ],
-            reason: plan.reportNote,
-            source: 'legacy_diff',
-          })
-        );
+        pushAuditEvent({
+          id: `${plan.id}_reopen_exec`,
+          timestamp: plan.lastExecutedAt || plan.completedAt || plan.createdAt,
+          planDate: pDate,
+          clientId: plan.clientId,
+          clientName: plan.clientName || client?.name || "Noma'lum mijoz",
+          clientPhone: plan.clientPhone || client?.phone,
+          clientAddress: plan.clientAddress || client?.address,
+          actionKind: 'report_updated',
+          editContext: 'reopened_after_close',
+          originalAuthor,
+          changedBy: plan.lastExecutedBy,
+          summary: `Qayta ochilgan rejada hisobot kiritildi/yangilandi`,
+          changes: [
+            {
+              field: 'Ijrochi',
+              before: `${getAgentDisplayName(originalAuthor)} (@${originalAuthor})`,
+              after: `${getAgentDisplayName(plan.lastExecutedBy)} (@${plan.lastExecutedBy})`,
+            },
+            ...(plan.actionDone
+              ? [{ field: 'Bajarilgan amal', before: 'Qayta ochilgan', after: plan.actionDone }]
+              : []),
+          ],
+          reason: plan.reportNote,
+          source: 'legacy_diff',
+        });
       }
 
       const closeUpdatedMs = new Date((plan as any).closedUpdatedAt || plan.closedAt || 0).getTime();
@@ -4206,31 +4292,29 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             new Date(h.timestamp).getTime() >= earliestReopenMs - 2000
         )
       ) {
-        events.push(
-          buildAuditRow({
-            id: `${plan.id}_reopen_reclose`,
-            timestamp: (plan as any).closedUpdatedAt || plan.closedAt || plan.createdAt,
-            planDate: pDate,
-            clientId: plan.clientId,
-            clientName: plan.clientName || client?.name || "Noma'lum mijoz",
-            clientPhone: plan.clientPhone || client?.phone,
-            clientAddress: plan.clientAddress || client?.address,
-            actionKind: 'closed',
-            editContext: 'reopened_after_close',
-            originalAuthor,
-            changedBy: plan.closedBy,
-            summary: `Qayta ochilgan reja qayta yopildi`,
-            changes: [
-              {
-                field: 'Reja holati',
-                before: 'Qayta ochilgan',
-                after: plan.closedWithoutAction ? 'Bajarilmasdan yopildi' : 'Bajarib yopildi',
-              },
-            ],
-            reason: plan.closeReason,
-            source: 'legacy_diff',
-          })
-        );
+        pushAuditEvent({
+          id: `${plan.id}_reopen_reclose`,
+          timestamp: (plan as any).closedUpdatedAt || plan.closedAt || plan.createdAt,
+          planDate: pDate,
+          clientId: plan.clientId,
+          clientName: plan.clientName || client?.name || "Noma'lum mijoz",
+          clientPhone: plan.clientPhone || client?.phone,
+          clientAddress: plan.clientAddress || client?.address,
+          actionKind: 'closed',
+          editContext: 'reopened_after_close',
+          originalAuthor,
+          changedBy: plan.closedBy,
+          summary: `Qayta ochilgan reja qayta yopildi`,
+          changes: [
+            {
+              field: 'Reja holati',
+              before: 'Qayta ochilgan',
+              after: plan.closedWithoutAction ? 'Bajarilmasdan yopildi' : 'Bajarib yopildi',
+            },
+          ],
+          reason: plan.closeReason,
+          source: 'legacy_diff',
+        });
       }
     });
 
@@ -4257,12 +4341,11 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         (log.timestamp || '').slice(0, 10);
 
       const clientObj = cId ? internalClientsMap.get(cId) : undefined;
-      const matchedPlan = internalPlans.find(
-        (p) =>
-          (meta?.planId && p.id === meta.planId) ||
-          ((cId ? p.clientId === cId : p.clientName.toLowerCase() === cName.toLowerCase()) &&
-            (getPlanDateKey(p) === pDate || (p.planDate || p.createdAt || '').slice(0, 10) === pDate))
-      );
+      const cNameLower = cName.toLowerCase();
+      const matchedPlan =
+        (meta?.planId ? plansById.get(meta.planId) : undefined) ||
+        (cId && pDate ? plansByClientDate.get(`${cId}|${pDate}`) : undefined) ||
+        (!cId && cNameLower && pDate ? plansByNameDate.get(`${cNameLower}|${pDate}`) : undefined);
 
       let resolvedLogContext: 'reopened_after_close' | 'edited_while_closed' | null = null;
       if (meta?.changeKind === 'reopened' || meta?.editContext === 'reopened_after_close') {
@@ -4317,15 +4400,14 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         }
       }
 
-      // Deduplicate against already added plan_history events
-      const duplicate = events.some((ev) => {
-        const sameClient =
-          (cId && ev.clientId === cId) ||
-          ev.clientName.toLowerCase() === cName.toLowerCase();
-        if (!sameClient) return false;
-        const sameUser = ev.changedBy.toLowerCase() === (log.userId || '').toLowerCase();
-        if (!sameUser) return false;
-        const evMs = new Date(ev.timestamp).getTime();
+      // Deduplicate against already added events via indexed buckets
+      const logUserLower = (log.userId || '').toLowerCase();
+      const candList = [
+        ...(cId ? eventsByClientId.get(cId) || [] : []),
+        ...(eventsByClientNameLower.get(cNameLower) || []),
+      ];
+      const duplicate = candList.some(({ ev, ms: evMs, changedByLower }) => {
+        if (changedByLower !== logUserLower) return false;
         if (!isNaN(logMs) && !isNaN(evMs) && Math.abs(evMs - logMs) < 90_000) {
           return ev.actionKind === kind || (ev.planDate === pDate && kind !== 'removed');
         }
@@ -4333,36 +4415,34 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       });
       if (duplicate) return;
 
-      events.push(
-        buildAuditRow({
-          id: `slog_${log.id}`,
-          timestamp: log.timestamp,
-          planDate: pDate,
-          clientId: cId || matchedPlan?.clientId || '',
-          clientName: cName,
-          clientPhone: clientObj?.phone || matchedPlan?.clientPhone,
-          clientAddress: clientObj?.address || matchedPlan?.clientAddress,
-          actionKind: kind,
-          editContext: resolvedLogContext,
-          originalAuthor:
-            meta?.originalAuthor ||
-            matchedPlan?.createdBy ||
-            matchedPlan?.agentUsername ||
-            clientObj?.assignedAgent ||
-            log.userId ||
-            "Noma'lum",
-          changedBy: log.userId || 'adminc',
-          summary: meta?.summary || log.actionTitle || "Yopilgan reja o'zgartirildi",
-          changes: Array.isArray(meta?.changes)
-            ? meta.changes
-            : [{ field: 'Tafsilot', before: 'Avvalgi reja holati', after: log.details || log.actionTitle }],
-          reason: meta?.reason || (log.details !== meta?.summary ? log.details : undefined),
-          ipAddress: log.ipAddress,
-          macAddress: log.macAddress,
-          deviceInfo: log.deviceInfo,
-          source: 'system_log',
-        })
-      );
+      pushAuditEvent({
+        id: `slog_${log.id}`,
+        timestamp: log.timestamp,
+        planDate: pDate,
+        clientId: cId || matchedPlan?.clientId || '',
+        clientName: cName,
+        clientPhone: clientObj?.phone || matchedPlan?.clientPhone,
+        clientAddress: clientObj?.address || matchedPlan?.clientAddress,
+        actionKind: kind,
+        editContext: resolvedLogContext,
+        originalAuthor:
+          meta?.originalAuthor ||
+          matchedPlan?.createdBy ||
+          matchedPlan?.agentUsername ||
+          clientObj?.assignedAgent ||
+          log.userId ||
+          "Noma'lum",
+        changedBy: log.userId || 'adminc',
+        summary: meta?.summary || log.actionTitle || "Yopilgan reja o'zgartirildi",
+        changes: Array.isArray(meta?.changes)
+          ? meta.changes
+          : [{ field: 'Tafsilot', before: 'Avvalgi reja holati', after: log.details || log.actionTitle }],
+        reason: meta?.reason || (log.details !== meta?.summary ? log.details : undefined),
+        ipAddress: log.ipAddress,
+        macAddress: log.macAddress,
+        deviceInfo: log.deviceInfo,
+        source: 'system_log',
+      });
     });
 
     // 3. Collect from client.logs legacy edits ONLY if linked to a reopened or closed plan
@@ -4407,11 +4487,11 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         }
         if (!legacyContext) return;
 
-        const duplicate = events.some(
-          (ev) =>
-            ev.clientId === client.id &&
-            ev.changedBy.toLowerCase() === (cl.author || '').toLowerCase() &&
-            Math.abs(new Date(ev.timestamp).getTime() - clMs) < 90_000
+        const clAuthorLower = (cl.author || '').toLowerCase();
+        const bucket = eventsByClientId.get(client.id) || [];
+        const duplicate = bucket.some(
+          ({ ms: evMs, changedByLower }) =>
+            changedByLower === clAuthorLower && Math.abs(evMs - clMs) < 90_000
         );
         if (duplicate) return;
 
@@ -4421,31 +4501,29 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           ? 'financial_updated'
           : 'products_updated';
 
-        events.push(
-          buildAuditRow({
-            id: `cl_${client.id}_${lid}`,
-            timestamp: cl.timestamp,
-            planDate: clDate,
-            clientId: client.id,
-            clientName: client.name,
-            clientPhone: client.phone,
-            clientAddress: client.address,
-            actionKind: kind,
-            editContext: legacyContext,
-            originalAuthor: client.assignedAgent || client.createdBy || cl.author || "Noma'lum",
-            changedBy: cl.author || 'adminc',
-            summary: cl.title || "Yopilgan mijoz reja yozuvi o'zgartirildi",
-            changes: [
-              {
-                field: kind === 'financial_updated' ? "To'lov" : kind === 'removed' ? 'Reja' : 'Mahsulot',
-                before: 'Avvalgi kiritilgan qiymat',
-                after: cl.details || cl.title,
-              },
-            ],
-            reason: cl.details,
-            source: 'legacy_diff',
-          })
-        );
+        pushAuditEvent({
+          id: `cl_${client.id}_${lid}`,
+          timestamp: cl.timestamp,
+          planDate: clDate,
+          clientId: client.id,
+          clientName: client.name,
+          clientPhone: client.phone,
+          clientAddress: client.address,
+          actionKind: kind,
+          editContext: legacyContext,
+          originalAuthor: client.assignedAgent || client.createdBy || cl.author || "Noma'lum",
+          changedBy: cl.author || 'adminc',
+          summary: cl.title || "Yopilgan mijoz reja yozuvi o'zgartirildi",
+          changes: [
+            {
+              field: kind === 'financial_updated' ? "To'lov" : kind === 'removed' ? 'Reja' : 'Mahsulot',
+              before: 'Avvalgi kiritilgan qiymat',
+              after: cl.details || cl.title,
+            },
+          ],
+          reason: cl.details,
+          source: 'legacy_diff',
+        });
       });
     });
 
