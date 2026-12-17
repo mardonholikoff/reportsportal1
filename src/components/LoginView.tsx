@@ -152,55 +152,6 @@ export const LoginView: React.FC<Props> = ({
             >
               {isLoading ? <span>Tekshirilmoqda...</span> : <span>Kirish</span>}
             </button>
-
-            {/* Quick Login Profiles */}
-            <div className="pt-2 border-t border-neutral-100 space-y-1.5 text-center">
-              <span className="text-[10px] uppercase font-bold text-neutral-400 tracking-wider block">
-                Tezkor kirish (faqat login tanlanadi)
-              </span>
-              <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUsername('agentc1');
-                    setPassword(''); // agentc1 uchun parol avtomatik to'ldirilmasin!
-                  }}
-                  className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-rose-50 text-rose-800 hover:bg-rose-100 border border-rose-200 transition cursor-pointer"
-                >
-                  Eldorbek (agentc1)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUsername('agentp1');
-                    setPassword(''); // agentp1 uchun parol avtomatik to'ldirilmasin!
-                  }}
-                  className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-rose-50 text-rose-800 hover:bg-rose-100 border border-rose-200 transition cursor-pointer"
-                >
-                  Mirsaid (agentp1)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUsername('adminc');
-                    setPassword(''); // adminc uchun parol avtomatik to'ldirilmasin!
-                  }}
-                  className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-neutral-100 text-neutral-800 hover:bg-neutral-200 border border-neutral-200 transition cursor-pointer"
-                >
-                  adminc
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUsername('adminc1');
-                    setPassword(''); // adminc1 uchun parol avtomatik to'ldirilmasin!
-                  }}
-                  className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-neutral-100 text-neutral-800 hover:bg-neutral-200 border border-neutral-200 transition cursor-pointer"
-                >
-                  adminc1
-                </button>
-              </div>
-            </div>
           </form>
         </div>
       </div>
