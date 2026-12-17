@@ -1,6 +1,9 @@
 import ExcelJS from 'exceljs';
 import { Client, DailyPlanItem } from '../types';
-import { getClientLastOperations } from './clientActivityDates';
+import {
+  buildClientLastOperationsMap,
+  EMPTY_CLIENT_LAST_OPERATIONS,
+} from './clientActivityDates';
 import { getPlanSoldProductsData } from '../services/storage';
 import { getAgentDisplayName } from './format';
 
@@ -50,11 +53,13 @@ export function computePlanTotals(plan: DailyPlanItem): {
   };
 }
 
+const PLAN_MONEY_FMT = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+});
+
 function formatMoney(amount: number): string {
-  return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  }).format(amount);
+  return PLAN_MONEY_FMT.format(amount);
 }
 
 function getActionLabel(action?: string, mode: 'planned' | 'executed' = 'executed'): string {
@@ -640,6 +645,8 @@ export async function exportAgentActivePlanToExcel(
     return lines;
   };
 
+  const lastOpsByClientId = buildClientLastOperationsMap(clients, allSystemPlans);
+
   plans.forEach((plan, index) => {
     const client = clientsMap.get(plan.clientId);
     const phones =
@@ -663,7 +670,7 @@ export async function exportAgentActivePlanToExcel(
       .filter(Boolean)
       .join('\n');
 
-    const lastOps = getClientLastOperations(plan.clientId, clients, allSystemPlans);
+    const lastOps = lastOpsByClientId.get(plan.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
 
     const debtLines: string[] = [];
     if (lastOps.currentDebt > 0) {

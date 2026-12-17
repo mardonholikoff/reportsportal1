@@ -681,24 +681,26 @@ function cleanupLegacyAgentPermDocOnce(): void {
   deleteFirestoreDoc(LEGACY_AGENT_MONTHLY_PLAN_PERM_DOC_ID);
 }
 
-function chunkArrayByByteSize<T>(items: T[], maxBytes = 320_000): T[][] {
+function chunkItemsAsWrappedJsonStrings<T>(items: T[], maxBytes = 320_000): string[] {
   if (!items || items.length === 0) return [];
-  const chunks: T[][] = [];
-  let current: T[] = [];
-  let currentBytes = 2; // "[]"
-  for (const item of items) {
-    const serialized = JSON.stringify(item);
-    const len = serialized.length + 1;
-    if (current.length > 0 && currentBytes + len > maxBytes) {
-      chunks.push(current);
-      current = [item];
-      currentBytes = 2 + len;
+  const chunks: string[] = [];
+  let parts: string[] = [];
+  let currentBytes = 11; // '{"items":[]}'
+  for (let i = 0; i < items.length; i++) {
+    const serialized = JSON.stringify(items[i]) ?? 'null';
+    const len = serialized.length + (parts.length > 0 ? 1 : 0);
+    if (parts.length > 0 && currentBytes + len > maxBytes) {
+      chunks.push(`{"items":[${parts.join(',')}]}`);
+      parts = [serialized];
+      currentBytes = 11 + serialized.length;
     } else {
-      current.push(item);
+      parts.push(serialized);
       currentBytes += len;
     }
   }
-  if (current.length > 0) chunks.push(current);
+  if (parts.length > 0) {
+    chunks.push(`{"items":[${parts.join(',')}]}`);
+  }
   return chunks;
 }
 
@@ -1731,13 +1733,13 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
               : w.stockHistory || [],
         }))
       );
-      const compactPlans = cleanFirestoreData(currentPayload.dailyPlans || []);
+      const compactPlans = currentPayload.dailyPlans || [];
       const compactLogs = cleanFirestoreData((currentPayload.systemLogs || []).slice(0, 2500));
 
-      const clientChunks = chunkArrayByByteSize(compactClients, 320_000);
-      const warehouseChunks = chunkArrayByByteSize(compactWh, 320_000);
-      const planChunks = chunkArrayByByteSize(compactPlans, 320_000);
-      const logChunks = chunkArrayByByteSize(compactLogs, 300_000);
+      const clientChunkJsons = chunkItemsAsWrappedJsonStrings(compactClients, 320_000);
+      const warehouseChunkJsons = chunkItemsAsWrappedJsonStrings(compactWh, 320_000);
+      const planChunkJsons = chunkItemsAsWrappedJsonStrings(compactPlans, 320_000);
+      const logChunkJsons = chunkItemsAsWrappedJsonStrings(compactLogs, 300_000);
 
       const cleanMonthlyPlans = cleanFirestoreData(currentPayload.monthlyPlans || []);
       const deletedMonthlyPlanIds = (currentPayload.deletedPlanIds || []).filter(
@@ -1796,31 +1798,31 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
       }
 
       const chunkTasks: Array<{ docId: string; jsonStr: string; skipIfSame?: boolean }> = [];
-      for (let i = 0; i < clientChunks.length; i++) {
+      for (let i = 0; i < clientChunkJsons.length; i++) {
         chunkTasks.push({
           docId: `sync_snap_v2_clients_${i}`,
-          jsonStr: JSON.stringify({ items: clientChunks[i] }),
+          jsonStr: clientChunkJsons[i],
           skipIfSame: true,
         });
       }
-      for (let i = 0; i < warehouseChunks.length; i++) {
+      for (let i = 0; i < warehouseChunkJsons.length; i++) {
         chunkTasks.push({
           docId: `sync_snap_v2_warehouse_${i}`,
-          jsonStr: JSON.stringify({ items: warehouseChunks[i] }),
+          jsonStr: warehouseChunkJsons[i],
           skipIfSame: true,
         });
       }
-      for (let i = 0; i < planChunks.length; i++) {
+      for (let i = 0; i < planChunkJsons.length; i++) {
         chunkTasks.push({
           docId: `sync_snap_v2_plans_${i}`,
-          jsonStr: JSON.stringify({ items: planChunks[i] }),
+          jsonStr: planChunkJsons[i],
           skipIfSame: true,
         });
       }
-      for (let i = 0; i < logChunks.length; i++) {
+      for (let i = 0; i < logChunkJsons.length; i++) {
         chunkTasks.push({
           docId: `sync_snap_v2_logs_${i}`,
-          jsonStr: JSON.stringify({ items: logChunks[i] }),
+          jsonStr: logChunkJsons[i],
           skipIfSame: true,
         });
       }
@@ -1901,10 +1903,10 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
       }
 
       const baseMetaObj = cleanFirestoreData({
-        clientChunksCount: clientChunks.length,
-        warehouseChunksCount: warehouseChunks.length,
-        planChunksCount: planChunks.length,
-        logChunksCount: logChunks.length,
+        clientChunksCount: clientChunkJsons.length,
+        warehouseChunksCount: warehouseChunkJsons.length,
+        planChunksCount: planChunkJsons.length,
+        logChunksCount: logChunkJsons.length,
         systemLogs: compactLogs.slice(0, 80),
         monthlyPlanIds: cleanMonthlyPlans.map((m) => m.id),
         monthlyPlans: cleanMonthlyPlans,
@@ -1941,10 +1943,10 @@ async function writeFirestoreCloudSnapshot(payload: CloudStatePayload): Promise<
         cachedFirestoreSnapshot = {
           ...currentPayload,
           updatedAt: newUpdatedAt,
-          _metaClientChunks: clientChunks.length,
-          _metaWarehouseChunks: warehouseChunks.length,
-          _metaPlanChunks: planChunks.length,
-          _metaLogChunks: logChunks.length,
+          _metaClientChunks: clientChunkJsons.length,
+          _metaWarehouseChunks: warehouseChunkJsons.length,
+          _metaPlanChunks: planChunkJsons.length,
+          _metaLogChunks: logChunkJsons.length,
         };
         lastSuccess = true;
       } else {

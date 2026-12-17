@@ -30,6 +30,7 @@ import {
   sanitizeNonNegativeNumber,
   sanitizeFiniteNumber,
 } from '../utils/inputSanitizers';
+import { matchesWarehouseProductSearch } from '../utils/searchMatch';
 import {
   X,
   MapPin,
@@ -212,28 +213,10 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
 
   // So'z yozib 3 ta so'z orqali qidirish imkoniyati (multi-word search)
   const filteredProducts = useMemo(() => {
-    const rawWords = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const matches =
-      rawWords.length === 0
-        ? [...products]
-        : products.filter((wh) => {
-            const combined = [
-              wh.brand,
-              wh.name,
-              wh.mark1,
-              wh.mark2,
-              ...(wh.extraMarks || []),
-              wh.packageUnitName,
-              wh.pieceUnitName,
-              wh.baseUnit,
-              wh.notes,
-            ]
-              .filter(Boolean)
-              .join(' ')
-              .toLowerCase();
-
-            return rawWords.every((word) => combined.includes(word));
-          });
+    const trimmedQuery = query.trim();
+    const matches = !trimmedQuery
+      ? [...products]
+      : products.filter((wh) => matchesWarehouseProductSearch(wh, trimmedQuery));
 
     if (disallowOutOfStock) {
       matches.sort((a, b) => {
@@ -249,7 +232,7 @@ export const WarehouseProductSearchSelect: React.FC<WarehouseProductSearchSelect
       });
     }
 
-    return rawWords.length === 0 ? matches.slice(0, 60) : matches;
+    return !trimmedQuery ? matches.slice(0, 60) : matches;
   }, [products, query, disallowOutOfStock, availablePiecesMap]);
 
   if (selectedProduct && !isOpen) {

@@ -10,8 +10,9 @@ import {
   getClientLogNetDelta,
 } from '../utils/format';
 import {
-  getClientLastOperations,
+  buildClientLastOperationsMap,
   ClientLastOperationsInfo,
+  EMPTY_CLIENT_LAST_OPERATIONS,
 } from '../utils/clientActivityDates';
 import {
   computePlanTotals,
@@ -39,6 +40,8 @@ interface RejaPrintModalProps {
 }
 
 type ExportScopeType = 'current' | 'all' | 'open' | 'closed' | 'done';
+
+const REJA_UZS_FMT = new Intl.NumberFormat('en-US');
 
 const formatPlannedActionLabel = (action?: string) => {
   if (!action || !action.trim()) return '—';
@@ -156,7 +159,7 @@ function buildExecutedActionSummary(item: DailyPlanItem): string {
       paymentRows.forEach((sp, sIdx) => {
         let rowLine = `${sIdx + 1}. ${sp.methodLabel || "To'lov"} — ${formatMoney(sp.amount)}`;
         if (sp.amountUzs && sp.exchangeRate) {
-          rowLine += ` (${new Intl.NumberFormat('en-US').format(sp.amountUzs)} so'm @ ${new Intl.NumberFormat('en-US').format(sp.exchangeRate)})`;
+          rowLine += ` (${REJA_UZS_FMT.format(sp.amountUzs)} so'm @ ${REJA_UZS_FMT.format(sp.exchangeRate)})`;
         }
         lines.push(rowLine);
       });
@@ -213,7 +216,7 @@ function buildExecutedActionSummary(item: DailyPlanItem): string {
         delivSplits.forEach((sp, sIdx) => {
           let spLine = `${sIdx + 1}. ${sp.methodLabel || "To'lov"} — ${formatMoney(sp.amount)}`;
           if (sp.amountUzs && sp.exchangeRate) {
-            spLine += ` (${new Intl.NumberFormat('en-US').format(sp.amountUzs)} so'm @ ${new Intl.NumberFormat('en-US').format(sp.exchangeRate)})`;
+            spLine += ` (${REJA_UZS_FMT.format(sp.amountUzs)} so'm @ ${REJA_UZS_FMT.format(sp.exchangeRate)})`;
           }
           lines.push(spLine);
         });
@@ -399,6 +402,20 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
     return plans;
   }, [scope, plans, allSystemPlans]);
 
+  const clientsById = useMemo(() => {
+    const map = new Map<string, Client>();
+    for (let i = 0; i < clients.length; i++) {
+      const c = clients[i];
+      if (c && c.id) map.set(c.id, c);
+    }
+    return map;
+  }, [clients]);
+
+  const lastOpsByClientId = useMemo(() => {
+    if (!isOpen) return new Map<string, ClientLastOperationsInfo>();
+    return buildClientLastOperationsMap(clients, allSystemPlans);
+  }, [isOpen, clients, allSystemPlans]);
+
   if (!isOpen) return null;
 
   const totalPlannedAmount = effectivePlans.reduce((acc, p) => acc + (p.plannedAmount || 0), 0);
@@ -430,8 +447,8 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
   const buildRowsData = () => {
     return effectivePlans.map((item, index) => {
       const plannedLabel = formatPlannedActionLabel(item.plannedAction || item.actionDone);
-      const clientObj = clients.find((c) => c.id === item.clientId);
-      const lastOps = getClientLastOperations(item.clientId, clients, allSystemPlans);
+      const clientObj = clientsById.get(item.clientId);
+      const lastOps = lastOpsByClientId.get(item.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
       const balSnap = getPlanBalanceAtDisplay(item, clientObj, lastOps);
 
       const agentName = getAgentDisplayName(item.agentUsername);
@@ -991,8 +1008,8 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
             const plannedLabel = formatPlannedActionLabel(
               item.plannedAction || item.actionDone
             );
-            const clientObj = clients.find((c) => c.id === item.clientId);
-            const lastOps = getClientLastOperations(item.clientId, clients, allSystemPlans);
+            const clientObj = clientsById.get(item.clientId);
+            const lastOps = lastOpsByClientId.get(item.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
             const balSnap = getPlanBalanceAtDisplay(item, clientObj, lastOps);
             const payDetail =
               lastOps.lastPaymentDateFormatted && lastOps.lastPaymentAmount && lastOps.lastPaymentAmount > 0

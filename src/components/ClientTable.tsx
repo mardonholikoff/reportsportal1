@@ -247,9 +247,7 @@ export const ClientTable: React.FC<Props> = ({
     return Array.from(merged.values());
   }, [propDailyPlans, clients]);
 
-  const warehouseProducts = useMemo<WarehouseProduct[]>(() => {
-    return storageService.getWarehouseProducts();
-  }, [clients, resolvedDailyPlans]);
+  const warehouseProducts = storageService.getWarehouseProducts();
 
   const resolveCanonicalProduct = useMemo(() => {
     const whById = new Map<string, WarehouseProduct>();

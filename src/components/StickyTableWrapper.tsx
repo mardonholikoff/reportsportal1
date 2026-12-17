@@ -27,8 +27,8 @@ export const StickyTableWrapper: React.FC<StickyTableWrapperProps> = ({
     if (!el) return;
     const left = el.scrollLeft > 2;
     const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-    setCanScrollLeft(left);
-    setCanScrollRight(right);
+    setCanScrollLeft((prev) => (prev === left ? prev : left));
+    setCanScrollRight((prev) => (prev === right ? prev : right));
   }, []);
 
   useEffect(() => {
@@ -51,7 +51,7 @@ export const StickyTableWrapper: React.FC<StickyTableWrapperProps> = ({
       window.removeEventListener('resize', handleScroll);
       observer.disconnect();
     };
-  }, [checkScroll, children]);
+  }, [checkScroll]);
 
   const scrollByAmount = (delta: number) => {
     const el = scrollRef.current;

@@ -88,6 +88,8 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 
+const ANALYTICS_UZ_NUM_FMT = new Intl.NumberFormat('uz-UZ');
+
 interface Props {
   clients?: Client[];
   dailyPlans?: DailyPlanItem[];
@@ -7434,7 +7436,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="text-xs font-extrabold text-amber-900 uppercase">So'm</div>
                   <div className="text-lg sm:text-xl font-extrabold font-mono text-amber-800 tabular-nums">
-                    {new Intl.NumberFormat('uz-UZ').format(b5Stats.totalUzs)} so'm
+                    {ANALYTICS_UZ_NUM_FMT.format(b5Stats.totalUzs)} so'm
                   </div>
                 </div>
                 <div className="text-[11px] text-neutral-500 mt-0.5">
@@ -7450,7 +7452,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                   <span className="font-mono font-extrabold text-amber-950 text-xs sm:text-sm tabular-nums">
                     {formatMoney(b5Stats.convertedUsd)}{' '}
                     <span className="text-[10px] font-semibold text-amber-700">
-                      ({new Intl.NumberFormat('uz-UZ').format(b5Stats.totalUzs)} so'm)
+                      ({ANALYTICS_UZ_NUM_FMT.format(b5Stats.totalUzs)} so'm)
                     </span>
                   </span>
                 </div>
@@ -7460,7 +7462,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
                       {formatMoney(b5Stats.convertedByMethod.naqd.usd)}{' '}
                       <span className="text-amber-700 font-semibold text-[10px]">
-                        ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.naqd.uzs)} so'm)
+                        ({ANALYTICS_UZ_NUM_FMT.format(b5Stats.convertedByMethod.naqd.uzs)} so'm)
                       </span>
                     </span>
                   </div>
@@ -7469,7 +7471,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
                       {formatMoney(b5Stats.convertedByMethod.bank.usd)}{' '}
                       <span className="text-amber-700 font-semibold text-[10px]">
-                        ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.bank.uzs)} so'm)
+                        ({ANALYTICS_UZ_NUM_FMT.format(b5Stats.convertedByMethod.bank.uzs)} so'm)
                       </span>
                     </span>
                   </div>
@@ -7478,7 +7480,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
                       {formatMoney(b5Stats.convertedByMethod.qr.usd)}{' '}
                       <span className="text-amber-700 font-semibold text-[10px]">
-                        ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.qr.uzs)} so'm)
+                        ({ANALYTICS_UZ_NUM_FMT.format(b5Stats.convertedByMethod.qr.uzs)} so'm)
                       </span>
                     </span>
                   </div>
@@ -7487,7 +7489,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     <span className="font-mono font-bold text-amber-950 text-right tabular-nums">
                       {formatMoney(b5Stats.convertedByMethod.karta.usd)}{' '}
                       <span className="text-amber-700 font-semibold text-[10px]">
-                        ({new Intl.NumberFormat('uz-UZ').format(b5Stats.convertedByMethod.karta.uzs)} so'm)
+                        ({ANALYTICS_UZ_NUM_FMT.format(b5Stats.convertedByMethod.karta.uzs)} so'm)
                       </span>
                     </span>
                   </div>
@@ -7830,7 +7832,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                               </td>
                               <td className="py-3 px-3.5 text-right font-mono font-extrabold text-amber-950 text-xs sm:text-sm tabular-nums">
                                 {month.totalUzs > 0
-                                  ? `${new Intl.NumberFormat('uz-UZ').format(month.totalUzs)} so'm`
+                                  ? `${ANALYTICS_UZ_NUM_FMT.format(month.totalUzs)} so'm`
                                   : '-'}
                               </td>
                               <td className="py-3 px-3 text-right font-mono font-bold text-neutral-500">
@@ -7902,7 +7904,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                       </td>
                                       <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-amber-900 text-xs sm:text-sm tabular-nums">
                                         {day.totalUzs > 0
-                                          ? `${new Intl.NumberFormat('uz-UZ').format(day.totalUzs)} so'm`
+                                          ? `${ANALYTICS_UZ_NUM_FMT.format(day.totalUzs)} so'm`
                                           : '-'}
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-mono font-bold text-neutral-500">
@@ -7981,12 +7983,12 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                             </td>
                                             <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-amber-900 text-xs sm:text-sm tabular-nums">
                                               {item.isConverted
-                                                ? `${new Intl.NumberFormat('uz-UZ').format(item.amountUzs)} so'm`
+                                                ? `${ANALYTICS_UZ_NUM_FMT.format(item.amountUzs)} so'm`
                                                 : '-'}
                                             </td>
                                             <td className="py-2.5 px-3 text-right font-mono font-bold text-neutral-700 tabular-nums">
                                               {item.isConverted
-                                                ? `${new Intl.NumberFormat('uz-UZ').format(item.exchangeRate)} so'm`
+                                                ? `${ANALYTICS_UZ_NUM_FMT.format(item.exchangeRate)} so'm`
                                                 : '-'}
                                             </td>
                                             <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-teal-900 bg-teal-50/40 text-xs sm:text-sm tabular-nums">
@@ -8067,12 +8069,12 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                             </td>
                             <td className="py-3 px-3.5 text-right font-mono font-extrabold text-amber-900 text-xs sm:text-sm tabular-nums">
                               {item.isConverted
-                                ? `${new Intl.NumberFormat('uz-UZ').format(item.amountUzs)} so'm`
+                                ? `${ANALYTICS_UZ_NUM_FMT.format(item.amountUzs)} so'm`
                                 : '-'}
                             </td>
                             <td className="py-3 px-3 text-right font-mono font-bold text-neutral-700 tabular-nums">
                               {item.isConverted
-                                ? `${new Intl.NumberFormat('uz-UZ').format(item.exchangeRate)} so'm`
+                                ? `${ANALYTICS_UZ_NUM_FMT.format(item.exchangeRate)} so'm`
                                 : '-'}
                             </td>
                             <td className="py-3 px-3.5 text-right font-mono font-extrabold text-teal-900 bg-teal-50/40 text-xs sm:text-sm tabular-nums">
@@ -8091,7 +8093,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                       JAMI:
                     </td>
                     <td className="py-3 px-3.5 text-right font-mono text-xs sm:text-sm text-amber-950 font-extrabold tabular-nums">
-                      {new Intl.NumberFormat('uz-UZ').format(b5Stats.totalUzs)} so'm
+                      {ANALYTICS_UZ_NUM_FMT.format(b5Stats.totalUzs)} so'm
                     </td>
                     <td className="py-3 px-3 text-right font-mono text-[11px] text-neutral-700">
                       -

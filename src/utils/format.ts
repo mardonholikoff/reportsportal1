@@ -1,22 +1,28 @@
+const EN_US_INT_FMT = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+});
+const EN_US_DEC2_FMT = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const UZ_NUM_FMT = new Intl.NumberFormat('uz-UZ');
+
 export function formatMoney(amount: number | undefined | null): string {
   const num = typeof amount === 'number' ? amount : Number(amount);
   if (amount === undefined || amount === null || !Number.isFinite(num)) return '0 USD';
   const clamped = Math.abs(num) > 1_000_000_000_000 ? 0 : num;
   const rounded = Math.round(clamped * 100) / 100;
   const normalized = Object.is(rounded, -0) ? 0 : rounded;
-  return (
-    new Intl.NumberFormat('en-US', {
-      minimumFractionDigits: normalized % 1 === 0 ? 0 : 2,
-      maximumFractionDigits: 2,
-    }).format(normalized) + ' USD'
-  );
+  const fmt = normalized % 1 === 0 ? EN_US_INT_FMT : EN_US_DEC2_FMT;
+  return fmt.format(normalized) + ' USD';
 }
 
 export function formatNumber(val: number | undefined | null): string {
   const num = typeof val === 'number' ? val : Number(val);
   if (val === undefined || val === null || !Number.isFinite(num)) return '0';
   const clamped = Math.abs(num) > 1_000_000_000_000 ? 0 : num;
-  return new Intl.NumberFormat('uz-UZ').format(Object.is(clamped, -0) ? 0 : clamped);
+  return UZ_NUM_FMT.format(Object.is(clamped, -0) ? 0 : clamped);
 }
 
 export function formatDateDMY(isoString?: string | null): string {

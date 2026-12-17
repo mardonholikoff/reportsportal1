@@ -680,6 +680,9 @@ function assembleProductChronology(
   ].sort((a, b) => {
     if (a.changeType === 'initial_intake') return -1;
     if (b.changeType === 'initial_intake') return 1;
+    const da = (a.dateStr || (a.timestamp ? a.timestamp.slice(0, 10) : '')).trim();
+    const db = (b.dateStr || (b.timestamp ? b.timestamp.slice(0, 10) : '')).trim();
+    if (da !== db) return da.localeCompare(db);
     return new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
   });
 
@@ -762,7 +765,12 @@ function assembleProductChronology(
   });
 
   if (rawTimeline.length > 1) {
-    rawTimeline.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+    rawTimeline.sort((a, b) => {
+      const da = (a.dateStr || (a.timestamp ? a.timestamp.slice(0, 10) : '')).trim();
+      const db = (b.dateStr || (b.timestamp ? b.timestamp.slice(0, 10) : '')).trim();
+      if (da !== db) return da.localeCompare(db);
+      return new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
+    });
   }
 
   const preIntakeSaleDatesSet = new Set<string>();
@@ -832,7 +840,7 @@ function assembleProductChronology(
     });
   });
 
-  const timelineEventsDesc = [...timelineWithBalances].reverse();
+  const timelineEventsAsc = [...timelineWithBalances];
 
   const getStockAtDate = (dateYmd: string): ProductDateStockSnapshot => {
     const cleanDate = (dateYmd || '').trim() || nowYmd;
@@ -906,7 +914,7 @@ function assembleProductChronology(
     totalReturnedPieces: Math.round(totalReturnedPieces * 100) / 100,
     initialEditCount: editLogsOnly.length,
     initialAndEditLogs: allInitialAndEditLogs,
-    timelineEvents: timelineEventsDesc,
+    timelineEvents: timelineEventsAsc,
     getStockAtDate,
     chronologyAnomalies: {
       hasPreIntakeSales: preIntakeSaleDatesSet.size > 0,

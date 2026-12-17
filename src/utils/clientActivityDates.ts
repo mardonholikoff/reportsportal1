@@ -18,6 +18,23 @@ export interface ClientLastOperationsInfo {
   currentAdvance: number;
 }
 
+export const EMPTY_CLIENT_LAST_OPERATIONS: ClientLastOperationsInfo = {
+  lastFinancialTimestamp: null,
+  lastFinancialFormatted: null,
+  lastFinancialLabel: null,
+  lastPaymentTimestamp: null,
+  lastPaymentDateFormatted: null,
+  lastPaymentAmount: null,
+  lastPaymentMethod: null,
+  lastPaymentFormatted: null,
+  lastProductTimestamp: null,
+  lastProductFormatted: null,
+  lastProductType: null,
+  lastProductLabel: null,
+  currentDebt: 0,
+  currentAdvance: 0,
+};
+
 function toTimeMs(iso?: string | null): number {
   if (!iso) return 0;
   const t = new Date(iso).getTime();
@@ -33,206 +50,296 @@ function extractPaymentMethodFromText(text: string): string {
   return "To'lov";
 }
 
+interface ClientOpsAccumulator {
+  latestFinTime: number;
+  latestFinIso: string | null;
+  latestFinLabel: string | null;
+  latestFinAmount: number | null;
+  latestFinMethod: string | null;
+
+  latestPayTime: number;
+  latestPayIso: string | null;
+  latestPayAmount: number | null;
+  latestPayMethod: string | null;
+
+  latestProdTime: number;
+  latestProdIso: string | null;
+  latestProdType: 'berilgan' | 'qaytarilgan' | null;
+  latestProdLabel: string | null;
+}
+
+function createOpsAccumulator(): ClientOpsAccumulator {
+  return {
+    latestFinTime: 0,
+    latestFinIso: null,
+    latestFinLabel: null,
+    latestFinAmount: null,
+    latestFinMethod: null,
+    latestPayTime: 0,
+    latestPayIso: null,
+    latestPayAmount: null,
+    latestPayMethod: null,
+    latestProdTime: 0,
+    latestProdIso: null,
+    latestProdType: null,
+    latestProdLabel: null,
+  };
+}
+
+function updateFinRaw(
+  acc: ClientOpsAccumulator,
+  iso: string | undefined | null,
+  label: string | null,
+  amount?: number | null,
+  method?: string | null
+): void {
+  if (!iso) return;
+  const ms = toTimeMs(iso);
+  if (ms > acc.latestFinTime) {
+    acc.latestFinTime = ms;
+    acc.latestFinIso = iso;
+    acc.latestFinLabel = label;
+    acc.latestFinAmount = amount ?? null;
+    acc.latestFinMethod = method ?? null;
+  }
+}
+
+function updatePaymentRaw(
+  acc: ClientOpsAccumulator,
+  iso: string | undefined | null,
+  amount: number,
+  methodLabel: string
+): void {
+  if (!amount || amount <= 0 || !iso) return;
+  const ms = toTimeMs(iso);
+  if (ms >= acc.latestPayTime) {
+    acc.latestPayTime = ms;
+    acc.latestPayIso = iso;
+    acc.latestPayAmount = amount;
+    acc.latestPayMethod = methodLabel || "To'lov";
+  }
+}
+
+function updateProdRaw(
+  acc: ClientOpsAccumulator,
+  iso: string | undefined | null,
+  type: 'berilgan' | 'qaytarilgan',
+  label: string
+): void {
+  if (!iso) return;
+  const ms = toTimeMs(iso);
+  if (ms > acc.latestProdTime) {
+    acc.latestProdTime = ms;
+    acc.latestProdIso = iso;
+    acc.latestProdType = type;
+    acc.latestProdLabel = label;
+  }
+}
+
+function applyPlanToAccumulator(acc: ClientOpsAccumulator, plan: DailyPlanItem): void {
+  if (Array.isArray(plan.actionsHistory) && plan.actionsHistory.length > 0) {
+    for (let i = 0; i < plan.actionsHistory.length; i++) {
+      const act = plan.actionsHistory[i];
+      const ts = act.timestamp || plan.completedAt || plan.createdAt;
+      if (act.financialAction && act.financialAction.amount > 0) {
+        const method = act.financialAction.methodLabel || 'Naqd pul';
+        updateFinRaw(acc, ts, null, act.financialAction.amount, method);
+        updatePaymentRaw(acc, ts, act.financialAction.amount, method);
+      }
+      if (act.deliveryPayment && act.deliveryPayment.paidAmount > 0) {
+        const method = act.deliveryPayment.paymentLabel || 'Naqd pul';
+        updateFinRaw(acc, ts, null, act.deliveryPayment.paidAmount, method);
+        updatePaymentRaw(acc, ts, act.deliveryPayment.paidAmount, method);
+      } else if (act.deliveryPayment && act.deliveryPayment.debtAmount > 0) {
+        updateFinRaw(acc, ts, 'Qarzga yozildi');
+      }
+
+      if (Array.isArray(act.productsDelivered) && act.productsDelivered.length > 0) {
+        updateProdRaw(acc, ts, 'berilgan', 'Mahsulot berilgan');
+      }
+      if (Array.isArray(act.productsReturned) && act.productsReturned.length > 0) {
+        updateProdRaw(acc, ts, 'qaytarilgan', 'Mahsulot qaytarilgan');
+      }
+    }
+  }
+
+  const topTs = plan.completedAt || plan.createdAt;
+  if (plan.financialAction && plan.financialAction.amount > 0) {
+    const method = plan.financialAction.methodLabel || 'Naqd pul';
+    updateFinRaw(acc, topTs, null, plan.financialAction.amount, method);
+    updatePaymentRaw(acc, topTs, plan.financialAction.amount, method);
+  }
+  if (plan.deliveryPayment && plan.deliveryPayment.paidAmount > 0) {
+    const method = plan.deliveryPayment.paymentLabel || 'Naqd pul';
+    updateFinRaw(acc, topTs, null, plan.deliveryPayment.paidAmount, method);
+    updatePaymentRaw(acc, topTs, plan.deliveryPayment.paidAmount, method);
+  } else if (plan.deliveryPayment && plan.deliveryPayment.debtAmount > 0) {
+    updateFinRaw(acc, topTs, 'Qarzga yozildi');
+  }
+
+  if (Array.isArray(plan.productsDelivered) && plan.productsDelivered.length > 0) {
+    updateProdRaw(acc, topTs, 'berilgan', 'Mahsulot berilgan');
+  }
+  if (Array.isArray(plan.productsReturned) && plan.productsReturned.length > 0) {
+    updateProdRaw(acc, topTs, 'qaytarilgan', 'Mahsulot qaytarilgan');
+  }
+}
+
+function applyClientToAccumulator(acc: ClientOpsAccumulator, client: Client): void {
+  if (Array.isArray(client.logs)) {
+    for (let i = 0; i < client.logs.length; i++) {
+      const log = client.logs[i];
+      const ts = log.timestamp;
+      const titleLower = (log.title || '').toLowerCase();
+      const detailsLower = (log.details || '').toLowerCase();
+
+      if (
+        log.type === 'payment' ||
+        titleLower.includes("to'lov") ||
+        titleLower.includes('tolov') ||
+        titleLower.includes('tushum') ||
+        detailsLower.includes("to'lov qabul")
+      ) {
+        let amt = typeof log.amountChanged === 'number' && log.amountChanged > 0 ? log.amountChanged : 0;
+        if (!amt) {
+          const match = (log.details || '').match(/(\d+(?:[.,]\d+)?)\s*USD/i);
+          if (match) {
+            amt = parseFloat(match[1].replace(',', '.')) || 0;
+          }
+        }
+        const method = extractPaymentMethodFromText(`${log.title || ''} ${log.details || ''}`);
+        if (amt > 0) {
+          updatePaymentRaw(acc, ts, amt, method);
+          updateFinRaw(acc, ts, null, amt, method);
+        } else {
+          updateFinRaw(acc, ts, log.title || "To'lov");
+        }
+      } else if (titleLower.includes('qarz')) {
+        updateFinRaw(acc, ts, log.title || 'Moliyaviy amaliyot');
+      }
+
+      if (
+        titleLower.includes('qaytaril') ||
+        detailsLower.includes('qaytaril') ||
+        titleLower.includes('qaytish')
+      ) {
+        updateProdRaw(acc, ts, 'qaytarilgan', 'Mahsulot qaytarilgan');
+      } else if (
+        log.type === 'product_added' ||
+        titleLower.includes('mahsulot') ||
+        detailsLower.includes('mahsulot berildi') ||
+        detailsLower.includes('topshirildi')
+      ) {
+        updateProdRaw(acc, ts, 'berilgan', 'Mahsulot berilgan');
+      }
+    }
+  }
+
+  if (!acc.latestProdIso && Array.isArray(client.products) && client.products.length > 0) {
+    updateProdRaw(acc, client.createdAt, 'berilgan', 'Mahsulot berilgan');
+  }
+  if (!acc.latestFinIso && (client.currentDebt > 0 || client.currentAdvance > 0)) {
+    updateFinRaw(acc, client.updatedAt || client.createdAt, 'Hisob qayd etilgan');
+  }
+}
+
+function finalizeOpsAccumulator(
+  acc: ClientOpsAccumulator,
+  client: Client | undefined
+): ClientLastOperationsInfo {
+  const lastPaymentDateFormatted = acc.latestPayIso ? formatDateDMY(acc.latestPayIso) : null;
+  const lastPaymentFormatted =
+    acc.latestPayIso && acc.latestPayAmount && acc.latestPayAmount > 0
+      ? `${lastPaymentDateFormatted} — ${formatMoney(acc.latestPayAmount)} (${acc.latestPayMethod || "To'lov"})`
+      : null;
+
+  const resolvedFinLabel =
+    acc.latestPayIso && acc.latestPayAmount
+      ? `${formatMoney(acc.latestPayAmount)} (${acc.latestPayMethod || "To'lov"})`
+      : acc.latestFinAmount !== null
+      ? `${formatMoney(acc.latestFinAmount)} (${acc.latestFinMethod || 'Naqd pul'})`
+      : acc.latestFinLabel;
+
+  return {
+    lastFinancialTimestamp: acc.latestPayIso || acc.latestFinIso,
+    lastFinancialFormatted: acc.latestPayIso
+      ? lastPaymentDateFormatted
+      : acc.latestFinIso
+      ? formatDateDMY(acc.latestFinIso)
+      : null,
+    lastFinancialLabel: resolvedFinLabel,
+    lastPaymentTimestamp: acc.latestPayIso,
+    lastPaymentDateFormatted,
+    lastPaymentAmount: acc.latestPayAmount,
+    lastPaymentMethod: acc.latestPayMethod,
+    lastPaymentFormatted,
+    lastProductTimestamp: acc.latestProdIso,
+    lastProductFormatted: acc.latestProdIso ? formatDateDMY(acc.latestProdIso) : null,
+    lastProductType: acc.latestProdType,
+    lastProductLabel: acc.latestProdLabel,
+    currentDebt: client?.currentDebt || 0,
+    currentAdvance: client?.currentAdvance || 0,
+  };
+}
+
+export function buildClientLastOperationsMap(
+  clients: Client[],
+  allPlans: DailyPlanItem[]
+): Map<string, ClientLastOperationsInfo> {
+  const accByClientId = new Map<string, ClientOpsAccumulator>();
+  const clientById = new Map<string, Client>();
+
+  for (let i = 0; i < clients.length; i++) {
+    const c = clients[i];
+    if (c && c.id && !clientById.has(c.id)) {
+      clientById.set(c.id, c);
+    }
+  }
+
+  for (let i = 0; i < allPlans.length; i++) {
+    const plan = allPlans[i];
+    if (!plan || !plan.clientId) continue;
+    let acc = accByClientId.get(plan.clientId);
+    if (!acc) {
+      acc = createOpsAccumulator();
+      accByClientId.set(plan.clientId, acc);
+    }
+    applyPlanToAccumulator(acc, plan);
+  }
+
+  clientById.forEach((client, clientId) => {
+    let acc = accByClientId.get(clientId);
+    if (!acc) {
+      acc = createOpsAccumulator();
+      accByClientId.set(clientId, acc);
+    }
+    applyClientToAccumulator(acc, client);
+  });
+
+  const result = new Map<string, ClientLastOperationsInfo>();
+  accByClientId.forEach((acc, clientId) => {
+    result.set(clientId, finalizeOpsAccumulator(acc, clientById.get(clientId)));
+  });
+  return result;
+}
+
 export function getClientLastOperations(
   clientId: string,
   clients: Client[],
   allPlans: DailyPlanItem[]
 ): ClientLastOperationsInfo {
-  let latestFinTime = 0;
-  let latestFinIso: string | null = null;
-  let latestFinLabel: string | null = null;
-
-  let latestPayTime = 0;
-  let latestPayIso: string | null = null;
-  let latestPayAmount: number | null = null;
-  let latestPayMethod: string | null = null;
-
-  let latestProdTime = 0;
-  let latestProdIso: string | null = null;
-  let latestProdType: 'berilgan' | 'qaytarilgan' | null = null;
-  let latestProdLabel: string | null = null;
-
-  const updateFin = (iso: string | undefined | null, label: string) => {
-    const ms = toTimeMs(iso);
-    if (ms > latestFinTime && iso) {
-      latestFinTime = ms;
-      latestFinIso = iso;
-      latestFinLabel = label;
-    }
-  };
-
-  const updatePayment = (
-    iso: string | undefined | null,
-    amount: number,
-    methodLabel: string
-  ) => {
-    if (!amount || amount <= 0) return;
-    const ms = toTimeMs(iso);
-    if (ms >= latestPayTime && iso) {
-      latestPayTime = ms;
-      latestPayIso = iso;
-      latestPayAmount = amount;
-      latestPayMethod = methodLabel || "To'lov";
-    }
-  };
-
-  const updateProd = (
-    iso: string | undefined | null,
-    type: 'berilgan' | 'qaytarilgan',
-    label: string
-  ) => {
-    const ms = toTimeMs(iso);
-    if (ms > latestProdTime && iso) {
-      latestProdTime = ms;
-      latestProdIso = iso;
-      latestProdType = type;
-      latestProdLabel = label;
-    }
-  };
-
-  // 1. Check all daily plans for this client
-  for (const plan of allPlans) {
-    if (plan.clientId !== clientId) continue;
-
-    if (Array.isArray(plan.actionsHistory) && plan.actionsHistory.length > 0) {
-      for (const act of plan.actionsHistory) {
-        const ts = act.timestamp || plan.completedAt || plan.createdAt;
-        if (act.financialAction && act.financialAction.amount > 0) {
-          const method = act.financialAction.methodLabel || 'Naqd pul';
-          updateFin(ts, `${formatMoney(act.financialAction.amount)} (${method})`);
-          updatePayment(ts, act.financialAction.amount, method);
-        }
-        if (act.deliveryPayment && act.deliveryPayment.paidAmount > 0) {
-          const method = act.deliveryPayment.paymentLabel || 'Naqd pul';
-          updateFin(ts, `${formatMoney(act.deliveryPayment.paidAmount)} (${method})`);
-          updatePayment(ts, act.deliveryPayment.paidAmount, method);
-        } else if (act.deliveryPayment && act.deliveryPayment.debtAmount > 0) {
-          updateFin(ts, `Qarzga yozildi`);
-        }
-
-        if (Array.isArray(act.productsDelivered) && act.productsDelivered.length > 0) {
-          updateProd(ts, 'berilgan', 'Mahsulot berilgan');
-        }
-        if (Array.isArray(act.productsReturned) && act.productsReturned.length > 0) {
-          updateProd(ts, 'qaytarilgan', 'Mahsulot qaytarilgan');
-        }
-      }
-    }
-
-    // Also inspect top-level plan fields
-    const topTs = plan.completedAt || plan.createdAt;
-    if (plan.financialAction && plan.financialAction.amount > 0) {
-      const method = plan.financialAction.methodLabel || 'Naqd pul';
-      updateFin(topTs, `${formatMoney(plan.financialAction.amount)} (${method})`);
-      updatePayment(topTs, plan.financialAction.amount, method);
-    }
-    if (plan.deliveryPayment && plan.deliveryPayment.paidAmount > 0) {
-      const method = plan.deliveryPayment.paymentLabel || 'Naqd pul';
-      updateFin(topTs, `${formatMoney(plan.deliveryPayment.paidAmount)} (${method})`);
-      updatePayment(topTs, plan.deliveryPayment.paidAmount, method);
-    } else if (plan.deliveryPayment && plan.deliveryPayment.debtAmount > 0) {
-      updateFin(topTs, `Qarzga yozildi`);
-    }
-
-    if (Array.isArray(plan.productsDelivered) && plan.productsDelivered.length > 0) {
-      updateProd(topTs, 'berilgan', 'Mahsulot berilgan');
-    }
-    if (Array.isArray(plan.productsReturned) && plan.productsReturned.length > 0) {
-      updateProd(topTs, 'qaytarilgan', 'Mahsulot qaytarilgan');
+  const acc = createOpsAccumulator();
+  for (let i = 0; i < allPlans.length; i++) {
+    const plan = allPlans[i];
+    if (plan && plan.clientId === clientId) {
+      applyPlanToAccumulator(acc, plan);
     }
   }
-
-  // 2. Check Client logs and direct fields
   const client = clients.find((c) => c.id === clientId);
   if (client) {
-    if (Array.isArray(client.logs)) {
-      for (const log of client.logs) {
-        const ts = log.timestamp;
-        const titleLower = (log.title || '').toLowerCase();
-        const detailsLower = (log.details || '').toLowerCase();
-
-        // Actual payment logs
-        if (
-          log.type === 'payment' ||
-          titleLower.includes("to'lov") ||
-          titleLower.includes('tolov') ||
-          titleLower.includes('tushum') ||
-          detailsLower.includes("to'lov qabul")
-        ) {
-          let amt = typeof log.amountChanged === 'number' && log.amountChanged > 0 ? log.amountChanged : 0;
-          if (!amt) {
-            const match = (log.details || '').match(/(\d+(?:[.,]\d+)?)\s*USD/i);
-            if (match) {
-              amt = parseFloat(match[1].replace(',', '.')) || 0;
-            }
-          }
-          const method = extractPaymentMethodFromText(`${log.title || ''} ${log.details || ''}`);
-          if (amt > 0) {
-            updatePayment(ts, amt, method);
-            updateFin(ts, `${formatMoney(amt)} (${method})`);
-          } else {
-            updateFin(ts, log.title || "To'lov");
-          }
-        } else if (titleLower.includes('qarz')) {
-          updateFin(ts, log.title || 'Moliyaviy amaliyot');
-        }
-
-        // Product logs
-        if (
-          titleLower.includes('qaytaril') ||
-          detailsLower.includes('qaytaril') ||
-          titleLower.includes('qaytish')
-        ) {
-          updateProd(ts, 'qaytarilgan', 'Mahsulot qaytarilgan');
-        } else if (
-          log.type === 'product_added' ||
-          titleLower.includes('mahsulot') ||
-          detailsLower.includes('mahsulot berildi') ||
-          detailsLower.includes('topshirildi')
-        ) {
-          updateProd(ts, 'berilgan', 'Mahsulot berilgan');
-        }
-      }
-    }
-
-    // Fallbacks if client has products or initial debt/advance but no explicit log entry
-    if (!latestProdIso && Array.isArray(client.products) && client.products.length > 0) {
-      updateProd(client.createdAt, 'berilgan', 'Mahsulot berilgan');
-    }
-    if (!latestFinIso && (client.currentDebt > 0 || client.currentAdvance > 0)) {
-      updateFin(client.updatedAt || client.createdAt, 'Hisob qayd etilgan');
-    }
+    applyClientToAccumulator(acc, client);
   }
-
-  const lastPaymentDateFormatted = latestPayIso ? formatDateDMY(latestPayIso) : null;
-  const lastPaymentFormatted =
-    latestPayIso && latestPayAmount && latestPayAmount > 0
-      ? `${formatDateDMY(latestPayIso)} — ${formatMoney(latestPayAmount)} (${latestPayMethod || "To'lov"})`
-      : null;
-
-  return {
-    lastFinancialTimestamp: latestPayIso || latestFinIso,
-    lastFinancialFormatted: latestPayIso
-      ? formatDateDMY(latestPayIso)
-      : latestFinIso
-      ? formatDateDMY(latestFinIso)
-      : null,
-    lastFinancialLabel:
-      latestPayIso && latestPayAmount
-        ? `${formatMoney(latestPayAmount)} (${latestPayMethod || "To'lov"})`
-        : latestFinLabel,
-    lastPaymentTimestamp: latestPayIso,
-    lastPaymentDateFormatted,
-    lastPaymentAmount: latestPayAmount,
-    lastPaymentMethod: latestPayMethod,
-    lastPaymentFormatted,
-    lastProductTimestamp: latestProdIso,
-    lastProductFormatted: latestProdIso ? formatDateDMY(latestProdIso) : null,
-    lastProductType: latestProdType,
-    lastProductLabel: latestProdLabel,
-    currentDebt: client?.currentDebt || 0,
-    currentAdvance: client?.currentAdvance || 0,
-  };
+  return finalizeOpsAccumulator(acc, client);
 }
 
 /**

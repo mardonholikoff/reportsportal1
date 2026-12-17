@@ -9,7 +9,10 @@ import {
   getPlanDateKey,
   getClosedDateKey,
 } from '../services/storage';
-import { getClientLastOperations } from '../utils/clientActivityDates';
+import {
+  buildClientLastOperationsMap,
+  EMPTY_CLIENT_LAST_OPERATIONS,
+} from '../utils/clientActivityDates';
 import { RejaPrintModal } from './RejaPrintModal';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import {
@@ -109,6 +112,11 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
     const stored = storageService.getDailyPlans();
     return stored.length >= plans.length ? stored : plans;
   }, [plans]);
+
+  const lastOpsByClientId = useMemo(
+    () => buildClientLastOperationsMap(resolvedClients, allSystemPlans),
+    [resolvedClients, allSystemPlans]
+  );
 
   useEffect(() => {
     if (!navigationTarget) return;
@@ -572,7 +580,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
       // 5. Payment filter
       if (paymentFilter !== 'all') {
         const planPaid = getPlanPaidAmount(p);
-        const lastOps = getClientLastOperations(p.clientId, resolvedClients, allSystemPlans);
+        const lastOps = lastOpsByClientId.get(p.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
         const hasAnyPayment =
           planPaid > 0 || Boolean(lastOps.lastPaymentAmount && lastOps.lastPaymentAmount > 0);
         if (!hasAnyPayment) return false;
@@ -583,8 +591,8 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
 
     if (paymentFilter === 'last_paid') {
       return [...baseFiltered].sort((a, b) => {
-        const opsA = getClientLastOperations(a.clientId, resolvedClients, allSystemPlans);
-        const opsB = getClientLastOperations(b.clientId, resolvedClients, allSystemPlans);
+        const opsA = lastOpsByClientId.get(a.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
+        const opsB = lastOpsByClientId.get(b.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
         const tA = opsA.lastPaymentTimestamp ? new Date(opsA.lastPaymentTimestamp).getTime() : 0;
         const tB = opsB.lastPaymentTimestamp ? new Date(opsB.lastPaymentTimestamp).getTime() : 0;
         return tB - tA;
@@ -595,8 +603,8 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
       return [...baseFiltered].sort((a, b) => {
         const paidA = getPlanPaidAmount(a);
         const paidB = getPlanPaidAmount(b);
-        const opsA = getClientLastOperations(a.clientId, resolvedClients, allSystemPlans);
-        const opsB = getClientLastOperations(b.clientId, resolvedClients, allSystemPlans);
+        const opsA = lastOpsByClientId.get(a.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
+        const opsB = lastOpsByClientId.get(b.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
         const valA = paidA > 0 ? paidA : opsA.lastPaymentAmount || 0;
         const valB = paidB > 0 ? paidB : opsB.lastPaymentAmount || 0;
         return valB - valA;
@@ -620,8 +628,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
     customDate,
     todayStr,
     yesterdayStr,
-    resolvedClients,
-    allSystemPlans,
+    lastOpsByClientId,
   ]);
 
   const toggleSelectPlanItem = (id: string, e?: React.MouseEvent | React.ChangeEvent) => {
@@ -1341,7 +1348,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                 }
               });
 
-              const lastOps = getClientLastOperations(item.clientId, resolvedClients, plans);
+              const lastOps = lastOpsByClientId.get(item.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
               const isHighlighted =
                 highlightedPlanId === item.id ||
                 (navigationTarget?.clientId === item.clientId && !highlightedPlanId);
@@ -1701,11 +1708,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                   }
                 });
 
-                const lastOps = getClientLastOperations(
-                  item.clientId,
-                  resolvedClients,
-                  allSystemPlans
-                );
+                const lastOps = lastOpsByClientId.get(item.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
 
                 const isHighlighted =
                   highlightedPlanId === item.id ||

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   X,
   Calendar,
@@ -30,7 +30,14 @@ import {
   Truck,
   Check,
 } from 'lucide-react';
-import { WarehouseProduct, DailyPlanItem, Client, ProductItem, WarehouseStockChangeLog } from '../types';
+import {
+  WarehouseProduct,
+  DailyPlanItem,
+  Client,
+  ProductItem,
+  WarehouseStockChangeLog,
+  WarehouseZakupIntake,
+} from '../types';
 import { storageService, getPlanDateKey, getClosedDateKey } from '../services/storage';
 import { syncWarehouseProductToFirestore, syncZakupIntakeToFirestore, addSystemLog } from '../services/firebase';
 import { formatMoney, formatDateDMY, getAgentDisplayName } from '../utils/format';
@@ -235,14 +242,97 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
 
   // Existing "Yangi keldi" (restock_intake) entry edit state (Admin only)
   const [editingRestockLog, setEditingRestockLog] = useState<WarehouseStockChangeLog | null>(null);
+  const [editingLinkedZakup, setEditingLinkedZakup] = useState<WarehouseZakupIntake | null>(null);
   const [editRestockUnitType, setEditRestockUnitType] = useState<'package' | 'piece'>('piece');
   const [editRestockQtyStr, setEditRestockQtyStr] = useState<string>('');
+  const [editRestockZakupPriceStr, setEditRestockZakupPriceStr] = useState<string>('');
+  const [editRestockZakupSupplier, setEditRestockZakupSupplier] = useState<string>('');
+  const [isEditSupplierDropdownOpen, setIsEditSupplierDropdownOpen] = useState<boolean>(false);
   const [editRestockDate, setEditRestockDate] = useState<string>(todayYmd);
   const [editRestockNote, setEditRestockNote] = useState<string>('');
   const [editRestockError, setEditRestockError] = useState<string | null>(null);
 
+  const prevOpenedProductIdRef = useRef<string>('');
+  const outerBackdropMouseDownRef = useRef<boolean>(false);
+  const editBackdropMouseDownRef = useRef<boolean>(false);
+
+  const convertPriceForUnit = (
+    rawPrice: number,
+    fromUnit: 'package' | 'piece' | undefined,
+    toUnit: 'package' | 'piece'
+  ): number => {
+    const clean = Math.max(0, Number(rawPrice) || 0);
+    if (clean <= 0) return 0;
+    const effectiveFrom: 'package' | 'piece' =
+      hasPackageForInit && fromUnit === 'package' ? 'package' : 'piece';
+    const effectiveTo: 'package' | 'piece' =
+      hasPackageForInit && toUnit === 'package' ? 'package' : 'piece';
+    if (effectiveFrom === effectiveTo) return Math.round(clean * 100) / 100;
+    if (effectiveFrom === 'package' && effectiveTo === 'piece') {
+      return Math.round((clean / piecesPerPkgForInit) * 100) / 100;
+    }
+    return Math.round(clean * piecesPerPkgForInit * 100) / 100;
+  };
+
+  const latestIntakePriceInfo = useMemo(() => {
+    if (!activeProduct) return null;
+    const targetUnit: 'package' | 'piece' = hasPackageForInit ? restockUnitType : 'piece';
+    const unitLabel =
+      targetUnit === 'package' && activeProduct.packageUnitName
+        ? activeProduct.packageUnitName
+        : activeProduct.pieceUnitName || 'dona';
+
+    const allZakup = storageService.getZakupIntakes() || [];
+    const latestZakupForProduct = allZakup.find(
+      (z) => z && z.warehouseProductId === activeProduct.id && (Number(z.purchasePrice) || 0) > 0
+    );
+
+    const warehouseBasePrice =
+      (Number(activeProduct.price) || 0) > 0
+        ? convertPriceForUnit(
+            Number(activeProduct.price) || 0,
+            activeProduct.pricingUnitType,
+            targetUnit
+          )
+        : 0;
+
+    const latestZakupPrice = latestZakupForProduct
+      ? convertPriceForUnit(
+          Number(latestZakupForProduct.purchasePrice) || 0,
+          latestZakupForProduct.unitType,
+          targetUnit
+        )
+      : 0;
+
+    const primaryPrice = latestZakupPrice > 0 ? latestZakupPrice : warehouseBasePrice;
+    if (primaryPrice <= 0) return null;
+
+    return {
+      primaryPrice,
+      primarySource: latestZakupPrice > 0 ? 'zakup' : 'warehouse',
+      latestZakupDate: latestZakupForProduct?.intakeDate,
+      latestZakupSupplier: latestZakupForProduct?.supplierName,
+      warehouseBasePrice,
+      unitLabel,
+    };
+  }, [activeProduct, hasPackageForInit, piecesPerPkgForInit, restockUnitType, storageTick]);
+
+  const filteredEditSupplierSuggestions = useMemo(() => {
+    const q = editRestockZakupSupplier.trim().toLowerCase();
+    if (!q) return existingZakupSuppliers;
+    return existingZakupSuppliers.filter((s) => s.toLowerCase().includes(q));
+  }, [existingZakupSuppliers, editRestockZakupSupplier]);
+
   useEffect(() => {
-    if (!isOpen || !activeProduct) return;
+    if (!isOpen || !activeProduct) {
+      prevOpenedProductIdRef.current = '';
+      return;
+    }
+    // Only reset form & modal state when newly opening or switching to another product.
+    // Never wipe editing state on background storageTick / re-renders.
+    if (prevOpenedProductIdRef.current === activeProduct.id) return;
+    prevOpenedProductIdRef.current = activeProduct.id;
+
     setIsRestockPanelOpen(false);
     setRestockMode('normal');
     setRestockUnitType(
@@ -257,6 +347,10 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
     setRestockSuccessMsg(null);
     setRestockErrorMsg(null);
     setEditingRestockLog(null);
+    setEditingLinkedZakup(null);
+    setEditRestockZakupPriceStr('');
+    setEditRestockZakupSupplier('');
+    setIsEditSupplierDropdownOpen(false);
     setEditRestockError(null);
   }, [isOpen, activeProduct?.id, hasPackageForInit, todayYmd]);
 
@@ -285,17 +379,48 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
         ? found.timestamp.slice(0, 10)
         : todayYmd;
 
-    // Extract custom "Izoh: ..." if previously attached
+    const allZakup = storageService.getZakupIntakes() || [];
+    const foundDelta = Math.max(0, Number(found.deltaPieces) || 0);
+    const linkedZakup =
+      allZakup.find((z) => z && z.restockLogId === found.id) ||
+      ((found.note || '').includes('[Zakup:')
+        ? allZakup.find(
+            (z) =>
+              z &&
+              z.warehouseProductId === activeProduct.id &&
+              z.intakeDate === initialDate &&
+              Math.abs(z.totalPieces - foundDelta) < 0.01
+          )
+        : undefined) ||
+      null;
+
+    // Extract custom user note (without [Zakup: ...] prefix or [Tahrirlandi: ...])
     let extractedNote = '';
-    if (found.note) {
+    if (linkedZakup) {
+      extractedNote = linkedZakup.note || '';
+    } else if (found.note) {
       const m = found.note.match(/Izoh:\s*(.+)$/);
-      if (m && m[1]) extractedNote = m[1].trim();
+      if (m && m[1]) {
+        extractedNote = m[1].replace(/^\[Zakup:[^\]]*\]\s*/i, '').trim();
+      }
     }
 
     setEditingRestockLog(found);
-    setEditRestockUnitType(isPkgLog ? 'package' : 'piece');
-    setEditRestockQtyStr(String(initialQty));
-    setEditRestockDate(initialDate);
+    setEditingLinkedZakup(linkedZakup);
+    setEditRestockUnitType(
+      linkedZakup
+        ? hasPackageForInit && linkedZakup.unitType === 'package'
+          ? 'package'
+          : 'piece'
+        : isPkgLog
+        ? 'package'
+        : 'piece'
+    );
+    setEditRestockQtyStr(String(linkedZakup ? linkedZakup.quantity : initialQty));
+    setEditRestockZakupPriceStr(linkedZakup ? String(linkedZakup.purchasePrice) : '');
+    setEditRestockZakupSupplier(linkedZakup?.supplierName || '');
+    setIsEditSupplierDropdownOpen(false);
+    setEditRestockDate(linkedZakup ? linkedZakup.intakeDate : initialDate);
     setEditRestockNote(extractedNote);
     setEditRestockError(null);
   };
@@ -305,6 +430,14 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
     !isNaN(parseFloat(editRestockQtyStr)) &&
     parseFloat(editRestockQtyStr) >= 0;
   const parsedEditRestockQty = hasValidEditRestockQty ? Math.max(0, parseFloat(editRestockQtyStr)) : 0;
+
+  const hasValidEditZakupPrice =
+    editRestockZakupPriceStr.trim() !== '' &&
+    !isNaN(parseFloat(editRestockZakupPriceStr)) &&
+    parseFloat(editRestockZakupPriceStr) >= 0;
+  const parsedEditZakupPrice = hasValidEditZakupPrice
+    ? Math.max(0, parseFloat(editRestockZakupPriceStr))
+    : 0;
 
   const previewEditedRestockPieces = useMemo(() => {
     if (!activeProduct || !hasValidEditRestockQty) return 0;
@@ -334,6 +467,14 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
       setEditRestockError("Miqdorni 0 yoki undan katta son qilib kiriting.");
       return;
     }
+    if (editingLinkedZakup && parsedEditRestockQty <= 0) {
+      setEditRestockError("Zakup miqdorini 0 dan katta son qilib kiriting.");
+      return;
+    }
+    if (editingLinkedZakup && !hasValidEditZakupPrice) {
+      setEditRestockError("Zakup kirim narxini to'g'ri kiriting.");
+      return;
+    }
     if (!editRestockDate || !/^\d{4}-\d{2}-\d{2}$/.test(editRestockDate)) {
       setEditRestockError("Sanani to'g'ri tanlang.");
       return;
@@ -358,15 +499,27 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
 
     const editorUsername = user?.username || 'adminc';
     const netSold = Math.round((chronology.totalSoldPieces - chronology.totalReturnedPieces) * 100) / 100;
+    const selectedEditUnitType: 'package' | 'piece' = hasPackageForInit ? editRestockUnitType : 'piece';
+    const unitLabel =
+      selectedEditUnitType === 'package' && activeProduct.packageUnitName
+        ? activeProduct.packageUnitName
+        : activeProduct.pieceUnitName || 'dona';
+    const cleanSupplier = editRestockZakupSupplier.replace(/\s+/g, ' ').trim();
+    const cleanUserNote = editRestockNote.trim();
+    const effectiveNote = editingLinkedZakup
+      ? `[Zakup: ${formatMoney(parsedEditZakupPrice)} / ${unitLabel}${
+          cleanSupplier ? ` | Yetkazib beruvchi: ${cleanSupplier}` : ''
+        }]${cleanUserNote ? ` ${cleanUserNote}` : ''}`
+      : cleanUserNote || undefined;
 
     const result = storageService.updateWarehouseProductRestock(
       activeProduct.id,
       editingRestockLog.id,
       {
         quantity: parsedEditRestockQty,
-        unitType: hasPackageForInit ? editRestockUnitType : 'piece',
+        unitType: selectedEditUnitType,
         intakeDate: editRestockDate,
-        note: editRestockNote.trim() || undefined,
+        note: effectiveNote,
         baseInitialPiecesOverride: chronology.initialPieces,
         netSoldPiecesUpToToday: netSold,
         currentPiecesOverride: chronology.currentPieces,
@@ -382,20 +535,37 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
     const { updatedProduct, oldPieces, newPieces, oldDate, newDate } = result;
     syncWarehouseProductToFirestore(updatedProduct);
 
-    const unitLabel =
-      hasPackageForInit && editRestockUnitType === 'package' && activeProduct.packageUnitName
-        ? activeProduct.packageUnitName
-        : activeProduct.pieceUnitName || 'dona';
+    if (editingLinkedZakup) {
+      const zRes = storageService.updateZakupIntake(
+        editingLinkedZakup.id,
+        {
+          quantity: parsedEditRestockQty,
+          unitType: selectedEditUnitType,
+          purchasePrice: parsedEditZakupPrice,
+          intakeDate: editRestockDate,
+          supplierName: cleanSupplier || undefined,
+          note: cleanUserNote || undefined,
+        },
+        editorUsername,
+        { skipWarehouseSync: true }
+      );
+      if (zRes) {
+        syncZakupIntakeToFirestore(zRes.updatedZakup);
+      }
+    }
 
     addSystemLog({
       userId: editorUsername,
       userRole: 'admin',
       actionType: 'ombor_kirimi',
-      actionTitle: `Yangi keldi (kirim) tahrirlandi: ${updatedProduct.brand} - ${updatedProduct.name}`,
-      details: `Kirim miqdori: ${oldPieces} → ${newPieces} dona (${parsedEditRestockQty} ${unitLabel}). Sana: ${oldDate} → ${newDate}. Yangi joriy qoldiq: ${updatedProduct.totalPieces} dona (${updatedProduct.totalVolume} ${updatedProduct.baseUnit}).${editRestockNote.trim() ? ` Izoh: ${editRestockNote.trim()}` : ''}`,
+      actionTitle: editingLinkedZakup
+        ? `Zakup kirimi tahrirlandi: ${updatedProduct.brand} - ${updatedProduct.name}`
+        : `Yangi keldi (kirim) tahrirlandi: ${updatedProduct.brand} - ${updatedProduct.name}`,
+      details: `Kirim miqdori: ${oldPieces} → ${newPieces} dona (${parsedEditRestockQty} ${unitLabel}). Sana: ${oldDate} → ${newDate}.${editingLinkedZakup ? ` Zakup narxi: ${formatMoney(parsedEditZakupPrice)} / ${unitLabel}${cleanSupplier ? ` | Yetkazib beruvchi: ${cleanSupplier}` : ''}.` : ''} Yangi joriy qoldiq: ${updatedProduct.totalPieces} dona (${updatedProduct.totalVolume} ${updatedProduct.baseUnit}).${cleanUserNote ? ` Izoh: ${cleanUserNote}` : ''}`,
       metadata: {
         productId: updatedProduct.id,
         restockLogId: editingRestockLog.id,
+        ...(editingLinkedZakup ? { zakupId: editingLinkedZakup.id, isZakup: true } : {}),
         oldPieces,
         newPieces,
         oldDate,
@@ -405,10 +575,11 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
 
     const formattedAfter = formatPiecesForWarehouseProduct(updatedProduct, updatedProduct.totalPieces);
     setEditingRestockLog(null);
+    setEditingLinkedZakup(null);
     setEditRestockError(null);
     setStorageTick((t) => t + 1);
     setRestockSuccessMsg(
-      `Yangi keldi yozuvi yangilandi (${oldPieces} → ${newPieces} dona, sana: ${newDate}). Yangi joriy qoldiq: ${formattedAfter.primary} (${updatedProduct.totalPieces} dona).`
+      `${editingLinkedZakup ? 'Zakup va ombor kirimi' : 'Yangi keldi yozuvi'} yangilandi (${oldPieces} → ${newPieces} dona, sana: ${newDate}). Yangi joriy qoldiq: ${formattedAfter.primary} (${updatedProduct.totalPieces} dona).`
     );
   };
 
@@ -509,6 +680,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
           intakeDate: effRestockDate,
           supplierName: cleanSupplier || undefined,
           note: userNote || undefined,
+          restockLogId: updated.stockHistory?.[0]?.id,
         },
         editorUsername
       );
@@ -1283,7 +1455,15 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
       role="dialog"
       aria-modal="true"
       className="fixed inset-0 z-60 bg-neutral-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 md:p-6 overflow-y-auto animate-in fade-in duration-150"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        outerBackdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && outerBackdropMouseDownRef.current) {
+          onClose();
+        }
+        outerBackdropMouseDownRef.current = false;
+      }}
     >
       <div
         className="relative w-full max-w-5xl bg-white rounded-3xl shadow-2xl border border-rose-100 overflow-hidden my-auto max-h-[92vh] flex flex-col"
@@ -1585,9 +1765,8 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                               <Minus className="w-3.5 h-3.5" />
                             </button>
                             <input
-                              type="number"
-                              min="0"
-                              step="any"
+                              type="text"
+                              inputMode="decimal"
                               placeholder="0"
                               value={restockQtyStr}
                               onChange={(e) => {
@@ -1634,18 +1813,36 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                         {restockMode === 'zakup' && (
                           <>
                             <div className={hasPackageForInit ? 'lg:col-span-3' : 'lg:col-span-4'}>
-                              <label className="block text-[10.5px] font-bold text-violet-900 mb-1">
-                                Kirim narxi (1{' '}
-                                {hasPackageForInit && restockUnitType === 'package'
-                                  ? activeProduct.packageUnitName
-                                  : activeProduct.pieceUnitName || 'dona'}
-                                , {activeProduct.currency || 'USD'})
-                              </label>
+                              <div className="flex items-center justify-between gap-1 mb-1 flex-wrap">
+                                <label className="block text-[10.5px] font-bold text-violet-900">
+                                  Kirim narxi (1{' '}
+                                  {hasPackageForInit && restockUnitType === 'package'
+                                    ? activeProduct.packageUnitName
+                                    : activeProduct.pieceUnitName || 'dona'}
+                                  , {activeProduct.currency || 'USD'})
+                                </label>
+                                {latestIntakePriceInfo && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setZakupPriceStr(String(latestIntakePriceInfo.primaryPrice));
+                                      setRestockErrorMsg(null);
+                                    }}
+                                    title="Oxirgi kirim narxini maydonga qo'llash"
+                                    className="text-[10px] font-mono font-extrabold text-violet-800 bg-violet-100 hover:bg-violet-200 border border-violet-300 px-1.5 py-0.5 rounded-md transition cursor-pointer"
+                                  >
+                                    Oxirgi: {formatMoney(latestIntakePriceInfo.primaryPrice)}
+                                  </button>
+                                )}
+                              </div>
                               <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                placeholder="0.00"
+                                type="text"
+                                inputMode="decimal"
+                                placeholder={
+                                  latestIntakePriceInfo
+                                    ? String(latestIntakePriceInfo.primaryPrice)
+                                    : '0.00'
+                                }
                                 value={zakupPriceStr}
                                 onChange={(e) => {
                                   setZakupPriceStr(
@@ -1665,6 +1862,21 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                                 }}
                                 className="w-full h-9 px-2.5 rounded-xl border border-violet-400 bg-white font-mono font-extrabold text-sm text-violet-950 text-center focus:outline-none focus:border-violet-700"
                               />
+                              {latestIntakePriceInfo && (
+                                <div className="mt-1 text-[10px] text-violet-800 font-medium flex items-center justify-between gap-1">
+                                  <span>
+                                    Eng oxirgi kirim narxi:{' '}
+                                    <strong className="font-mono">
+                                      {formatMoney(latestIntakePriceInfo.primaryPrice)}
+                                    </strong>{' '}
+                                    / {latestIntakePriceInfo.unitLabel}
+                                    {latestIntakePriceInfo.primarySource === 'zakup' &&
+                                    latestIntakePriceInfo.latestZakupDate
+                                      ? ` (${formatDateDMY(latestIntakePriceInfo.latestZakupDate)})`
+                                      : ' (ombor narxi)'}
+                                  </span>
+                                </div>
+                              )}
                             </div>
 
                             <div className={`relative ${hasPackageForInit ? 'lg:col-span-3' : 'lg:col-span-4'}`}>
@@ -2326,9 +2538,8 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                               <Minus className="w-3.5 h-3.5" />
                             </button>
                             <input
-                              type="number"
-                              min="0"
-                              step="any"
+                              type="text"
+                              inputMode="decimal"
                               value={editInitQtyStr}
                               onChange={(e) => {
                                 setEditInitQtyStr(
@@ -2582,7 +2793,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                               {idx + 1}
                             </td>
                             <td className="py-2 px-3 font-mono whitespace-nowrap font-bold text-neutral-800">
-                              {formatDateDMY(ev.timestamp)}
+                              {formatDateDMY(ev.dateStr || ev.timestamp)}
                             </td>
                             <td className="py-2 px-3 font-bold text-neutral-900">
                               <div className="flex items-center gap-1.5 flex-wrap">
@@ -2897,31 +3108,61 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Yangi keldi (restock_intake) yozuvini tahrirlash modali (Admin) */}
+      {/* Yangi keldi (restock_intake / zakup) yozuvini tahrirlash modali (Admin) */}
       {isAdmin && editingRestockLog && activeProduct && chronology && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-neutral-900/65 backdrop-blur-xs"
-          onClick={() => setEditingRestockLog(null)}
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-neutral-900/65 backdrop-blur-xs overflow-y-auto"
+          onMouseDown={(e) => {
+            editBackdropMouseDownRef.current = e.target === e.currentTarget;
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && editBackdropMouseDownRef.current) {
+              setEditingRestockLog(null);
+              setEditingLinkedZakup(null);
+            }
+            editBackdropMouseDownRef.current = false;
+          }}
         >
           <div
-            className="w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-emerald-200 overflow-hidden"
+            className={`w-full max-w-lg bg-white rounded-3xl shadow-2xl border overflow-hidden my-auto ${
+              editingLinkedZakup ? 'border-violet-300' : 'border-emerald-200'
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 bg-emerald-900 text-white flex items-center justify-between">
+            <div
+              className={`px-5 py-4 text-white flex items-center justify-between ${
+                editingLinkedZakup ? 'bg-violet-900' : 'bg-emerald-900'
+              }`}
+            >
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
-                  <Edit3 className="w-4 h-4 text-emerald-200" />
+                  {editingLinkedZakup ? (
+                    <ShoppingBag className="w-4 h-4 text-violet-200" />
+                  ) : (
+                    <Edit3 className="w-4 h-4 text-emerald-200" />
+                  )}
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold">Yangi keldi (kirim) yozuvini tahrirlash</h3>
-                  <p className="text-[11px] text-emerald-200">
+                  <h3 className="text-sm font-bold">
+                    {editingLinkedZakup
+                      ? 'Zakup (yangi keldi) yozuvini tahrirlash'
+                      : 'Yangi keldi (kirim) yozuvini tahrirlash'}
+                  </h3>
+                  <p
+                    className={`text-[11px] ${
+                      editingLinkedZakup ? 'text-violet-200' : 'text-emerald-200'
+                    }`}
+                  >
                     {activeProduct.brand} — {activeProduct.name}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setEditingRestockLog(null)}
+                onClick={() => {
+                  setEditingRestockLog(null);
+                  setEditingLinkedZakup(null);
+                }}
                 className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -2932,7 +3173,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
               {hasPackageForInit && (
                 <div>
                   <label className="block text-[11px] font-bold text-neutral-700 mb-1.5">
-                    O'lchov birligi
+                    O&apos;lchov birligi
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
@@ -2940,7 +3181,9 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                       onClick={() => setEditRestockUnitType('piece')}
                       className={`py-2 px-3 rounded-xl font-bold border transition cursor-pointer ${
                         editRestockUnitType === 'piece'
-                          ? 'bg-emerald-700 text-white border-emerald-700'
+                          ? editingLinkedZakup
+                            ? 'bg-violet-700 text-white border-violet-700'
+                            : 'bg-emerald-700 text-white border-emerald-700'
                           : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
                       }`}
                     >
@@ -2951,7 +3194,9 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                       onClick={() => setEditRestockUnitType('package')}
                       className={`py-2 px-3 rounded-xl font-bold border transition cursor-pointer ${
                         editRestockUnitType === 'package'
-                          ? 'bg-emerald-700 text-white border-emerald-700'
+                          ? editingLinkedZakup
+                            ? 'bg-violet-700 text-white border-violet-700'
+                            : 'bg-emerald-700 text-white border-emerald-700'
                           : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
                       }`}
                     >
@@ -2972,9 +3217,8 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                     )
                   </label>
                   <input
-                    type="number"
-                    min="0"
-                    step="any"
+                    type="text"
+                    inputMode="decimal"
                     value={editRestockQtyStr}
                     onChange={(e) => {
                       setEditRestockQtyStr(
@@ -2985,7 +3229,9 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                       );
                       setEditRestockError(null);
                     }}
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 font-mono font-bold text-sm text-neutral-900 focus:outline-emerald-600"
+                    className={`w-full px-3 py-2 rounded-xl border border-neutral-300 font-mono font-bold text-sm text-neutral-900 ${
+                      editingLinkedZakup ? 'focus:outline-violet-600' : 'focus:outline-emerald-600'
+                    }`}
                     placeholder="Masalan: 100"
                   />
                 </div>
@@ -3002,10 +3248,112 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                       setEditRestockDate(e.target.value);
                       setEditRestockError(null);
                     }}
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 font-mono font-bold text-sm text-neutral-900 focus:outline-emerald-600"
+                    className={`w-full px-3 py-2 rounded-xl border border-neutral-300 font-mono font-bold text-sm text-neutral-900 ${
+                      editingLinkedZakup ? 'focus:outline-violet-600' : 'focus:outline-emerald-600'
+                    }`}
                   />
                 </div>
               </div>
+
+              {editingLinkedZakup && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-violet-50/70 border border-violet-200">
+                  <div>
+                    <label className="block text-[11px] font-bold text-violet-950 mb-1">
+                      Zakup kirim narxi (1{' '}
+                      {editRestockUnitType === 'package' && hasPackageForInit
+                        ? activeProduct.packageUnitName
+                        : activeProduct.pieceUnitName || 'dona'}
+                      , {activeProduct.currency || 'USD'})
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={editRestockZakupPriceStr}
+                      onChange={(e) => {
+                        setEditRestockZakupPriceStr(
+                          sanitizeDecimalInputStr(e.target.value, {
+                            max: 1_000_000_000,
+                            maxDecimals: 2,
+                          })
+                        );
+                        setEditRestockError(null);
+                      }}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2 rounded-xl border border-violet-300 bg-white font-mono font-bold text-sm text-violet-950 focus:outline-violet-600"
+                    />
+                  </div>
+
+                  <div className="relative">
+                    <label className="flex items-center gap-1 text-[11px] font-bold text-violet-950 mb-1">
+                      <Truck className="w-3.5 h-3.5 text-violet-700" />
+                      <span>Yetkazib beruvchi</span>
+                    </label>
+                    <div className="relative flex items-center">
+                      <input
+                        type="text"
+                        value={editRestockZakupSupplier}
+                        onFocus={() => {
+                          if (existingZakupSuppliers.length > 0) {
+                            setIsEditSupplierDropdownOpen(true);
+                          }
+                        }}
+                        onBlur={() => {
+                          setTimeout(() => setIsEditSupplierDropdownOpen(false), 150);
+                        }}
+                        onChange={(e) => {
+                          setEditRestockZakupSupplier(sanitizeTextSafe(e.target.value, 160));
+                          if (existingZakupSuppliers.length > 0) {
+                            setIsEditSupplierDropdownOpen(true);
+                          }
+                          setEditRestockError(null);
+                        }}
+                        placeholder="Yetkazib beruvchi nomi..."
+                        className={`w-full pl-3 ${
+                          existingZakupSuppliers.length > 0 ? 'pr-8' : 'pr-3'
+                        } py-2 rounded-xl border border-violet-300 bg-white text-xs font-bold text-violet-950 focus:outline-violet-600`}
+                      />
+                      {existingZakupSuppliers.length > 0 && (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setIsEditSupplierDropdownOpen((prev) => !prev);
+                          }}
+                          className="absolute right-1.5 w-6 h-6 rounded-lg text-violet-700 hover:bg-violet-100 flex items-center justify-center cursor-pointer"
+                        >
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 transition-transform ${
+                              isEditSupplierDropdownOpen ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                      )}
+                    </div>
+                    {isEditSupplierDropdownOpen && existingZakupSuppliers.length > 0 && (
+                      <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-violet-300 rounded-xl shadow-lg max-h-44 overflow-y-auto py-1">
+                        {filteredEditSupplierSuggestions.map((supName) => (
+                          <button
+                            key={supName}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setEditRestockZakupSupplier(supName);
+                              setIsEditSupplierDropdownOpen(false);
+                            }}
+                            className="w-full px-2.5 py-1.5 text-left text-xs font-semibold text-neutral-800 hover:bg-violet-50 flex items-center justify-between cursor-pointer"
+                          >
+                            <span className="truncate">{supName}</span>
+                            {supName.toLowerCase() === editRestockZakupSupplier.trim().toLowerCase() && (
+                              <Check className="w-3.5 h-3.5 text-violet-700 shrink-0" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-[11px] font-bold text-neutral-700 mb-1">
@@ -3021,14 +3369,33 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
               </div>
 
               {/* Live recalculation preview */}
-              <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-2">
+              <div
+                className={`p-3.5 rounded-2xl border space-y-2 ${
+                  editingLinkedZakup
+                    ? 'bg-violet-50/80 border-violet-200'
+                    : 'bg-emerald-50/80 border-emerald-200'
+                }`}
+              >
                 <div className="flex items-center justify-between">
                   <span className="text-neutral-600 font-medium">Ushbu kirim:</span>
-                  <span className="font-mono font-extrabold text-emerald-900">
+                  <span
+                    className={`font-mono font-extrabold ${
+                      editingLinkedZakup ? 'text-violet-900' : 'text-emerald-900'
+                    }`}
+                  >
                     {(Number(editingRestockLog.deltaPieces) || 0).toLocaleString()} dona &rarr;{' '}
                     {previewEditedRestockPieces.toLocaleString()} dona
                   </span>
                 </div>
+                {editingLinkedZakup && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-600 font-medium">Jami zakup summasi:</span>
+                    <span className="font-mono font-extrabold text-violet-950">
+                      {formatMoney(editingLinkedZakup.totalSum)} &rarr;{' '}
+                      {formatMoney(Math.round(parsedEditRestockQty * parsedEditZakupPrice * 100) / 100)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
                   <span className="text-neutral-600 font-medium">Bazadagi joriy qoldiq:</span>
                   <span className="font-mono font-extrabold text-indigo-950">
@@ -3036,7 +3403,13 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                     {previewCurrentAfterRestockEdit.toLocaleString()} dona
                   </span>
                 </div>
-                <p className="text-[11px] text-emerald-800 pt-1 border-t border-emerald-200/70">
+                <p
+                  className={`text-[11px] pt-1 border-t ${
+                    editingLinkedZakup
+                      ? 'text-violet-800 border-violet-200/70'
+                      : 'text-emerald-800 border-emerald-200/70'
+                  }`}
+                >
                   Saqlanganda ushbu mahsulotning barcha qoldiq hisob-kitoblari va xronologiyasi yangi son va sanaga mos ravishda avtomatik qayta hisoblanadi.
                 </p>
               </div>
@@ -3050,7 +3423,10 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setEditingRestockLog(null)}
+                  onClick={() => {
+                    setEditingRestockLog(null);
+                    setEditingLinkedZakup(null);
+                  }}
                   className="px-4 py-2 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-neutral-700 font-bold text-xs transition cursor-pointer"
                 >
                   Bekor qilish
@@ -3058,7 +3434,11 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={handleSaveEditedRestock}
-                  className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition shadow-xs cursor-pointer"
+                  className={`flex items-center gap-1.5 px-5 py-2 rounded-xl text-white font-bold text-xs transition shadow-xs cursor-pointer ${
+                    editingLinkedZakup
+                      ? 'bg-violet-700 hover:bg-violet-800'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>Saqlash va qoldiqni yangilash</span>

@@ -371,6 +371,7 @@ export interface WarehouseZakupIntake {
   intakeDate: string; // YYYY-MM-DD
   supplierName?: string; // Yetkazib beruvchi nomi
   note?: string;
+  restockLogId?: string; // Bog'langan ombor restock_intake yozuvi IDsi
   createdBy: string;
   createdAt: string;
   updatedAt?: string;

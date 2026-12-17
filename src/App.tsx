@@ -96,6 +96,7 @@ import {
   syncWarehouseProductToFirestore,
   syncWarehouseProductsBulkToFirestore,
   deleteWarehouseProductFromFirestore,
+  syncZakupIntakeToFirestore,
   deleteZakupIntakeFromFirestore,
   syncMonthlyPlanToFirestore,
   deleteMonthlyPlanFromFirestore,
@@ -239,6 +240,7 @@ export default function App() {
     null
   );
   const [isWarehouseInventoryModalOpen, setIsWarehouseInventoryModalOpen] = useState(false);
+  const [returnToWarehouseInventory, setReturnToWarehouseInventory] = useState(false);
   const [isWarehouseInflowsModalOpen, setIsWarehouseInflowsModalOpen] = useState(false);
 
   // Monthly Plans state (1 oylik qarz undirish va 1 oylik mahsulot berish rejalari)
@@ -776,6 +778,45 @@ export default function App() {
         ? `"${target.productName}" zakup yozuvi alohida bazadan o'chirildi.`
         : "Zakup yozuvi o'chirildi."
     );
+  };
+
+  // Update Zakup Intake (ham zakup bazasida ham ombor qoldig'ida sinxron yangilanadi)
+  const handleUpdateZakupIntake = async (
+    id: string,
+    params: {
+      quantity: number;
+      unitType: 'package' | 'piece';
+      purchasePrice: number;
+      intakeDate: string;
+      supplierName?: string;
+      note?: string;
+    }
+  ) => {
+    const currentUsername = user?.username || 'adminc';
+    const res = storageService.updateZakupIntake(id, params, currentUsername);
+    if (!res) return;
+
+    const { oldZakup, updatedZakup, updatedProduct } = res;
+    setZakupIntakes([...storageService.getZakupIntakes()]);
+    if (updatedProduct) {
+      setWarehouseProducts([...storageService.getWarehouseProducts()]);
+      syncWarehouseProductToFirestore(updatedProduct);
+    }
+    syncZakupIntakeToFirestore(updatedZakup);
+
+    addSystemLog({
+      userId: currentUsername,
+      userRole: user?.role || 'admin',
+      actionType: 'ombor_kirimi',
+      actionTitle: `Zakup kirimi tahrirlandi: ${updatedZakup.brand} - ${updatedZakup.productName}`,
+      details: `Miqdor: ${oldZakup.quantity} ${oldZakup.unitLabel} (${oldZakup.totalPieces} dona) → ${updatedZakup.quantity} ${updatedZakup.unitLabel} (${updatedZakup.totalPieces} dona) | Narx: ${formatMoney(oldZakup.purchasePrice)} → ${formatMoney(updatedZakup.purchasePrice)} | Jami: ${formatMoney(oldZakup.totalSum)} → ${formatMoney(updatedZakup.totalSum)} | Sana: ${oldZakup.intakeDate} → ${updatedZakup.intakeDate}${updatedZakup.supplierName ? ` | Yetkazib beruvchi: ${updatedZakup.supplierName}` : ''}`,
+      metadata: {
+        zakupId: updatedZakup.id,
+        productId: updatedZakup.warehouseProductId,
+        isZakup: true,
+      },
+    });
+    showToast(`"${updatedZakup.productName}" zakup yozuvi muvaffaqiyatli yangilandi!`);
   };
 
   // Purge system audit logs after Excel transition (15 kunlik yoki oylik)
@@ -5011,6 +5052,10 @@ export default function App() {
           onClose={() => {
             setIsWarehouseModalOpen(false);
             setEditingWarehouseProduct(null);
+            if (returnToWarehouseInventory) {
+              setReturnToWarehouseInventory(false);
+              setIsWarehouseInventoryModalOpen(true);
+            }
           }}
           onSave={handleSaveWarehouseProduct}
           onBulkImport={handleBulkImportWarehouseProducts}
@@ -5027,12 +5072,15 @@ export default function App() {
           onClose={() => setIsWarehouseInventoryModalOpen(false)}
           products={warehouseProducts}
           onEditProduct={(prod) => {
+            setReturnToWarehouseInventory(true);
             setIsWarehouseInventoryModalOpen(false);
             setEditingWarehouseProduct(prod);
             setIsWarehouseModalOpen(true);
           }}
           onDeleteProduct={handleDeleteWarehouseProduct}
           onOpenIntakeModal={() => {
+            setReturnToWarehouseInventory(true);
+            setIsWarehouseInventoryModalOpen(false);
             setEditingWarehouseProduct(null);
             setIsWarehouseModalOpen(true);
           }}
@@ -5049,6 +5097,7 @@ export default function App() {
           dailyPlans={dailyPlans}
           clients={clients}
           zakupIntakes={zakupIntakes}
+          onUpdateZakupIntake={handleUpdateZakupIntake}
           onDeleteZakupIntake={handleDeleteZakupIntake}
           onOpenWarehouseInventory={() => setIsWarehouseInventoryModalOpen(true)}
           onOpenIntakeModal={() => {

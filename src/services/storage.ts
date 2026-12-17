@@ -62,6 +62,8 @@ import {
 import { ensureWarehouseYukXatiNames } from '../utils/yukXatiCatalog';
 export { getPlanDateKey, getClosedDateKey };
 
+const STORAGE_EN_US_MAX2_FMT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+
 const STORAGE_KEY = 'savdo_clients_data_v1';
 const SYNC_QUEUE_KEY = 'savdo_sync_queue_v1';
 const FIREBASE_CONFIG_KEY = 'savdo_firebase_config_v1';
@@ -365,6 +367,7 @@ class StorageService {
   private agentMonthlyPlanPermissionCache: AgentMonthlyPlanPermission | null = null;
   private managedProfilesCache: ManagedUserProfile[] | null = null;
   private deviceSessionsCache: UserDeviceSession[] | null = null;
+  private lastVerifiedAgentAssignRaw: string | null = null;
   private notifyPending: boolean = false;
 
   constructor() {
@@ -448,6 +451,7 @@ class StorageService {
     this.agentMonthlyPlanPermissionCache = null;
     this.managedProfilesCache = null;
     this.deviceSessionsCache = null;
+    this.lastVerifiedAgentAssignRaw = null;
     deletedClientIdsCache = null;
     deletedWarehouseIdsCache = null;
     deletedZakupIdsCache = null;
@@ -539,10 +543,26 @@ class StorageService {
     const clean = clients
       .filter((c) => c && c.id && !deletedIds.has(c.id) && !isLegacyWipedRecord(c.id))
       .map((c) => sanitizeClientRecord(c));
+
+    const prevMap = this.clientsMapCache;
+    let clientIdsChanged = !prevMap || prevMap.size !== clean.length;
+    if (!clientIdsChanged && prevMap) {
+      for (let i = 0; i < clean.length; i++) {
+        if (!prevMap.has(clean[i].id)) {
+          clientIdsChanged = true;
+          break;
+        }
+      }
+    }
+
     this.clientsCache = clean;
     this.rebuildClientsMap(clean);
-    this.plansCache = null; // Invalidate plans cache in case activeClientIds changed
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+    if (clientIdsChanged) {
+      this.plansCache = null; // Invalidate plans cache only when activeClientIds changed
+    }
+    const serialized = JSON.stringify(clean);
+    this.lastVerifiedAgentAssignRaw = null;
+    localStorage.setItem(STORAGE_KEY, serialized);
     this.notify();
   }
 
@@ -562,8 +582,12 @@ class StorageService {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return { clients: this.getClients(), changedClients: [] };
+      if (raw === this.lastVerifiedAgentAssignRaw) {
+        return { clients: this.getClients(), changedClients: [] };
+      }
       const parsed: Client[] = JSON.parse(raw);
       if (!Array.isArray(parsed) || parsed.length === 0) {
+        this.lastVerifiedAgentAssignRaw = raw;
         return { clients: this.getClients(), changedClients: [] };
       }
       const changedClients: Client[] = [];
@@ -594,6 +618,9 @@ class StorageService {
       });
       if (anyChanged) {
         this.saveClients(updated);
+        this.lastVerifiedAgentAssignRaw = localStorage.getItem(STORAGE_KEY);
+      } else {
+        this.lastVerifiedAgentAssignRaw = raw;
       }
       return { clients: this.getClients(), changedClients };
     } catch {
@@ -2677,7 +2704,7 @@ class StorageService {
       }
 
       if (newFinAmt > 0 && report.financialAction) {
-        const formattedNewAmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(
+        const formattedNewAmt = STORAGE_EN_US_MAX2_FMT.format(
           newFinAmt
         );
         const updatedLogDetails = `${author} tomonidan to'lov qabul qilindi: ${formattedNewAmt} USD (${report.financialAction.methodLabel}). ${report.financialAction.note ? `Izoh: ${report.financialAction.note}` : ''}`.trim();
@@ -2721,8 +2748,8 @@ class StorageService {
       }
 
       if (oldFinAmount > 0 && newFinAmt !== oldFinAmount) {
-        const fmtOld = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(oldFinAmount);
-        const fmtNew = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(newFinAmt);
+        const fmtOld = STORAGE_EN_US_MAX2_FMT.format(oldFinAmount);
+        const fmtNew = STORAGE_EN_US_MAX2_FMT.format(newFinAmt);
         clientLogs.unshift({
           id: 'log_' + Date.now() + '_fin_edit',
           clientId: client.id,
@@ -2858,8 +2885,8 @@ class StorageService {
           totalDeliveredValue <= 0 && paidAmt <= 0 && debtAdded <= 0
             ? "100% chegirma (0 USD — to'lov va qarz yozilmadi)"
             : payType === 'qarzga'
-            ? `Qarzga berildi (+${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(debtAdded)} USD qarzga yozildi)`
-            : `To'lov shakli: ${deliveryPay?.paymentLabel || payType} (${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(paidAmt)} USD)${debtAdded > 0 ? `, qoldiq qarz: +${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(debtAdded)} USD` : ''}`;
+            ? `Qarzga berildi (+${STORAGE_EN_US_MAX2_FMT.format(debtAdded)} USD qarzga yozildi)`
+            : `To'lov shakli: ${deliveryPay?.paymentLabel || payType} (${STORAGE_EN_US_MAX2_FMT.format(paidAmt)} USD)${debtAdded > 0 ? `, qoldiq qarz: +${STORAGE_EN_US_MAX2_FMT.format(debtAdded)} USD` : ''}`;
 
         if (prodLogIdx !== -1 && oldProducts.length > 0) {
           clientLogs[prodLogIdx] = {
@@ -2871,7 +2898,7 @@ class StorageService {
             timestamp: effectiveTimestamp,
             type: 'product_added',
             title: 'Yangi mahsulotlar topshirildi',
-            details: `${author} tomonidan topshirildi: ${prodSumStr}. Qiymati: ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(totalDeliveredValue)} USD. ${payDesc}`,
+            details: `${author} tomonidan topshirildi: ${prodSumStr}. Qiymati: ${STORAGE_EN_US_MAX2_FMT.format(totalDeliveredValue)} USD. ${payDesc}`,
             amountChanged: debtAdded,
             amountUzs: deliveryPay?.paidAmountUzs,
             exchangeRate: deliveryPay?.exchangeRate,
@@ -2887,7 +2914,7 @@ class StorageService {
             timestamp: effectiveTimestamp,
             type: 'product_added',
             title: 'Yangi mahsulotlar topshirildi',
-            details: `${author} tomonidan topshirildi: ${prodSumStr}. Qiymati: ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(totalDeliveredValue)} USD. ${payDesc}`,
+            details: `${author} tomonidan topshirildi: ${prodSumStr}. Qiymati: ${STORAGE_EN_US_MAX2_FMT.format(totalDeliveredValue)} USD. ${payDesc}`,
             amountChanged: debtAdded,
             amountUzs: deliveryPay?.paidAmountUzs,
             exchangeRate: deliveryPay?.exchangeRate,
@@ -2920,7 +2947,7 @@ class StorageService {
         });
       }
       if (overpaidAmt > 0) {
-        const fmtOver = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(overpaidAmt);
+        const fmtOver = STORAGE_EN_US_MAX2_FMT.format(overpaidAmt);
         const overLogData: any = {
           id: overpayLogIdx !== -1 ? clientLogs[overpayLogIdx].id : 'log_' + Date.now() + '_prod_overpay',
           clientId: client.id,
@@ -3024,7 +3051,7 @@ class StorageService {
           timestamp: nowStr,
           type: 'product_added',
           title: 'Mahsulot omborga qaytarildi',
-          details: `${author} tomonidan qabul qilindi va omborga qo'shildi: ${returnedStr}. Qarz ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(totalReturnedValue)} USD kamaytirildi.`,
+          details: `${author} tomonidan qabul qilindi va omborga qo'shildi: ${returnedStr}. Qarz ${STORAGE_EN_US_MAX2_FMT.format(totalReturnedValue)} USD kamaytirildi.`,
           amountChanged: totalReturnedValue,
         });
       }
@@ -3409,8 +3436,8 @@ class StorageService {
       newTotalValue <= 0 && newPaidAmt <= 0 && debtAdded <= 0
         ? "100% chegirma (0 USD — to'lov va qarz yozilmadi)"
         : newPayType === 'qarzga'
-        ? `Nasiyaga (Qarzga: +${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(debtAdded)} USD)`
-        : `To'lov turi: ${newDeliveryPayment.paymentLabel || newPayType} (To'landi: ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(newPaidAmt)} USD${debtAdded > 0 ? `, Qarzga: +${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(debtAdded)} USD` : ''})`;
+        ? `Nasiyaga (Qarzga: +${STORAGE_EN_US_MAX2_FMT.format(debtAdded)} USD)`
+        : `To'lov turi: ${newDeliveryPayment.paymentLabel || newPayType} (To'landi: ${STORAGE_EN_US_MAX2_FMT.format(newPaidAmt)} USD${debtAdded > 0 ? `, Qarzga: +${STORAGE_EN_US_MAX2_FMT.format(debtAdded)} USD` : ''})`;
 
     // Remove any legacy duplicate _prod_edit logs that had type === 'product_added' so they aren't double-counted
     const clientLogs = (client.logs || []).filter(
@@ -3447,7 +3474,7 @@ class StorageService {
     }
 
     if (newProducts.length > 0) {
-      const updatedProdDetails = `${author} tomonidan topshirildi: ${prodSumStr}. Qiymati: ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(newTotalValue)} USD. ${payDesc}`;
+      const updatedProdDetails = `${author} tomonidan topshirildi: ${prodSumStr}. Qiymati: ${STORAGE_EN_US_MAX2_FMT.format(newTotalValue)} USD. ${payDesc}`;
       if (prodLogIdx !== -1) {
         clientLogs[prodLogIdx] = {
           ...clientLogs[prodLogIdx],
@@ -3509,7 +3536,7 @@ class StorageService {
       });
     }
     if (overpaidAmtEdit > 0) {
-      const fmtOverEdit = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(
+      const fmtOverEdit = STORAGE_EN_US_MAX2_FMT.format(
         overpaidAmtEdit
       );
       const overEditData: any = {
@@ -3545,7 +3572,7 @@ class StorageService {
       timestamp: nowStr,
       type: 'visit_action',
       title: "Sotilgan mahsulotlar / to'lov turi o'zgartirildi",
-      details: `${author} tomonidan sotilgan mahsulotlar va to'lov turi tahrirlandi. Oldin: ${oldProdSumStr} (${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(oldTotalValue)} USD) -> Yangi: ${prodSumStr} (${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(newTotalValue)} USD). ${payDesc}. Balans o'zgarishi (farq): ${debtDelta >= 0 ? '+' : ''}${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(debtDelta)} USD.`,
+      details: `${author} tomonidan sotilgan mahsulotlar va to'lov turi tahrirlandi. Oldin: ${oldProdSumStr} (${STORAGE_EN_US_MAX2_FMT.format(oldTotalValue)} USD) -> Yangi: ${prodSumStr} (${STORAGE_EN_US_MAX2_FMT.format(newTotalValue)} USD). ${payDesc}. Balans o'zgarishi (farq): ${debtDelta >= 0 ? '+' : ''}${STORAGE_EN_US_MAX2_FMT.format(debtDelta)} USD.`,
       amountChanged: Math.abs(debtDelta),
     });
 
@@ -3813,10 +3840,10 @@ class StorageService {
       );
     }
 
-    const formattedNewAmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(
+    const formattedNewAmt = STORAGE_EN_US_MAX2_FMT.format(
       newAmount
     );
-    const formattedOldAmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(
+    const formattedOldAmt = STORAGE_EN_US_MAX2_FMT.format(
       oldTotalAmount
     );
 
@@ -5392,6 +5419,7 @@ class StorageService {
       intakeDate: string;
       supplierName?: string;
       note?: string;
+      restockLogId?: string;
     },
     author: string
   ): WarehouseZakupIntake {
@@ -5435,6 +5463,7 @@ class StorageService {
       intakeDate,
       ...(cleanSupplier ? { supplierName: cleanSupplier } : {}),
       note: data.note?.trim() || undefined,
+      ...(data.restockLogId ? { restockLogId: data.restockLogId } : {}),
       createdBy: author || 'adminc',
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -5443,6 +5472,142 @@ class StorageService {
     const existing = this.getZakupIntakes();
     this.saveZakupIntakes([record, ...existing]);
     return record;
+  }
+
+  public updateZakupIntake(
+    id: string,
+    params: {
+      quantity: number;
+      unitType: 'package' | 'piece';
+      purchasePrice: number;
+      intakeDate: string;
+      supplierName?: string;
+      note?: string;
+    },
+    author: string = 'adminc',
+    options?: { skipWarehouseSync?: boolean }
+  ): {
+    oldZakup: WarehouseZakupIntake;
+    updatedZakup: WarehouseZakupIntake;
+    updatedProduct: WarehouseProduct | null;
+  } | null {
+    if (!id) return null;
+    const allZakup = [...this.getZakupIntakes()];
+    const idx = allZakup.findIndex((z) => z.id === id);
+    if (idx === -1) return null;
+
+    const oldZakup = { ...allZakup[idx] };
+    const nowIso = new Date().toISOString();
+    const warehouseProduct = this.getWarehouseProducts().find(
+      (p) => p.id === oldZakup.warehouseProductId
+    );
+
+    const hasPkg = warehouseProduct
+      ? Boolean(
+          warehouseProduct.packageUnitName &&
+            warehouseProduct.packageUnitName.trim() &&
+            (warehouseProduct.piecesPerPackage || 1) > 1
+        )
+      : Boolean((oldZakup.piecesPerPackage || 1) > 1);
+    const piecesPerPkg = warehouseProduct
+      ? hasPkg && warehouseProduct.piecesPerPackage
+        ? warehouseProduct.piecesPerPackage
+        : 1
+      : hasPkg && oldZakup.piecesPerPackage
+      ? oldZakup.piecesPerPackage
+      : 1;
+
+    const unitType: 'package' | 'piece' = hasPkg && params.unitType === 'package' ? 'package' : 'piece';
+    const unitLabel = warehouseProduct
+      ? unitType === 'package' && warehouseProduct.packageUnitName
+        ? warehouseProduct.packageUnitName.trim()
+        : warehouseProduct.pieceUnitName || 'dona'
+      : unitType === 'package'
+      ? oldZakup.unitType === 'package'
+        ? oldZakup.unitLabel
+        : 'korobka'
+      : oldZakup.pieceUnitName || 'dona';
+
+    const quantity = Math.max(0, Math.round((Number(params.quantity) || 0) * 100) / 100);
+    const totalPieces =
+      unitType === 'package' ? Math.round(quantity * piecesPerPkg * 100) / 100 : quantity;
+    const purchasePrice = Math.max(0, Math.round((Number(params.purchasePrice) || 0) * 100) / 100);
+    const totalSum = Math.round(quantity * purchasePrice * 100) / 100;
+    const intakeDate = toLocalDateKey(params.intakeDate) || oldZakup.intakeDate || toLocalDateKey(nowIso);
+    const cleanSupplier = params.supplierName ? String(params.supplierName).replace(/\s+/g, ' ').trim() : '';
+    const cleanNote = params.note?.trim() || undefined;
+
+    const updatedZakup: WarehouseZakupIntake = {
+      ...oldZakup,
+      brand: warehouseProduct?.brand || oldZakup.brand,
+      productName: warehouseProduct?.name || oldZakup.productName,
+      mark1: warehouseProduct?.mark1 ?? oldZakup.mark1,
+      pieceUnitName: warehouseProduct?.pieceUnitName || oldZakup.pieceUnitName || 'dona',
+      piecesPerPackage: piecesPerPkg,
+      unitType,
+      unitLabel,
+      quantity,
+      totalPieces,
+      purchasePrice,
+      totalSum,
+      intakeDate,
+      ...(cleanSupplier ? { supplierName: cleanSupplier } : { supplierName: undefined }),
+      note: cleanNote,
+      updatedAt: nowIso,
+    };
+
+    let updatedProduct: WarehouseProduct | null = null;
+    if (!options?.skipWarehouseSync && warehouseProduct && Array.isArray(warehouseProduct.stockHistory)) {
+      const matchedLog =
+        (oldZakup.restockLogId
+          ? warehouseProduct.stockHistory.find(
+              (h) => h && h.id === oldZakup.restockLogId && h.changeType === 'restock_intake'
+            )
+          : undefined) ||
+        warehouseProduct.stockHistory.find(
+          (h) =>
+            h &&
+            h.changeType === 'restock_intake' &&
+            (h.dateStr || (h.timestamp ? h.timestamp.slice(0, 10) : '')) === oldZakup.intakeDate &&
+            Math.abs((Number(h.deltaPieces) || 0) - oldZakup.totalPieces) < 0.01 &&
+            (h.note || '').includes('[Zakup:')
+        );
+
+      if (matchedLog) {
+        updatedZakup.restockLogId = matchedLog.id;
+        const formattedPrice = `${purchasePrice.toLocaleString('en-US', {
+          minimumFractionDigits: 0,
+          maximumFractionDigits: 2,
+        })} USD`;
+        const zakupRestockNote = `[Zakup: ${formattedPrice} / ${unitLabel}${
+          cleanSupplier ? ` | Yetkazib beruvchi: ${cleanSupplier}` : ''
+        }]${cleanNote ? ` ${cleanNote}` : ''}`;
+
+        const res = this.updateWarehouseProductRestock(
+          warehouseProduct.id,
+          matchedLog.id,
+          {
+            quantity,
+            unitType,
+            intakeDate,
+            note: zakupRestockNote,
+          },
+          author
+        );
+        if (res) {
+          updatedProduct = res.updatedProduct;
+        }
+      }
+    }
+
+    allZakup[idx] = updatedZakup;
+    this.saveZakupIntakes(allZakup);
+
+    return {
+      oldZakup,
+      updatedZakup,
+      updatedProduct,
+    };
   }
 
   public deleteZakupIntake(id: string): void {
@@ -6542,6 +6707,33 @@ class StorageService {
     });
 
     const plannedEntries = Array.from(plannedAggMap.values());
+    const plannedByWhId = new Map<string, (typeof plannedEntries)[number]>();
+    const plannedByNameNorm = new Map<string, (typeof plannedEntries)[number]>();
+    for (let i = 0; i < plannedEntries.length; i++) {
+      const pe = plannedEntries[i];
+      if (pe.warehouseId && !plannedByWhId.has(pe.warehouseId)) {
+        plannedByWhId.set(pe.warehouseId, pe);
+      }
+      if (pe.nameNorm && !plannedByNameNorm.has(pe.nameNorm)) {
+        plannedByNameNorm.set(pe.nameNorm, pe);
+      }
+    }
+    const findMatchedPlannedEntry = (warehouseId: string, nameNorm: string) => {
+      if (warehouseId) {
+        const byWh = plannedByWhId.get(warehouseId);
+        if (byWh) return byWh;
+      }
+      if (nameNorm) {
+        const byExact = plannedByNameNorm.get(nameNorm);
+        if (byExact) return byExact;
+        return plannedEntries.find(
+          (pe) =>
+            (pe.nameNorm.length >= 4 && nameNorm.includes(pe.nameNorm)) ||
+            (nameNorm.length >= 4 && pe.nameNorm.includes(nameNorm))
+        );
+      }
+      return undefined;
+    };
 
     // Match delivered line items against planned products (both globally and per client)
     const perClientDeliveredByProdKey = new Map<
@@ -6589,17 +6781,7 @@ class StorageService {
 
     deliveredLineItems.forEach((dl) => {
       const dlNorm = normProdName(dl.productName);
-      let matchedPlanned = dl.warehouseId
-        ? plannedEntries.find((pe) => pe.warehouseId && pe.warehouseId === dl.warehouseId)
-        : undefined;
-      if (!matchedPlanned && dlNorm) {
-        matchedPlanned = plannedEntries.find(
-          (pe) =>
-            pe.nameNorm === dlNorm ||
-            (pe.nameNorm.length >= 4 && dlNorm.includes(pe.nameNorm)) ||
-            (dlNorm.length >= 4 && pe.nameNorm.includes(dlNorm))
-        );
-      }
+      const matchedPlanned = findMatchedPlannedEntry(dl.warehouseId, dlNorm);
 
       const resolvedKey = matchedPlanned
         ? matchedPlanned.key
@@ -6741,17 +6923,7 @@ class StorageService {
       }
 
       const rlNorm = normProdName(rl.productName);
-      let matchedPlanned = rl.warehouseId
-        ? plannedEntries.find((pe) => pe.warehouseId && pe.warehouseId === rl.warehouseId)
-        : undefined;
-      if (!matchedPlanned && rlNorm) {
-        matchedPlanned = plannedEntries.find(
-          (pe) =>
-            pe.nameNorm === rlNorm ||
-            (pe.nameNorm.length >= 4 && rlNorm.includes(pe.nameNorm)) ||
-            (rlNorm.length >= 4 && pe.nameNorm.includes(rlNorm))
-        );
-      }
+      const matchedPlanned = findMatchedPlannedEntry(rl.warehouseId, rlNorm);
       if (matchedPlanned) {
         matchedPlanned.deliveredQty = Math.max(
           0,

@@ -9,7 +9,10 @@ import {
   getPlanDateKey,
   getClosedDateKey,
 } from '../services/storage';
-import { getClientLastOperations } from '../utils/clientActivityDates';
+import {
+  buildClientLastOperationsMap,
+  EMPTY_CLIENT_LAST_OPERATIONS,
+} from '../utils/clientActivityDates';
 import {
   CalendarCheck,
   Calendar,
@@ -212,6 +215,11 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
     return stored.length >= plans.length ? stored : plans;
   }, [plans]);
 
+  const lastOpsByClientId = useMemo(
+    () => buildClientLastOperationsMap(resolvedClients, allSystemPlans),
+    [resolvedClients, allSystemPlans]
+  );
+
   useEffect(() => {
     if (!navigationTarget) return;
     const targetDate = navigationTarget.planDate;
@@ -326,7 +334,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
     const afterPaymentFilter = afterClosureFilter.filter((p) => {
       if (paymentFilter === 'all') return true;
       const { paidAmount } = calcPlanFinancials(p);
-      const lastOps = getClientLastOperations(p.clientId, resolvedClients, allSystemPlans);
+      const lastOps = lastOpsByClientId.get(p.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
       const hasAnyPayment =
         paidAmount > 0 || Boolean(lastOps.lastPaymentAmount && lastOps.lastPaymentAmount > 0);
       if (paymentFilter === 'paid_only' || paymentFilter === 'last_paid' || paymentFilter === 'most_paid') {
@@ -337,8 +345,8 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
 
     if (paymentFilter === 'last_paid') {
       return [...afterPaymentFilter].sort((a, b) => {
-        const opsA = getClientLastOperations(a.clientId, resolvedClients, allSystemPlans);
-        const opsB = getClientLastOperations(b.clientId, resolvedClients, allSystemPlans);
+        const opsA = lastOpsByClientId.get(a.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
+        const opsB = lastOpsByClientId.get(b.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
         const tA = opsA.lastPaymentTimestamp ? new Date(opsA.lastPaymentTimestamp).getTime() : 0;
         const tB = opsB.lastPaymentTimestamp ? new Date(opsB.lastPaymentTimestamp).getTime() : 0;
         return tB - tA;
@@ -349,8 +357,8 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
       return [...afterPaymentFilter].sort((a, b) => {
         const paidA = calcPlanFinancials(a).paidAmount;
         const paidB = calcPlanFinancials(b).paidAmount;
-        const opsA = getClientLastOperations(a.clientId, resolvedClients, allSystemPlans);
-        const opsB = getClientLastOperations(b.clientId, resolvedClients, allSystemPlans);
+        const opsA = lastOpsByClientId.get(a.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
+        const opsB = lastOpsByClientId.get(b.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
         const valA = paidA > 0 ? paidA : opsA.lastPaymentAmount || 0;
         const valB = paidB > 0 ? paidB : opsB.lastPaymentAmount || 0;
         return valB - valA;
@@ -362,8 +370,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
     dateFilteredPlans,
     closureTypeFilter,
     paymentFilter,
-    resolvedClients,
-    allSystemPlans,
+    lastOpsByClientId,
   ]);
 
   const displayedClosedPlans = useMemo(
@@ -1063,11 +1070,8 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                     const isEditingThisNote = editingNoteId === item.id;
                     const isSelected = selectedPlanIds.includes(item.id);
                     const { paidAmount, debtAmount } = calcPlanFinancials(item);
-                    const lastOps = getClientLastOperations(
-                      item.clientId,
-                      resolvedClients,
-                      allSystemPlans
-                    );
+                    const lastOps =
+                      lastOpsByClientId.get(item.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
 
                     const isHighlighted =
                       highlightedPlanId === item.id ||

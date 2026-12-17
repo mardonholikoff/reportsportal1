@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { exportWarehouseInventoryToXLSX } from '../utils/excelExport';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
+import { matchesWarehouseProductSearch } from '../utils/searchMatch';
 
 interface Props {
   products: WarehouseProduct[];
@@ -63,10 +64,26 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
     return buildWarehouseChronologyMap(products, plans, clients);
   }, [products]);
 
+  const effectivePiecesById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < products.length; i++) {
+      const p = products[i];
+      const chron = chronologyMap.get(p.id);
+      const pieces = !snapshotDate
+        ? chron
+          ? chron.currentPieces
+          : p.totalPieces || 0
+        : chron
+        ? chron.getStockAtDate(snapshotDate).pieces
+        : p.totalPieces || 0;
+      map.set(p.id, pieces);
+    }
+    return map;
+  }, [products, snapshotDate, chronologyMap]);
+
   const getEffectivePieces = (p: WarehouseProduct): number => {
-    const chron = chronologyMap.get(p.id);
-    if (!snapshotDate) return chron ? chron.currentPieces : p.totalPieces || 0;
-    return chron ? chron.getStockAtDate(snapshotDate).pieces : p.totalPieces || 0;
+    const hit = effectivePiecesById.get(p.id);
+    return hit !== undefined ? hit : p.totalPieces || 0;
   };
 
   const [isExportingExcel, setIsExportingExcel] = useState(false);
@@ -95,18 +112,9 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
   const filteredProducts = useMemo(() => {
     return products
       .filter((p) => {
-        // 1. Text search
-        if (search.trim()) {
-          const q = search.toLowerCase().trim();
-          const matchesName = p.name.toLowerCase().includes(q);
-          const matchesBrand = p.brand.toLowerCase().includes(q);
-          const matchesMark1 = (p.mark1 || '').toLowerCase().includes(q);
-          const matchesMark2 = (p.mark2 || '').toLowerCase().includes(q);
-          const matchesExtra = (p.extraMarks || []).some((em) => em.toLowerCase().includes(q));
-
-          if (!matchesName && !matchesBrand && !matchesMark1 && !matchesMark2 && !matchesExtra) {
-            return false;
-          }
+        // 1. Text search (any word order + Cyrillic-to-Latin)
+        if (!matchesWarehouseProductSearch(p, search)) {
+          return false;
         }
 
         // 2. Brand filter
@@ -125,7 +133,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
         }
 
         // 4. Stock filter
-        const effPieces = getEffectivePieces(p);
+        const effPieces = effectivePiecesById.get(p.id) ?? p.totalPieces ?? 0;
         if (stockFilter === 'in_stock' && effPieces <= 0) return false;
         if (stockFilter === 'low_stock' && (effPieces <= 0 || effPieces > 10)) return false;
 
@@ -136,22 +144,31 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
           return a.name.localeCompare(b.name, 'uz');
         }
         if (sortBy === 'pieces_desc') {
-          return getEffectivePieces(b) - getEffectivePieces(a);
+          return (
+            (effectivePiecesById.get(b.id) ?? b.totalPieces ?? 0) -
+            (effectivePiecesById.get(a.id) ?? a.totalPieces ?? 0)
+          );
         }
         if (sortBy === 'pieces_asc') {
-          return getEffectivePieces(a) - getEffectivePieces(b);
+          return (
+            (effectivePiecesById.get(a.id) ?? a.totalPieces ?? 0) -
+            (effectivePiecesById.get(b.id) ?? b.totalPieces ?? 0)
+          );
         }
         if (sortBy === 'date') {
           return new Date(b.intakeDate || b.createdAt).getTime() - new Date(a.intakeDate || a.createdAt).getTime();
         }
         return 0;
       });
-  }, [products, search, selectedBrand, selectedUnit, stockFilter, sortBy, snapshotDate, chronologyMap]);
+  }, [products, search, selectedBrand, selectedUnit, stockFilter, sortBy, effectivePiecesById]);
 
   // Summary counts (only physical quantities, NO MONEY)
   const totalPiecesCount = useMemo(() => {
-    return filteredProducts.reduce((sum, p) => sum + getEffectivePieces(p), 0);
-  }, [filteredProducts, snapshotDate, chronologyMap]);
+    return filteredProducts.reduce(
+      (sum, p) => sum + (effectivePiecesById.get(p.id) ?? p.totalPieces ?? 0),
+      0
+    );
+  }, [filteredProducts, effectivePiecesById]);
 
   const isFilterActive =
     search.trim() !== '' ||

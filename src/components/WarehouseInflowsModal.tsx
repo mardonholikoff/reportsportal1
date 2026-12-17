@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue } from 'react';
+import React, { useState, useMemo, useDeferredValue, useRef } from 'react';
 import {
   X,
   PackageCheck,
@@ -15,6 +15,11 @@ import {
   FileSpreadsheet,
   ShoppingBag,
   Trash2,
+  Edit3,
+  Save,
+  Truck,
+  ChevronDown,
+  Check,
 } from 'lucide-react';
 import {
   WarehouseProduct,
@@ -24,7 +29,7 @@ import {
   WarehouseZakupIntake,
 } from '../types';
 import { getPlanDateKey, getClosedDateKey } from '../services/storage';
-import { formatMoney, formatNumber } from '../utils/format';
+import { formatDateDMY, formatMoney, formatNumber } from '../utils/format';
 import {
   buildWarehouseChronologyMap,
   convertQuantityToPieces,
@@ -32,6 +37,8 @@ import {
   isMatchingWarehouseProduct,
   ProductChronologyResult,
 } from '../utils/warehouseChronology';
+import { matchesMultiWordSearch } from '../utils/searchMatch';
+import { sanitizeDecimalInputStr, sanitizeTextSafe } from '../utils/inputSanitizers';
 import { exportWarehouseInflowsToExcel } from '../utils/exportWarehouseInflowsExcel';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
@@ -43,6 +50,17 @@ interface Props {
   dailyPlans: DailyPlanItem[];
   clients: Client[];
   zakupIntakes?: WarehouseZakupIntake[];
+  onUpdateZakupIntake?: (
+    id: string,
+    params: {
+      quantity: number;
+      unitType: 'package' | 'piece';
+      purchasePrice: number;
+      intakeDate: string;
+      supplierName?: string;
+      note?: string;
+    }
+  ) => void;
   onDeleteZakupIntake?: (id: string) => void;
   onOpenWarehouseInventory?: () => void;
   onOpenIntakeModal?: () => void;
@@ -92,14 +110,6 @@ const formatYmdLocal = (d: Date): string => {
   return `${y}-${m}-${day}`;
 };
 
-const matchesMultiWordSearch = (haystack: string, query: string): boolean => {
-  const q = query.toLowerCase().trim();
-  if (!q) return true;
-  const hay = haystack.toLowerCase();
-  const tokens = q.split(/\s+/).filter(Boolean);
-  return tokens.every((t) => hay.includes(t));
-};
-
 export const WarehouseInflowsModal: React.FC<Props> = ({
   isOpen,
   onClose,
@@ -107,6 +117,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
   dailyPlans,
   clients,
   zakupIntakes = [],
+  onUpdateZakupIntake,
   onDeleteZakupIntake,
   onOpenWarehouseInventory,
   onOpenIntakeModal,
@@ -122,6 +133,19 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
     useState<WarehouseProduct | null>(null);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [confirmDeleteZakupId, setConfirmDeleteZakupId] = useState<string | null>(null);
+
+  // Zakup tahrirlash modali holatlari
+  const [editingZakup, setEditingZakup] = useState<WarehouseZakupIntake | null>(null);
+  const [editZakupUnitType, setEditZakupUnitType] = useState<'package' | 'piece'>('piece');
+  const [editZakupQtyStr, setEditZakupQtyStr] = useState('');
+  const [editZakupPriceStr, setEditZakupPriceStr] = useState('');
+  const [editZakupSupplier, setEditZakupSupplier] = useState('');
+  const [showEditZakupSupplierList, setShowEditZakupSupplierList] = useState(false);
+  const [editZakupDate, setEditZakupDate] = useState('');
+  const [editZakupNote, setEditZakupNote] = useState('');
+  const [editZakupError, setEditZakupError] = useState('');
+  const outerBackdropMouseDownRef = useRef(false);
+  const editZakupBackdropMouseDownRef = useRef(false);
 
   const todayYmd = useMemo(() => formatYmdLocal(new Date()), []);
   const yesterdayYmd = useMemo(() => {
@@ -445,10 +469,14 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
       if (startDate && item.dateStr < startDate) return false;
       if (endDate && item.dateStr > endDate) return false;
       if (deferredSearch.trim()) {
+        const wh = item.matchedWarehouseProduct;
         const hay = [
           item.brand,
           item.productName,
           item.mark,
+          wh?.mark2 || '',
+          ...(wh?.extraMarks || []),
+          wh?.yukXatiName || '',
           item.clientName || '',
           item.author || '',
           item.note || '',
@@ -497,10 +525,14 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
       if (startDate && d < startDate) return false;
       if (endDate && d > endDate) return false;
       if (deferredSearch.trim()) {
+        const wh = products.find((p) => p.id === z.warehouseProductId);
         const hay = [
           z.brand || '',
           z.productName || '',
           z.mark1 || '',
+          wh?.mark2 || '',
+          ...(wh?.extraMarks || []),
+          wh?.yukXatiName || '',
           z.unitLabel || '',
           z.supplierName || '',
           z.createdBy || '',
@@ -518,7 +550,153 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
         new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
       );
     });
-  }, [zakupIntakes, startDate, endDate, deferredSearch]);
+  }, [zakupIntakes, products, startDate, endDate, deferredSearch]);
+
+  const existingSuppliers = useMemo(() => {
+    const map = new Map<string, string>();
+    (zakupIntakes || []).forEach((z) => {
+      const s = (z?.supplierName || '').trim();
+      if (s && !map.has(s.toLowerCase())) {
+        map.set(s.toLowerCase(), s);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [zakupIntakes]);
+
+  const openZakupEditor = (z: WarehouseZakupIntake) => {
+    setConfirmDeleteZakupId(null);
+    setEditingZakup(z);
+    setEditZakupUnitType(z.unitType === 'package' ? 'package' : 'piece');
+    setEditZakupQtyStr(String(z.quantity ?? ''));
+    setEditZakupPriceStr(String(z.purchasePrice ?? ''));
+    setEditZakupSupplier(z.supplierName || '');
+    setShowEditZakupSupplierList(false);
+    setEditZakupDate(z.intakeDate || todayYmd);
+    setEditZakupNote(z.note || '');
+    setEditZakupError('');
+  };
+
+  const editZakupContext = useMemo(() => {
+    if (!editingZakup) return null;
+    const matchedWh = products.find((p) => p.id === editingZakup.warehouseProductId);
+    const piecesPerPkg: number =
+      matchedWh?.piecesPerPackage && matchedWh.piecesPerPackage > 1
+        ? matchedWh.piecesPerPackage
+        : editingZakup.piecesPerPackage && editingZakup.piecesPerPackage > 1
+          ? editingZakup.piecesPerPackage
+          : 1;
+    const pkgName = (
+      matchedWh?.packageUnitName ||
+      (editingZakup.unitType === 'package' ? editingZakup.unitLabel : '') ||
+      ''
+    ).trim();
+    const pieceName = (matchedWh?.pieceUnitName || editingZakup.pieceUnitName || 'dona').trim();
+    const hasPackage = Boolean(pkgName && piecesPerPkg > 1);
+    const effectiveUnitType: 'package' | 'piece' =
+      hasPackage && editZakupUnitType === 'package' ? 'package' : 'piece';
+
+    const parsedQty = parseFloat(editZakupQtyStr.replace(/\s+/g, '').replace(',', '.'));
+    const validQty = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 0;
+    const parsedPrice = parseFloat(editZakupPriceStr.replace(/\s+/g, '').replace(',', '.'));
+    const validPrice = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0;
+
+    const newTotalPieces =
+      effectiveUnitType === 'package'
+        ? Math.round(validQty * piecesPerPkg * 100) / 100
+        : Math.round(validQty * 100) / 100;
+    const newTotalSum = Math.round(validQty * validPrice * 100) / 100;
+
+    const oldTotalPieces = Number(editingZakup.totalPieces) || 0;
+    const oldTotalSum = Number(editingZakup.totalSum) || 0;
+    const currentWhPieces = matchedWh ? Number(matchedWh.totalPieces) || 0 : null;
+    const previewWhPieces =
+      currentWhPieces !== null
+        ? Math.max(0, Math.round((currentWhPieces + (newTotalPieces - oldTotalPieces)) * 100) / 100)
+        : null;
+
+    // Eng oxirgi kirim narxi (zakup tarixi yoki ombor narxi)
+    let latestPrice = 0;
+    let latestSourceLabel = '';
+    const sameProductZakups = (zakupIntakes || [])
+      .filter((z) => z && z.warehouseProductId === editingZakup.warehouseProductId && Number(z.purchasePrice) > 0)
+      .sort((a, b) => {
+        if ((b.intakeDate || '') !== (a.intakeDate || '')) {
+          return (b.intakeDate || '').localeCompare(a.intakeDate || '');
+        }
+        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+      });
+
+    if (sameProductZakups.length > 0) {
+      const latestZ = sameProductZakups[0];
+      const latestPiecesPerPkg: number =
+        latestZ.piecesPerPackage && latestZ.piecesPerPackage > 1
+          ? latestZ.piecesPerPackage
+          : piecesPerPkg;
+      const pricePerPiece =
+        latestZ.unitType === 'package' ? Number(latestZ.purchasePrice) / latestPiecesPerPkg : Number(latestZ.purchasePrice);
+      latestPrice =
+        effectiveUnitType === 'package'
+          ? Math.round(pricePerPiece * piecesPerPkg * 100) / 100
+          : Math.round(pricePerPiece * 100) / 100;
+      latestSourceLabel = `Oxirgi zakup (${formatDateDMY(latestZ.intakeDate)})`;
+    } else if (matchedWh && Number(matchedWh.price) > 0) {
+      const whPpp = matchedWh.piecesPerPackage > 1 ? matchedWh.piecesPerPackage : 1;
+      const pricePerPiece =
+        matchedWh.pricingUnitType === 'package' ? Number(matchedWh.price) / whPpp : Number(matchedWh.price);
+      latestPrice =
+        effectiveUnitType === 'package'
+          ? Math.round(pricePerPiece * piecesPerPkg * 100) / 100
+          : Math.round(pricePerPiece * 100) / 100;
+      latestSourceLabel = 'Ombordagi joriy kirim narxi';
+    }
+
+    return {
+      matchedWh,
+      piecesPerPkg,
+      pkgName: pkgName || 'qadoq',
+      pieceName,
+      hasPackage,
+      effectiveUnitType,
+      selectedUnitLabel: effectiveUnitType === 'package' ? pkgName || 'qadoq' : pieceName,
+      validQty,
+      validPrice,
+      newTotalPieces,
+      newTotalSum,
+      oldTotalPieces,
+      oldTotalSum,
+      currentWhPieces,
+      previewWhPieces,
+      latestPrice,
+      latestSourceLabel,
+    };
+  }, [editingZakup, products, zakupIntakes, editZakupUnitType, editZakupQtyStr, editZakupPriceStr]);
+
+  const handleSaveZakupEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingZakup || !onUpdateZakupIntake || !editZakupContext) return;
+    if (editZakupContext.validQty <= 0) {
+      setEditZakupError("Kirim miqdori 0 dan katta bo'lishi kerak!");
+      return;
+    }
+    const parsedPrice = parseFloat(editZakupPriceStr.replace(/\s+/g, '').replace(',', '.'));
+    if (editZakupPriceStr.trim() === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setEditZakupError("To'g'ri kirim narxini kiriting (0 yoki undan katta)!");
+      return;
+    }
+    if (!editZakupDate || editZakupDate > todayYmd) {
+      setEditZakupError("Kirim sanasi noto'g'ri yoki kelajak sana bo'lmasligi kerak!");
+      return;
+    }
+    onUpdateZakupIntake(editingZakup.id, {
+      quantity: editZakupContext.validQty,
+      unitType: editZakupContext.effectiveUnitType,
+      purchasePrice: Math.round(parsedPrice * 100) / 100,
+      intakeDate: editZakupDate,
+      supplierName: sanitizeTextSafe(editZakupSupplier, 160).trim() || undefined,
+      note: sanitizeTextSafe(editZakupNote, 500).trim() || undefined,
+    });
+    setEditingZakup(null);
+  };
 
   const stats = useMemo(() => {
     const sumPieces = (arr: InflowRecord[]) =>
@@ -626,7 +804,15 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-1 sm:p-2.5 overflow-hidden bg-neutral-900/65 backdrop-blur-xs animate-in fade-in duration-150"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        outerBackdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (outerBackdropMouseDownRef.current && e.target === e.currentTarget) {
+          onClose();
+        }
+        outerBackdropMouseDownRef.current = false;
+      }}
     >
       <div
         className="relative w-full h-full max-w-[98vw] max-h-[97vh] bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-rose-100 overflow-hidden flex flex-col"
@@ -1590,8 +1776,8 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                         <th className="py-3 px-3 text-right">Jami summa</th>
                         <th className="py-3 px-3">Kim kiritdi</th>
                         <th className="py-3 px-3">Izoh</th>
-                        {onDeleteZakupIntake && (
-                          <th className="py-3 px-3 w-28 text-center">Amal</th>
+                        {(onUpdateZakupIntake || onDeleteZakupIntake) && (
+                          <th className="py-3 px-3 w-32 text-center">Amal</th>
                         )}
                       </tr>
                     </thead>
@@ -1599,7 +1785,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                       {filteredZakup.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={onDeleteZakupIntake ? 10 : 9}
+                            colSpan={onUpdateZakupIntake || onDeleteZakupIntake ? 10 : 9}
                             className="py-10 text-center text-neutral-500 text-xs"
                           >
                             Tanlangan sana va qidiruv bo&apos;yicha zakup kirimlari topilmadi.
@@ -1672,12 +1858,12 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                               >
                                 {z.note || '-'}
                               </td>
-                              {onDeleteZakupIntake && (
+                              {(onUpdateZakupIntake || onDeleteZakupIntake) && (
                                 <td
                                   className="py-2.5 px-3 text-center"
                                   onClick={(e) => e.stopPropagation()}
                                 >
-                                  {isConfirming ? (
+                                  {isConfirming && onDeleteZakupIntake ? (
                                     <div className="inline-flex items-center gap-1">
                                       <button
                                         type="button"
@@ -1698,14 +1884,28 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                       </button>
                                     </div>
                                   ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteZakupId(z.id)}
-                                      className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                      title="Zakup yozuvini o'chirish"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
+                                    <div className="inline-flex items-center justify-center gap-1">
+                                      {onUpdateZakupIntake && (
+                                        <button
+                                          type="button"
+                                          onClick={() => openZakupEditor(z)}
+                                          className="p-1.5 rounded-lg text-violet-600 hover:text-violet-800 hover:bg-violet-50 transition cursor-pointer"
+                                          title="Zakup yozuvini tahrirlash"
+                                        >
+                                          <Edit3 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                      {onDeleteZakupIntake && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteZakupId(z.id)}
+                                          className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                          title="Zakup yozuvini o'chirish"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
                                   )}
                                 </td>
                               )}
@@ -1728,7 +1928,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                           <td className="py-3 px-3 text-right font-mono font-extrabold text-violet-950 text-sm whitespace-nowrap">
                             {formatMoney(stats.zakupTotalSum)}
                           </td>
-                          <td colSpan={onDeleteZakupIntake ? 3 : 2}></td>
+                          <td colSpan={onUpdateZakupIntake || onDeleteZakupIntake ? 3 : 2}></td>
                         </tr>
                       </tfoot>
                     )}
@@ -1739,6 +1939,308 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           )}
         </div>
       </div>
+
+      {/* Zakup yozuvini barcha maydonlari bilan tahrirlash modali */}
+      {editingZakup && editZakupContext && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+          onMouseDown={(e) => {
+            editZakupBackdropMouseDownRef.current = e.target === e.currentTarget;
+          }}
+          onClick={(e) => {
+            if (editZakupBackdropMouseDownRef.current && e.target === e.currentTarget) {
+              setEditingZakup(null);
+            }
+            editZakupBackdropMouseDownRef.current = false;
+          }}
+        >
+          <div
+            className="w-full max-w-lg max-h-[92vh] bg-white rounded-3xl shadow-2xl border border-violet-200 overflow-hidden flex flex-col"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-gradient-to-r from-violet-950 via-violet-900 to-indigo-950 text-white flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-bold flex items-center gap-2">
+                  <ShoppingBag className="w-4 h-4 text-violet-300 shrink-0" />
+                  <span className="truncate">Zakup kirimini tahrirlash</span>
+                </h3>
+                <p className="text-[11px] text-violet-200 truncate mt-0.5">
+                  {editingZakup.brand && editingZakup.brand !== 'Umumiy'
+                    ? `${editingZakup.brand} — `
+                    : ''}
+                  {editingZakup.productName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingZakup(null)}
+                className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer shrink-0"
+                aria-label="Yopish"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveZakupEdit} className="p-5 space-y-4 overflow-y-auto flex-1">
+              {editZakupError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{editZakupError}</span>
+                </div>
+              )}
+
+              {/* O'lchov birligi tanlash */}
+              {editZakupContext.hasPackage && (
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-700 uppercase tracking-wide mb-1.5">
+                    O&apos;lchov birligi
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditZakupUnitType('package');
+                        setEditZakupError('');
+                      }}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        editZakupContext.effectiveUnitType === 'package'
+                          ? 'bg-violet-700 text-white border-violet-700 shadow-xs'
+                          : 'bg-white text-neutral-700 border-neutral-300 hover:bg-violet-50'
+                      }`}
+                    >
+                      {editZakupContext.pkgName} ({editZakupContext.piecesPerPkg} {editZakupContext.pieceName})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditZakupUnitType('piece');
+                        setEditZakupError('');
+                      }}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        editZakupContext.effectiveUnitType === 'piece'
+                          ? 'bg-violet-700 text-white border-violet-700 shadow-xs'
+                          : 'bg-white text-neutral-700 border-neutral-300 hover:bg-violet-50'
+                      }`}
+                    >
+                      {editZakupContext.pieceName}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Miqdor va Kirim narxi */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-700 uppercase tracking-wide mb-1">
+                    Miqdor ({editZakupContext.selectedUnitLabel})
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={editZakupQtyStr}
+                    onChange={(e) => {
+                      setEditZakupQtyStr(sanitizeDecimalInputStr(e.target.value, { maxDecimals: 2 }));
+                      setEditZakupError('');
+                    }}
+                    placeholder="Masalan: 10"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-violet-300 bg-white text-sm font-mono font-bold text-neutral-900 focus:outline-none focus:ring-2 focus:ring-violet-500/25 focus:border-violet-600"
+                    autoFocus
+                  />
+                  {editZakupContext.effectiveUnitType === 'package' && editZakupContext.validQty > 0 && (
+                    <div className="text-[11px] text-violet-700 font-semibold mt-1 font-mono">
+                      = {formatNumber(editZakupContext.newTotalPieces)} {editZakupContext.pieceName}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label className="block text-[11px] font-bold text-neutral-700 uppercase tracking-wide">
+                      Kirim narxi (1 {editZakupContext.selectedUnitLabel})
+                    </label>
+                    {editZakupContext.latestPrice > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditZakupPriceStr(String(editZakupContext.latestPrice));
+                          setEditZakupError('');
+                        }}
+                        className="text-[10px] font-bold text-violet-700 hover:text-violet-900 underline cursor-pointer whitespace-nowrap"
+                      >
+                        Oxirgi: {formatMoney(editZakupContext.latestPrice)}
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={editZakupPriceStr}
+                    onChange={(e) => {
+                      setEditZakupPriceStr(sanitizeDecimalInputStr(e.target.value, { maxDecimals: 2 }));
+                      setEditZakupError('');
+                    }}
+                    placeholder={
+                      editZakupContext.latestPrice > 0
+                        ? `Oxirgi: ${editZakupContext.latestPrice}`
+                        : 'Masalan: 12.5'
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-violet-300 bg-white text-sm font-mono font-bold text-neutral-900 focus:outline-none focus:ring-2 focus:ring-violet-500/25 focus:border-violet-600"
+                  />
+                  {editZakupContext.latestPrice > 0 && (
+                    <div className="text-[10px] text-neutral-500 mt-1">
+                      Eng oxirgi kirim narxi: <span className="font-mono font-bold text-violet-800">{formatMoney(editZakupContext.latestPrice)}</span> / {editZakupContext.selectedUnitLabel}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Yetkazib beruvchi (oldingilaridan tanlash yoki yangi yozish) */}
+              <div className="relative">
+                <label className="block text-[11px] font-bold text-neutral-700 uppercase tracking-wide mb-1">
+                  Yetkazib beruvchi
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <div className="relative flex-1">
+                    <Truck className="w-4 h-4 text-violet-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={editZakupSupplier}
+                      onFocus={() => {
+                        if (existingSuppliers.length > 0) setShowEditZakupSupplierList(true);
+                      }}
+                      onChange={(e) => {
+                        setEditZakupSupplier(sanitizeTextSafe(e.target.value, 160));
+                        setEditZakupError('');
+                      }}
+                      placeholder="Yetkazib beruvchi nomi..."
+                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-violet-300 bg-white text-xs sm:text-sm font-semibold text-neutral-900 focus:outline-none focus:ring-2 focus:ring-violet-500/25 focus:border-violet-600"
+                    />
+                  </div>
+                  {existingSuppliers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowEditZakupSupplierList((prev) => !prev)}
+                      className="px-2.5 py-2.5 rounded-xl border border-violet-300 bg-violet-50 hover:bg-violet-100 text-violet-800 transition cursor-pointer shrink-0"
+                      title="Oldingi yetkazib beruvchilardan tanlash"
+                    >
+                      <ChevronDown className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                {showEditZakupSupplierList && existingSuppliers.length > 0 && (
+                  <div className="mt-1.5 max-h-36 overflow-y-auto rounded-xl border border-violet-200 bg-white shadow-lg divide-y divide-neutral-100">
+                    {existingSuppliers.map((sup) => {
+                      const isSel = sup.toLowerCase() === editZakupSupplier.trim().toLowerCase();
+                      return (
+                        <button
+                          key={sup}
+                          type="button"
+                          onClick={() => {
+                            setEditZakupSupplier(sup);
+                            setShowEditZakupSupplierList(false);
+                          }}
+                          className={`w-full px-3 py-2 text-left text-xs font-semibold flex items-center justify-between hover:bg-violet-50 transition cursor-pointer ${
+                            isSel ? 'bg-violet-50 text-violet-900' : 'text-neutral-800'
+                          }`}
+                        >
+                          <span>{sup}</span>
+                          {isSel && <Check className="w-3.5 h-3.5 text-violet-700" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Kirim sanasi va Izoh */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-700 uppercase tracking-wide mb-1">
+                    Kirim sanasi
+                  </label>
+                  <input
+                    type="date"
+                    value={editZakupDate}
+                    max={todayYmd}
+                    onChange={(e) => {
+                      setEditZakupDate(e.target.value);
+                      setEditZakupError('');
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-violet-300 bg-white text-xs sm:text-sm font-mono font-semibold text-neutral-900 focus:outline-none focus:ring-2 focus:ring-violet-500/25 focus:border-violet-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-700 uppercase tracking-wide mb-1">
+                    Izoh (ixtiyoriy)
+                  </label>
+                  <input
+                    type="text"
+                    value={editZakupNote}
+                    onChange={(e) => setEditZakupNote(sanitizeTextSafe(e.target.value, 500))}
+                    placeholder="Kirim izohi..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-xs sm:text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-violet-500/25 focus:border-violet-600"
+                  />
+                </div>
+              </div>
+
+              {/* Jonli hisob-kitob va Ombor qoldig'i o'zgarishi */}
+              <div className="rounded-2xl bg-violet-50/80 border border-violet-200 p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-neutral-600 font-medium">Jami zakup summasi:</span>
+                  <div className="font-mono font-bold text-violet-950 text-right tabular-nums">
+                    <span className="text-neutral-400 line-through mr-1.5 text-[11px]">
+                      {formatMoney(editZakupContext.oldTotalSum)}
+                    </span>
+                    <span className="text-sm">{formatMoney(editZakupContext.newTotalSum)}</span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-neutral-600 font-medium">Kirim miqdori (dona):</span>
+                  <div className="font-mono font-bold text-neutral-900 tabular-nums">
+                    <span className="text-neutral-400 line-through mr-1.5 text-[11px]">
+                      {formatNumber(editZakupContext.oldTotalPieces)}
+                    </span>
+                    <span>
+                      {formatNumber(editZakupContext.newTotalPieces)} {editZakupContext.pieceName}
+                    </span>
+                  </div>
+                </div>
+                {editZakupContext.previewWhPieces !== null && editZakupContext.currentWhPieces !== null && (
+                  <div className="pt-1.5 border-t border-violet-200/80 flex items-center justify-between gap-2">
+                    <span className="text-neutral-700 font-semibold">Ombordagi qoldiq:</span>
+                    <div className="font-mono font-extrabold text-emerald-700 tabular-nums">
+                      <span className="text-neutral-400 font-normal mr-1.5">
+                        {formatNumber(editZakupContext.currentWhPieces)} →
+                      </span>
+                      <span>
+                        {formatNumber(editZakupContext.previewWhPieces)} {editZakupContext.pieceName}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingZakup(null)}
+                  className="px-4 py-2.5 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-700 text-xs font-bold transition cursor-pointer"
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="submit"
+                  className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Saqlash</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Product Detail / Chronology Modal on row click */}
       {selectedProductForHistory && (

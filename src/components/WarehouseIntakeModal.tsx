@@ -84,6 +84,10 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
   const [isRemainingManuallyEdited, setIsRemainingManuallyEdited] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
   const [yukXatiName, setYukXatiName] = useState<string>('');
+  const [pendingEditConfirm, setPendingEditConfirm] = useState<{
+    payload: Omit<WarehouseProduct, 'id' | 'createdAt'>;
+    changes: Array<{ label: string; oldValue: string; newValue: string }>;
+  } | null>(null);
 
   // 5-BLOK: Eng kam sotilish narxi (Agentlar mijozga sotayotganda ko'rinadigan narx)
   const [minSellingPricingUnitType, setMinSellingPricingUnitType] = useState<'piece' | 'package'>('piece');
@@ -95,6 +99,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
   useEffect(() => {
     if (!isOpen) return;
     setFormError(null);
+    setPendingEditConfirm(null);
     if (editingProduct) {
       setBrand(editingProduct.brand || '');
       setName(editingProduct.name || '');
@@ -479,10 +484,99 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
     };
 
     if (editingProduct && onUpdate) {
-      onUpdate(editingProduct.id, payload);
-    } else {
-      onSave(payload);
+      const changes: Array<{ label: string; oldValue: string; newValue: string }> = [];
+      const addDiff = (label: string, oldVal: string, newVal: string) => {
+        if (oldVal !== newVal) {
+          changes.push({ label, oldValue: oldVal || '—', newValue: newVal || '—' });
+        }
+      };
+
+      const oldPieceName = editingProduct.pieceUnitName || 'dona';
+      const newPieceName = payload.pieceUnitName || 'dona';
+      const oldPkgDesc =
+        editingProduct.packageUnitName && (editingProduct.piecesPerPackage || 1) > 1
+          ? `${editingProduct.packageUnitName} (${editingProduct.piecesPerPackage} ${oldPieceName})`
+          : "Yo'q";
+      const newPkgDesc =
+        payload.packageUnitName && (payload.piecesPerPackage || 1) > 1
+          ? `${payload.packageUnitName} (${payload.piecesPerPackage} ${newPieceName})`
+          : "Yo'q";
+
+      const oldPriceUnit =
+        editingProduct.pricingUnitType === 'package' && editingProduct.packageUnitName
+          ? editingProduct.packageUnitName
+          : oldPieceName;
+      const newPriceUnit =
+        payload.pricingUnitType === 'package' && payload.packageUnitName
+          ? payload.packageUnitName
+          : newPieceName;
+
+      const oldMinUnit =
+        (editingProduct.minSellingPricingUnitType || editingProduct.pricingUnitType) === 'package' &&
+        editingProduct.packageUnitName
+          ? editingProduct.packageUnitName
+          : oldPieceName;
+      const newMinUnit =
+        (payload.minSellingPricingUnitType || payload.pricingUnitType) === 'package' &&
+        payload.packageUnitName
+          ? payload.packageUnitName
+          : newPieceName;
+
+      const oldIntakeUnit =
+        editingProduct.intakeUnitType === 'package' && editingProduct.packageUnitName
+          ? editingProduct.packageUnitName
+          : oldPieceName;
+      const newIntakeUnit =
+        payload.intakeUnitType === 'package' && payload.packageUnitName
+          ? payload.packageUnitName
+          : newPieceName;
+
+      addDiff('Brend', editingProduct.brand || '', payload.brand);
+      addDiff('Mahsulot nomi', editingProduct.name || '', payload.name);
+      addDiff('Yuk xatidagi nomi', editingProduct.yukXatiName || '', payload.yukXatiName || '');
+      addDiff('Marka 1', editingProduct.mark1 || '', payload.mark1 || '');
+      addDiff('Marka 2', editingProduct.mark2 || '', payload.mark2 || '');
+      addDiff(
+        "Qo'shimcha markalar",
+        (editingProduct.extraMarks || []).filter(Boolean).join(', '),
+        (payload.extraMarks || []).filter(Boolean).join(', ')
+      );
+      addDiff("Asosiy o'lchov birligi", editingProduct.baseUnit || '', payload.baseUnit || '');
+      addDiff('Kichik birlik nomi', oldPieceName, newPieceName);
+      addDiff(
+        '1 ta kichik birlik hajmi',
+        `${editingProduct.volumePerPiece || 1} ${editingProduct.baseUnit || ''}`.trim(),
+        `${payload.volumePerPiece} ${payload.baseUnit}`.trim()
+      );
+      addDiff("Katta o'lcham (qadoq)", oldPkgDesc, newPkgDesc);
+      addDiff(
+        'Kirim (tannarx) narxi',
+        `${editingProduct.price || 0} USD / ${oldPriceUnit}`,
+        `${payload.price} USD / ${newPriceUnit}`
+      );
+      addDiff(
+        'Eng kam sotilish narxi',
+        `${editingProduct.minSellingPrice ?? editingProduct.price ?? 0} USD / ${oldMinUnit}`,
+        `${payload.minSellingPrice} USD / ${newMinUnit}`
+      );
+      addDiff('Kirim sanasi', editingProduct.intakeDate || '', payload.intakeDate || '');
+      addDiff(
+        'Dastlabki kirim soni',
+        `${editingProduct.intakeQuantity ?? 0} ${oldIntakeUnit}`,
+        `${payload.intakeQuantity} ${newIntakeUnit}`
+      );
+      addDiff(
+        'Ombordagi joriy qoldiq',
+        `${editingProduct.totalPieces ?? 0} ${oldPieceName}`,
+        `${payload.totalPieces} ${newPieceName}`
+      );
+      addDiff('Izoh', editingProduct.notes || '', payload.notes || '');
+
+      setPendingEditConfirm({ payload, changes });
+      return;
     }
+
+    onSave(payload);
     onClose();
   };
 
@@ -1750,6 +1844,84 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Ha, o&apos;chirish</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tahrirni tasdiqlash modali (nima o'zgarayotganini ko'rsatadi) */}
+      {pendingEditConfirm && editingProduct && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[70] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-indigo-200 space-y-4 max-h-[88vh] flex flex-col">
+            <div className="flex items-start gap-3 shrink-0">
+              <div className="w-11 h-11 rounded-2xl bg-indigo-50 flex items-center justify-center border border-indigo-200 shrink-0">
+                <Edit3 className="w-5 h-5 text-indigo-700" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold font-display text-neutral-900">
+                  Aniq bu tahrirni tasdiqlaysizmi?
+                </h3>
+                <p className="text-xs text-neutral-600 mt-0.5 font-semibold">
+                  {pendingEditConfirm.payload.brand} — {pendingEditConfirm.payload.name}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+              {pendingEditConfirm.changes.length === 0 ? (
+                <div className="p-3.5 rounded-2xl bg-neutral-50 border border-neutral-200 text-xs text-neutral-600 font-medium">
+                  Hech qanday maydon qiymati o&apos;zgartirilmagan.
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-indigo-100 bg-indigo-50/40 divide-y divide-indigo-100 overflow-hidden">
+                  {pendingEditConfirm.changes.map((chg, idx) => (
+                    <div key={idx} className="p-2.5 sm:p-3 text-xs space-y-1 bg-white/80">
+                      <div className="font-bold text-neutral-700 text-[11px] uppercase tracking-wide">
+                        {chg.label}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11.5px]">
+                        <span className="px-2 py-0.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 line-through">
+                          {chg.oldValue}
+                        </span>
+                        <span className="text-neutral-400 font-bold">&rarr;</span>
+                        <span className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 font-extrabold">
+                          {chg.newValue}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-neutral-100 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPendingEditConfirm(null)}
+                className="px-4 py-2.5 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 min-h-[42px] cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const payloadToSave = pendingEditConfirm.payload;
+                  setPendingEditConfirm(null);
+                  if (onUpdate && editingProduct) {
+                    onUpdate(editingProduct.id, payloadToSave);
+                  }
+                  onClose();
+                }}
+                className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs min-h-[42px] flex items-center gap-1.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Ha, tasdiqlayman</span>
               </button>
             </div>
           </div>

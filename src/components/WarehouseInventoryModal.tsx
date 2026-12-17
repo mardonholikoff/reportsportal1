@@ -22,6 +22,7 @@ import { formatWarehouseStock, calculateProfitMargin } from '../utils/format';
 import { buildWarehouseChronologyMap, ProductChronologyResult } from '../utils/warehouseChronology';
 import { exportWarehouseInventoryToXLSX } from '../utils/excelExport';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
+import { matchesWarehouseProductSearch } from '../utils/searchMatch';
 
 interface Props {
   isOpen: boolean;
@@ -89,14 +90,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
 
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
-      const q = searchQuery.toLowerCase().trim();
-      const matchesSearch =
-        !q ||
-        p.name.toLowerCase().includes(q) ||
-        p.brand.toLowerCase().includes(q) ||
-        p.mark1.toLowerCase().includes(q) ||
-        (p.mark2 && p.mark2.toLowerCase().includes(q));
-
+      const matchesSearch = matchesWarehouseProductSearch(p, searchQuery);
       const matchesBrand = selectedBrand === 'all' || p.brand === selectedBrand;
       return matchesSearch && matchesBrand;
     });

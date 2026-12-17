@@ -186,23 +186,26 @@ const DEVICE_SESSIONS_DOC_ID = 'sync_snap_v2_device_sessions';
 const ZAKUP_INTAKES_DOC_ID = 'sync_snap_v2_zakup_intakes';
 const MONTHLY_PLAN_DOC_MONTH_KEY = '__monthly_plan_doc__';
 
-function chunkItemsBySize<T>(items: T[], maxBytes = 320_000): T[][] {
+function chunkServerItemsAsWrappedJsonStrings<T>(items: T[], maxBytes = 320_000): string[] {
   if (!items || items.length === 0) return [];
-  const chunks: T[][] = [];
-  let current: T[] = [];
-  let currentBytes = 2;
-  for (const item of items) {
-    const len = JSON.stringify(item).length + 1;
-    if (current.length > 0 && currentBytes + len > maxBytes) {
-      chunks.push(current);
-      current = [item];
-      currentBytes = 2 + len;
+  const chunks: string[] = [];
+  let parts: string[] = [];
+  let currentBytes = 11; // '{"items":[]}'
+  for (let i = 0; i < items.length; i++) {
+    const serialized = JSON.stringify(items[i]) ?? 'null';
+    const len = serialized.length + (parts.length > 0 ? 1 : 0);
+    if (parts.length > 0 && currentBytes + len > maxBytes) {
+      chunks.push(`{"items":[${parts.join(',')}]}`);
+      parts = [serialized];
+      currentBytes = 11 + serialized.length;
     } else {
-      current.push(item);
+      parts.push(serialized);
       currentBytes += len;
     }
   }
-  if (current.length > 0) chunks.push(current);
+  if (parts.length > 0) {
+    chunks.push(`{"items":[${parts.join(',')}]}`);
+  }
   return chunks;
 }
 
@@ -303,9 +306,6 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
   }
   cloudPushInFlight = true;
   try {
-    if (!serverHasPulledCloudOnce) {
-      await pullServerStateFromFirestoreCloud();
-    }
     do {
       cloudPushQueued = false;
       if (Date.now() < serverFirestoreCooldownUntil) break;
@@ -393,23 +393,23 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
         }
       }
 
-      const clientChunks = chunkItemsBySize(compactClients, 320_000);
-      const warehouseChunks = chunkItemsBySize(compactWh, 320_000);
-      const planChunks = chunkItemsBySize(compactPlans, 320_000);
-      const logChunks = chunkItemsBySize(compactLogs, 300_000);
+      const clientChunkJsons = chunkServerItemsAsWrappedJsonStrings(compactClients, 320_000);
+      const warehouseChunkJsons = chunkServerItemsAsWrappedJsonStrings(compactWh, 320_000);
+      const planChunkJsons = chunkServerItemsAsWrappedJsonStrings(compactPlans, 320_000);
+      const logChunkJsons = chunkServerItemsAsWrappedJsonStrings(compactLogs, 300_000);
 
       const chunkTasks: Array<{ docId: string; jsonStr: string; skipIfSame?: boolean }> = [];
-      for (let i = 0; i < clientChunks.length; i++) {
-        chunkTasks.push({ docId: `sync_snap_v2_clients_${i}`, jsonStr: JSON.stringify({ items: clientChunks[i] }), skipIfSame: true });
+      for (let i = 0; i < clientChunkJsons.length; i++) {
+        chunkTasks.push({ docId: `sync_snap_v2_clients_${i}`, jsonStr: clientChunkJsons[i], skipIfSame: true });
       }
-      for (let i = 0; i < warehouseChunks.length; i++) {
-        chunkTasks.push({ docId: `sync_snap_v2_warehouse_${i}`, jsonStr: JSON.stringify({ items: warehouseChunks[i] }), skipIfSame: true });
+      for (let i = 0; i < warehouseChunkJsons.length; i++) {
+        chunkTasks.push({ docId: `sync_snap_v2_warehouse_${i}`, jsonStr: warehouseChunkJsons[i], skipIfSame: true });
       }
-      for (let i = 0; i < planChunks.length; i++) {
-        chunkTasks.push({ docId: `sync_snap_v2_plans_${i}`, jsonStr: JSON.stringify({ items: planChunks[i] }), skipIfSame: true });
+      for (let i = 0; i < planChunkJsons.length; i++) {
+        chunkTasks.push({ docId: `sync_snap_v2_plans_${i}`, jsonStr: planChunkJsons[i], skipIfSame: true });
       }
-      for (let i = 0; i < logChunks.length; i++) {
-        chunkTasks.push({ docId: `sync_snap_v2_logs_${i}`, jsonStr: JSON.stringify({ items: logChunks[i] }), skipIfSame: true });
+      for (let i = 0; i < logChunkJsons.length; i++) {
+        chunkTasks.push({ docId: `sync_snap_v2_logs_${i}`, jsonStr: logChunkJsons[i], skipIfSame: true });
       }
       if ((await patchServerDocsWithConcurrency(chunkTasks, 6)) === 'quota') break;
 
@@ -441,10 +441,10 @@ async function pushServerStateToFirestoreCloud(): Promise<void> {
       }
 
       const metaPayloadObj: Record<string, any> = {
-        clientChunksCount: clientChunks.length,
-        warehouseChunksCount: warehouseChunks.length,
-        planChunksCount: planChunks.length,
-        logChunksCount: logChunks.length,
+        clientChunksCount: clientChunkJsons.length,
+        warehouseChunksCount: warehouseChunkJsons.length,
+        planChunksCount: planChunkJsons.length,
+        logChunksCount: logChunkJsons.length,
         systemLogs: compactLogs.slice(0, 80),
         monthlyPlanIds: cleanMonthlyPlans.map((m: any) => m.id),
         monthlyPlans: cleanMonthlyPlans,
@@ -681,6 +681,28 @@ async function pullServerStateFromFirestoreCloud(forceFull = false): Promise<voi
   }
 }
 
+let diskWriteInFlight = false;
+let diskWriteQueued = false;
+
+async function flushStateToDiskAsync(): Promise<void> {
+  if (diskWriteInFlight) {
+    diskWriteQueued = true;
+    return;
+  }
+  diskWriteInFlight = true;
+  try {
+    do {
+      diskWriteQueued = false;
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+      await fs.promises.writeFile(STATE_FILE, JSON.stringify(sharedState), 'utf8');
+    } while (diskWriteQueued);
+  } catch (err) {
+    console.error('Failed to write shared_state.json:', err);
+  } finally {
+    diskWriteInFlight = false;
+  }
+}
+
 function scheduleSaveState(triggerMode: boolean | 'full' | 'device_only' | 'none' = 'full'): void {
   const mode: 'full' | 'device_only' | 'none' =
     triggerMode === true
@@ -691,14 +713,7 @@ function scheduleSaveState(triggerMode: boolean | 'full' | 'device_only' | 'none
   sharedState.updatedAt = Date.now();
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try {
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-      }
-      fs.writeFileSync(STATE_FILE, JSON.stringify(sharedState), 'utf8');
-    } catch (err) {
-      console.error('Failed to write shared_state.json:', err);
-    }
+    void flushStateToDiskAsync();
     if (mode === 'full') {
       pushServerStateToFirestoreCloud();
     } else if (mode === 'device_only') {
