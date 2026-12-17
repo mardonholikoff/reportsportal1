@@ -1,6 +1,8 @@
 import ExcelJS from 'exceljs';
-import { Client, PlannedProductDeliveryItem } from '../types';
+import { Client, PlannedProductDeliveryItem, WarehouseProduct } from '../types';
 import { normalizeClientCodeKey, extractNormalizedClientCodes } from './format';
+import { ProductNameVariant, resolveRawProductNameByVariant } from './productNameVariant';
+import { storageService } from '../services/storage';
 
 const BLACK_THIN: ExcelJS.Border = { style: 'thin', color: { argb: 'FF1E293B' } };
 const BLACK_MEDIUM: ExcelJS.Border = { style: 'medium', color: { argb: 'FF0F172A' } };
@@ -149,6 +151,8 @@ export interface MonthlyProductPlanExportParams {
   decades?: MonthlyProductPlanExportDecade[];
   productColumns?: MonthlyProductPlanExportColumn[];
   clients: MonthlyProductPlanExportClientRow[];
+  nameVariant?: ProductNameVariant;
+  warehouseProducts?: WarehouseProduct[];
 }
 
 async function downloadWorkbook(workbook: ExcelJS.Workbook, fileName: string): Promise<void> {
@@ -1752,9 +1756,17 @@ export async function exportMonthlyProductPlanToExcel(
   subRow.getCell(5).value = 'Reja (USD)';
   subRow.getCell(6).value = 'Berildi (USD)';
   subRow.getCell(7).value = 'Foiz (%)';
+  const whList = params.warehouseProducts || storageService.getWarehouseProducts();
+  const variant: ProductNameVariant = params.nameVariant || 'primary';
   productCols.forEach((pc, idx) => {
     const unitTag = pc.unit ? `\n(${pc.unit})` : '';
-    subRow.getCell(staticColsCount + 1 + idx).value = `${pc.productName}${unitTag}`;
+    const displayProdName = resolveRawProductNameByVariant(
+      pc.productName,
+      variant,
+      whList,
+      pc.warehouseId
+    );
+    subRow.getCell(staticColsCount + 1 + idx).value = `${displayProdName}${unitTag}`;
   });
   subRow.height = 36;
 

@@ -1,6 +1,8 @@
 import ExcelJS from 'exceljs';
-import { WarehouseZakupIntake } from '../types';
+import { WarehouseProduct, WarehouseZakupIntake } from '../types';
 import { formatMoney, formatNumber } from './format';
+import { ProductNameVariant, resolveRawProductNameByVariant } from './productNameVariant';
+import { storageService } from '../services/storage';
 
 export type InflowExportCategory =
   | 'initial'
@@ -28,6 +30,8 @@ export interface WarehouseInflowExportItem {
   totalValue?: number;
   note?: string;
   returnSource?: 'given' | 'unlisted';
+  supplierName?: string;
+  warehouseProductId?: string;
 }
 
 export interface ExportWarehouseInflowsOptions {
@@ -42,6 +46,10 @@ export interface ExportWarehouseInflowsOptions {
   startDate?: string;
   endDate?: string;
   searchQuery?: string;
+  supplierFilter?: string;
+  productFilterLabel?: string;
+  nameVariant?: ProductNameVariant;
+  warehouseProducts?: WarehouseProduct[];
 }
 
 const getCategoryLabel = (cat: InflowExportCategory): string => {
@@ -224,7 +232,12 @@ export async function exportWarehouseInflowsToExcel(
     startDate,
     endDate,
     searchQuery,
+    supplierFilter,
+    productFilterLabel,
+    nameVariant = 'primary',
+    warehouseProducts,
   } = options;
+  const whList = warehouseProducts || storageService.getWarehouseProducts();
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'dwsystem';
@@ -250,6 +263,10 @@ export async function exportWarehouseInflowsToExcel(
   const baseMetaParts = [
     `Yuklab olingan: ${nowStr}`,
     `Sana: ${dateFilterLabel}`,
+    productFilterLabel ? `Mahsulot: ${productFilterLabel}` : '',
+    supplierFilter && supplierFilter !== 'all'
+      ? `Yetkazib beruvchi: ${supplierFilter === '__none__' ? 'Kiritilmagan' : supplierFilter}`
+      : '',
     searchQuery?.trim() ? `Qidiruv: "${searchQuery.trim()}"` : '',
   ].filter(Boolean);
 
@@ -259,7 +276,13 @@ export async function exportWarehouseInflowsToExcel(
         ? `${item.brand} — `
         : '';
     const markSuffix = item.mark ? `\nMarka: ${item.mark}` : '';
-    return `${prefix}${item.productName}${markSuffix}`;
+    const resolvedName = resolveRawProductNameByVariant(
+      item.productName,
+      nameVariant,
+      whList,
+      item.warehouseProductId
+    );
+    return `${prefix}${resolvedName}${markSuffix}`;
   };
 
   if (activeTab === 'all') {
@@ -269,7 +292,6 @@ export async function exportWarehouseInflowsToExcel(
       { key: 'category', header: 'Kirim turi', width: 24, align: 'center' },
       { key: 'product', header: 'Mahsulot nomi', width: 38, align: 'left' },
       { key: 'pieces', header: 'Miqdor (dona)', width: 16, align: 'right', numFmt: '#,##0.##' },
-      { key: 'unitDisplay', header: 'Qadoq / Birlik', width: 22, align: 'right' },
       { key: 'actor', header: 'Mijoz / Kim kiritdi', width: 26, align: 'left' },
       { key: 'note', header: 'Izoh', width: 32, align: 'left' },
     ];
@@ -290,7 +312,6 @@ export async function exportWarehouseInflowsToExcel(
         category: getCategoryLabel(item.category),
         product: buildProductLabel(item),
         pieces: Math.round((Number(item.pieces) || 0) * 100) / 100,
-        unitDisplay: item.quantityDisplay || '-',
         actor: actorLines,
         note: item.note || '-',
       };
@@ -309,7 +330,6 @@ export async function exportWarehouseInflowsToExcel(
         category: '',
         product: `JAMI (${allItems.length} ta yozuv):`,
         pieces: Math.round(totalPieces * 100) / 100,
-        unitDisplay: `${formatNumber(Math.round(totalPieces * 100) / 100)} dona`,
         actor: '',
         note: '',
       },
@@ -322,22 +342,17 @@ export async function exportWarehouseInflowsToExcel(
       { key: 'date', header: 'Kiritilgan sana', width: 15, align: 'center' },
       { key: 'product', header: 'Brend / Mahsulot nomi', width: 42, align: 'left' },
       { key: 'pieces', header: 'Dastlabki soni (dona)', width: 20, align: 'right', numFmt: '#,##0.##' },
-      { key: 'unitDisplay', header: 'Qadoq / Birlik', width: 24, align: 'right' },
       { key: 'author', header: 'Kiritdi', width: 18, align: 'center' },
     ];
 
     let totalPieces = 0;
     const rows = initialItems.map((item, idx) => {
       totalPieces += Number(item.pieces) || 0;
-      const unitStr = [item.quantityDisplay, item.secondaryDisplay]
-        .filter(Boolean)
-        .join('\n');
       return {
         idx: idx + 1,
         date: item.dateStr || '-',
         product: buildProductLabel(item),
         pieces: Math.round((Number(item.pieces) || 0) * 100) / 100,
-        unitDisplay: unitStr || '-',
         author: `@${item.author || 'admin'}`,
       };
     });
@@ -354,7 +369,6 @@ export async function exportWarehouseInflowsToExcel(
         date: '',
         product: `JAMI (${initialItems.length} ta mahsulot):`,
         pieces: Math.round(totalPieces * 100) / 100,
-        unitDisplay: `${formatNumber(Math.round(totalPieces * 100) / 100)} dona`,
         author: '',
       },
       'FF312E81',
@@ -366,7 +380,6 @@ export async function exportWarehouseInflowsToExcel(
       { key: 'date', header: 'Kirim sanasi', width: 15, align: 'center' },
       { key: 'product', header: 'Brend / Mahsulot nomi', width: 40, align: 'left' },
       { key: 'pieces', header: "Qo'shilgan soni (dona)", width: 20, align: 'right', numFmt: '#,##0.##' },
-      { key: 'unitDisplay', header: 'Qadoq / Birlik', width: 20, align: 'right' },
       { key: 'beforeAfter', header: 'Oldin → Keyin', width: 22, align: 'center' },
       { key: 'author', header: 'Kim kiritdi', width: 16, align: 'center' },
       { key: 'note', header: 'Izoh', width: 30, align: 'left' },
@@ -380,7 +393,6 @@ export async function exportWarehouseInflowsToExcel(
         date: item.dateStr || '-',
         product: buildProductLabel(item),
         pieces: Math.round((Number(item.pieces) || 0) * 100) / 100,
-        unitDisplay: item.quantityDisplay || '-',
         beforeAfter:
           item.beforePieces !== undefined && item.afterPieces !== undefined
             ? `${formatNumber(item.beforePieces)} → ${formatNumber(item.afterPieces)} dona`
@@ -402,7 +414,6 @@ export async function exportWarehouseInflowsToExcel(
         date: '',
         product: `JAMI (${restockItems.length} ta kirim):`,
         pieces: Math.round(totalPieces * 100) / 100,
-        unitDisplay: `+${formatNumber(Math.round(totalPieces * 100) / 100)} dona`,
         beforeAfter: '',
         author: '',
         note: '',
@@ -432,10 +443,16 @@ export async function exportWarehouseInflowsToExcel(
       const prefix =
         z.brand && z.brand !== 'Umumiy' ? `${z.brand} — ` : '';
       const markSuffix = z.mark1 ? `\nMarka: ${z.mark1}` : '';
+      const resolvedZakupName = resolveRawProductNameByVariant(
+        z.productName,
+        nameVariant,
+        whList,
+        z.warehouseProductId
+      );
       return {
         idx: idx + 1,
         date: z.intakeDate || '-',
-        product: `${prefix}${z.productName}${markSuffix}`,
+        product: `${prefix}${resolvedZakupName}${markSuffix}`,
         unitDisplay: `${formatNumber(z.quantity)} ${z.unitLabel || 'dona'}`,
         pieces: Math.round((Number(z.totalPieces) || 0) * 100) / 100,
         purchasePrice: Math.round((Number(z.purchasePrice) || 0) * 100) / 100,
@@ -485,7 +502,6 @@ export async function exportWarehouseInflowsToExcel(
         { key: 'product', header: 'Mahsulot nomi', width: 38, align: 'left' },
         { key: 'client', header: 'Qaytargan mijoz', width: 26, align: 'left' },
         { key: 'pieces', header: 'Qaytgan miqdor (dona)', width: 19, align: 'right', numFmt: '#,##0.##' },
-        { key: 'unitDisplay', header: 'Qadoq / Birlik', width: 20, align: 'right' },
         { key: 'value', header: 'Qiymati (USD)', width: 17, align: 'right', numFmt: '#,##0.00' },
         { key: 'author', header: 'Agent', width: 16, align: 'center' },
       ];
@@ -501,7 +517,6 @@ export async function exportWarehouseInflowsToExcel(
           product: buildProductLabel(item),
           client: item.clientName || '-',
           pieces: Math.round((Number(item.pieces) || 0) * 100) / 100,
-          unitDisplay: item.quantityDisplay || '-',
           value: Math.round((Number(item.totalValue) || 0) * 100) / 100,
           author: `@${item.author || 'agent'}`,
         };
@@ -520,7 +535,6 @@ export async function exportWarehouseInflowsToExcel(
           product: `JAMI (${items.length} ta qaytish):`,
           client: '',
           pieces: Math.round(totalPieces * 100) / 100,
-          unitDisplay: `+${formatNumber(Math.round(totalPieces * 100) / 100)} dona`,
           value: Math.round(totalVal * 100) / 100,
           author: '',
         },

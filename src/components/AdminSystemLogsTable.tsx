@@ -29,6 +29,7 @@ import {
   SystemLogMonthlyArchiveRecord,
 } from '../types';
 import { exportSystemLogsToExcel } from '../utils/exportSystemLogsExcel';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
 import { getPeriodArchives } from '../services/firebase';
 import { formatDate, getAgentDisplayName } from '../utils/format';
 import { StickyTableWrapper } from './StickyTableWrapper';
@@ -402,6 +403,8 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
 
   // Download ready 15-day Excel archive with full borders
   const handleDownloadArchiveExcel = async (archive: SystemLogPeriodArchive) => {
+    const variant = await requestExportVariant({ actionLabel: 'Tizim loglari arxivi (Excel)' });
+    if (!variant) return;
     await exportSystemLogsToExcel(
       archive.logs,
       `${archive.periodLabel} (15 kunlik arxiv - Faqat Excel faylda)`,
@@ -411,6 +414,8 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
 
   // Manual transition of a period to Excel & purge from DB
   const handleExecuteManualTransition = async (group: PeriodGroup) => {
+    const variant = await requestExportVariant({ actionLabel: 'Tizim loglarini arxivga o‘tkazish (Excel)' });
+    if (!variant) return;
     setIsProcessing(true);
     try {
       const fileName = `Tizim_Audit_15kunlik_${group.periodKey}_Arxiv.xlsx`;
@@ -455,6 +460,8 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
 
   // Regular export of currently filtered active logs
   const handleExportFiltered = async () => {
+    const variant = await requestExportVariant({ actionLabel: 'Tizim loglari (Excel)' });
+    if (!variant) return;
     const filterDesc =
       [
         selectedUser !== 'all' ? `Foydalanuvchi: ${selectedUser}` : null,

@@ -1,8 +1,15 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { ProductItem } from '../types';
+import { ProductItem, WarehouseProduct } from '../types';
 import { formatMoney, formatDate, formatNumber } from '../utils/format';
+import { storageService } from '../services/storage';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
+import {
+  ProductNameVariant,
+  resolveProductItemDisplayName,
+  resolveRawProductNameByVariant,
+} from '../utils/productNameVariant';
 import { X, Printer, FileText, Download } from 'lucide-react';
 
 function sanitizePdfText(input: string | undefined | null): string {
@@ -49,9 +56,18 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   data: NakladnoyData | null;
+  warehouseProducts?: WarehouseProduct[];
 }
 
-export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data }) => {
+export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data, warehouseProducts }) => {
+  const [activeVariant, setActiveVariant] = useState<ProductNameVariant>('primary');
+  const resolvedWarehouseProducts = useMemo(() => {
+    if (Array.isArray(warehouseProducts) && warehouseProducts.length > 0) {
+      return warehouseProducts;
+    }
+    return isOpen ? storageService.getWarehouseProducts() : [];
+  }, [warehouseProducts, isOpen]);
+
   if (!isOpen || !data) return null;
 
   const docNo = data.docNumber || `NK-${Date.now().toString().slice(-6)}`;
@@ -79,7 +95,13 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data }) => {
     0
   );
 
-  const handlePrintPdf = () => {
+  const handlePrintPdf = async () => {
+    const variant = await requestExportVariant({
+      actionLabel: 'Yuk xati (PDF / Chop etish)',
+    });
+    if (!variant) return;
+    setActiveVariant(variant);
+
     try {
       const doc = new jsPDF({
         orientation: 'portrait',
@@ -153,9 +175,15 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data }) => {
               p.discountAmount !== undefined
                 ? p.discountAmount
                 : Math.max(0, Math.round((rowBaseTotal - finalRowTotal) * 100) / 100);
+            const displayProdName = resolveProductItemDisplayName(
+              p,
+              variant,
+              resolvedWarehouseProducts,
+              false
+            );
             return [
               String(idx + 1),
-              sanitizePdfText(p.name),
+              sanitizePdfText(displayProdName),
               sanitizePdfText(p.unit),
               sanitizePdfText(formatNumber(qty)),
               sanitizePdfText(formatMoney(basePrice)),
@@ -206,14 +234,22 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data }) => {
           startY: curY,
           margin: { left: marginX, right: marginX },
           head: [['#', 'Qaytarilgan mahsulot nomi', "O'lchov", 'Miqdori', 'Birlik narxi', 'Jami summa']],
-          body: returned.map((r, idx) => [
-            String(idx + 1),
-            sanitizePdfText(r.name),
-            sanitizePdfText(r.unit),
-            sanitizePdfText(formatNumber(r.quantity)),
-            sanitizePdfText(formatMoney(r.unitPrice || 0)),
-            sanitizePdfText(formatMoney((r.quantity || 0) * (r.unitPrice || 0))),
-          ]),
+          body: returned.map((r, idx) => {
+            const displayRetName = resolveRawProductNameByVariant(
+              r.name,
+              variant,
+              resolvedWarehouseProducts,
+              r.productId
+            );
+            return [
+              String(idx + 1),
+              sanitizePdfText(displayRetName),
+              sanitizePdfText(r.unit),
+              sanitizePdfText(formatNumber(r.quantity)),
+              sanitizePdfText(formatMoney(r.unitPrice || 0)),
+              sanitizePdfText(formatMoney((r.quantity || 0) * (r.unitPrice || 0))),
+            ];
+          }),
           theme: 'grid',
           styles: {
             font: 'helvetica',
@@ -233,7 +269,7 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data }) => {
 
       doc.save(`Yuk_xati_${docNo}.pdf`);
     } catch {
-      window.print();
+      setTimeout(() => window.print(), 60);
     }
   };
 
@@ -404,7 +440,14 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data }) => {
                             <td className="border border-black p-2 text-center font-mono">
                               {idx + 1}
                             </td>
-                            <td className="border border-black p-2 font-bold">{p.name}</td>
+                            <td className="border border-black p-2 font-bold">
+                              {resolveProductItemDisplayName(
+                                p,
+                                activeVariant,
+                                resolvedWarehouseProducts,
+                                false
+                              )}
+                            </td>
                             <td className="border border-black p-2 text-center">{p.unit}</td>
                             <td className="border border-black p-2 text-right font-mono font-bold">
                               {formatNumber(qty)}
@@ -475,7 +518,14 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data }) => {
                           <td className="border border-black p-2 text-center font-mono">
                             {idx + 1}
                           </td>
-                          <td className="border border-black p-2 font-bold">{r.name}</td>
+                          <td className="border border-black p-2 font-bold">
+                            {resolveRawProductNameByVariant(
+                              r.name,
+                              activeVariant,
+                              resolvedWarehouseProducts,
+                              r.productId
+                            )}
+                          </td>
                           <td className="border border-black p-2 text-center">{r.unit}</td>
                           <td className="border border-black p-2 text-right font-mono font-bold">
                             {formatNumber(r.quantity)}

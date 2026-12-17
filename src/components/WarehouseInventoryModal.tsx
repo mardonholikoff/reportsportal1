@@ -8,13 +8,13 @@ import {
   Trash2,
   PackagePlus,
   Edit3,
-  TrendingUp,
   AlertTriangle,
   Eye,
   EyeOff,
   History,
   FileSpreadsheet,
   PackageCheck,
+  Languages,
 } from 'lucide-react';
 import { WarehouseProduct } from '../types';
 import { storageService } from '../services/storage';
@@ -22,7 +22,10 @@ import { formatWarehouseStock, calculateProfitMargin } from '../utils/format';
 import { buildWarehouseChronologyMap, ProductChronologyResult } from '../utils/warehouseChronology';
 import { exportWarehouseInventoryToXLSX } from '../utils/excelExport';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
+import { WarehouseSecondaryNamesModal } from './WarehouseSecondaryNamesModal';
+import { StickyTableWrapper } from './StickyTableWrapper';
 import { matchesWarehouseProductSearch } from '../utils/searchMatch';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
 
 interface Props {
   isOpen: boolean;
@@ -48,6 +51,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
   const [snapshotDate, setSnapshotDate] = useState<string>('');
   const [confirmDeleteProduct, setConfirmDeleteProduct] = useState<WarehouseProduct | null>(null);
   const [selectedProductForHistory, setSelectedProductForHistory] = useState<WarehouseProduct | null>(null);
+  const [isSecondaryNamesOpen, setIsSecondaryNamesOpen] = useState(false);
   const [showAllPrices, setShowAllPrices] = useState(false);
   const [revealedPriceIds, setRevealedPriceIds] = useState<Record<string, boolean>>({});
 
@@ -121,6 +125,8 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
 
   const handleExportWarehouseExcel = async () => {
     if (isExportingExcel || filteredProducts.length === 0) return;
+    const variant = await requestExportVariant({ actionLabel: "Ombor zaxirasi (Excel)" });
+    if (!variant) return;
     setIsExportingExcel(true);
     try {
       const filterParts: string[] = [];
@@ -134,6 +140,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
         includeMinSellingPrice: true,
         filterSummary: filterParts.join(', '),
         compactExport: true,
+        nameVariant: variant,
       });
     } finally {
       setIsExportingExcel(false);
@@ -168,6 +175,15 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap justify-end">
+            <button
+              type="button"
+              onClick={() => setIsSecondaryNamesOpen(true)}
+              className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition border border-white/20 cursor-pointer"
+              title="Barcha ombor mahsulotlari uchun 2-variant ikkilamchi nomlarni tahrirlash va saqlash"
+            >
+              <Languages className="w-3.5 h-3.5 text-amber-300" />
+              <span>Ikkilamchi nomlar</span>
+            </button>
             {onOpenInflowsModal && (
               <button
                 type="button"
@@ -332,324 +348,324 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Content Table / Cards */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+        {/* Content Table */}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-neutral-50/40">
           {filteredProducts.length === 0 ? (
-            <div className="text-center py-12 text-neutral-500 space-y-3">
+            <div className="text-center py-12 text-neutral-500 space-y-3 bg-white rounded-2xl border border-neutral-200">
               <Package className="w-12 h-12 text-neutral-300 mx-auto" />
               <div className="text-sm font-semibold">Mahsulot topilmadi</div>
               <p className="text-xs text-neutral-400 max-w-sm mx-auto">
-                Omborga yangi mahsulot kiritish uchun "Yangi kirim" tugmasini bosing.
+                Omborga yangi mahsulot kiritish uchun &quot;Yangi kirim&quot; tugmasini bosing.
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
-              {filteredProducts.map((p) => (
-                <div
-                  key={p.id}
-                  onClick={() => setSelectedProductForHistory(p)}
-                  className="bg-white rounded-2xl border border-neutral-200/90 p-4 shadow-2xs hover:border-rose-300 hover:shadow-xs transition cursor-pointer"
-                  title="Mahsulot sotuvlari va harakat xronologiyasini ko'rish uchun bosing"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-neutral-100">
-                    <div>
-                      <div
-                        className="flex items-center gap-2 flex-wrap cursor-pointer group"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedProductForHistory(p);
-                        }}
-                        title="Topshirish va harakat tarixini ko'rish uchun bosing"
-                      >
-                        <span className="text-xs font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200 uppercase tracking-wider">
-                          {p.brand}
-                        </span>
-                        <h4 className="text-base font-bold text-neutral-900 font-display group-hover:text-rose-700 transition flex items-center gap-1.5">
-                          <span>{p.name}</span>
-                          <History className="w-4 h-4 text-rose-600 opacity-70 group-hover:opacity-100 transition shrink-0" />
-                        </h4>
-                      </div>
-                      <div className="flex items-center gap-1.5 mt-1.5 flex-wrap text-xs text-neutral-600">
-                        <span className="font-medium bg-neutral-100 px-2 py-0.5 rounded-md text-neutral-800">
-                          Marka 1: {p.mark1}
-                        </span>
-                        {p.mark2 && (
-                          <span className="font-medium bg-neutral-100 px-2 py-0.5 rounded-md text-neutral-800">
-                            Marka 2: {p.mark2}
-                          </span>
-                        )}
-                        {p.extraMarks &&
-                          p.extraMarks.map((em, idx) => (
-                            <span
-                              key={idx}
-                              className="font-medium bg-neutral-100 px-2 py-0.5 rounded-md text-neutral-800"
-                            >
-                              {em}
-                            </span>
-                          ))}
-                      </div>
-                      {p.yukXatiName && (
-                        <div className="mt-1.5 text-[11px] text-neutral-700 bg-neutral-50 border border-neutral-200 rounded-lg px-2.5 py-1 leading-snug">
-                          <span className="font-bold text-neutral-900">Yuk xati nomi:</span>{' '}
-                          {p.yukXatiName}
+            <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
+              <StickyTableWrapper maxHeightClassName="max-h-[62vh]">
+                <table className="w-full min-w-[1080px] text-left text-xs border-collapse">
+                  <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
+                    <tr>
+                      <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">
+                        №
+                      </th>
+                      <th className="py-3 px-3 w-32 border-b-2 border-r border-black">
+                        Mahsulot brendi
+                      </th>
+                      <th className="py-3 px-3 min-w-[210px] border-b-2 border-r border-black">
+                        Nomi
+                      </th>
+                      <th className="py-3 px-3 min-w-[130px] border-b-2 border-r border-black">
+                        Marka
+                      </th>
+                      <th className="py-3 px-3 text-right min-w-[155px] border-b-2 border-r border-black">
+                        {snapshotDate ? `${snapshotDate} dagi qoldiq` : 'Hozirgi qoldiq'}
+                      </th>
+                      <th className="py-3 px-3 text-right min-w-[165px] border-b-2 border-r border-black">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <span>Sotib olish</span>
+                          <button
+                            type="button"
+                            onClick={() => setShowAllPrices((prev) => !prev)}
+                            className="p-0.5 rounded text-indigo-700 hover:bg-rose-100 transition cursor-pointer"
+                            title={showAllPrices ? 'Barcha narxlarni yashirish' : "Barcha narxlarni ko'rish"}
+                          >
+                            {showAllPrices ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
                         </div>
-                      )}
-                    </div>
+                      </th>
+                      <th className="py-3 px-3 text-right min-w-[155px] border-b-2 border-r border-black">
+                        Kirim narx
+                      </th>
+                      <th className="py-3 px-3 text-center w-[210px] border-b-2 border-r border-black">
+                        Tarix va harakat
+                      </th>
+                      <th className="py-3 px-2.5 text-center w-20 border-b-2 border-black">
+                        O&apos;chirish
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white divide-y divide-black">
+                    {filteredProducts.map((p, idx) => {
+                      const chron = chronologyMap.get(p.id);
+                      const snap = snapshotDate && chron ? chron.getStockAtDate(snapshotDate) : null;
+                      const stockInfo = snap
+                        ? { primary: snap.primaryFormatted, secondary: snap.secondaryFormatted }
+                        : chron
+                        ? chron.currentFormatted
+                        : formatWarehouseStock(p);
+                      const pieces = snap ? snap.pieces : chron ? chron.currentPieces : p.totalPieces || 0;
+                      const costPerPiece =
+                        p.pricingUnitType === 'package' && (p.piecesPerPackage || 1) > 1
+                          ? (p.price || 0) / (p.piecesPerPackage || 1)
+                          : p.price || 0;
+                      const rowStockValue = Math.round(pieces * costPerPiece * 100) / 100;
+                      const marginInfo = calculateProfitMargin(p);
+                      const isPriceVisible = showAllPrices || Boolean(revealedPriceIds[p.id]);
+                      const minSellingVal =
+                        p.minSellingPrice !== undefined ? p.minSellingPrice : p.price || 0;
 
-                    <div
-                      className="flex items-center gap-2 self-end sm:self-auto flex-wrap"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {(() => {
-                        const isPriceVisible = showAllPrices || Boolean(revealedPriceIds[p.id]);
-                        return (
-                          <>
-                            <div className="text-right mr-1">
-                              {isPriceVisible ? (
-                                p.price > 0 ? (
-                                  <div className="text-sm font-bold font-mono text-neutral-900">
-                                    {p.totalSum.toLocaleString()} USD
-                                  </div>
-                                ) : (
-                                  <div className="text-xs font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                                    Narx belgilanmagan
-                                  </div>
-                                )
-                              ) : null}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => toggleProductPriceVisibility(p.id)}
-                              className={`flex items-center gap-1 px-2.5 py-2 text-xs font-bold rounded-xl border transition cursor-pointer ${
-                                isPriceVisible
-                                  ? 'bg-neutral-800 text-white border-neutral-800'
-                                  : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200'
-                              }`}
-                              title="Kirim va eng kam sotilish narxini ko'rish / yashirish"
-                            >
-                              {isPriceVisible ? (
-                                <EyeOff className="w-3.5 h-3.5" />
-                              ) : (
-                                <Eye className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          </>
-                        );
-                      })()}
-                      <button
-                        type="button"
-                        onClick={() => setSelectedProductForHistory(p)}
-                        className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition cursor-pointer"
-                        title="Mahsulot topshirilish va harakat tarixini ko'rish"
-                      >
-                        <History className="w-3.5 h-3.5" />
-                        <span>Tarix va harakat</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onEditProduct(p)}
-                        className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition cursor-pointer"
-                        title="Mahsulotni tahrirlash"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Tahrirlash</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteProduct(p)}
-                        className="p-2 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
-                        title="Ombordan o'chirish"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
+                      return (
+                        <tr
+                          key={p.id}
+                          onClick={() => setSelectedProductForHistory(p)}
+                          className="border-b border-black even:bg-neutral-50/70 hover:bg-rose-50/50 transition cursor-pointer"
+                          title="Mahsulot sotuvlari va harakat xronologiyasini ko'rish uchun bosing"
+                        >
+                          {/* 1. Tartib raqam */}
+                          <td className="py-2.5 px-2.5 text-center font-mono text-neutral-500 border-b border-r border-black align-top">
+                            {idx + 1}
+                          </td>
 
-                  {/* Details grid with all dimensions, initial stock, date snapshot & profit margin */}
-                  {(() => {
-                    const chron = chronologyMap.get(p.id);
-                    const snap = snapshotDate && chron ? chron.getStockAtDate(snapshotDate) : null;
-                    const stockInfo = snap
-                      ? { primary: snap.primaryFormatted, secondary: snap.secondaryFormatted }
-                      : chron
-                      ? chron.currentFormatted
-                      : formatWarehouseStock(p);
-                    const marginInfo = calculateProfitMargin(p);
-                    const isPriceVisible = showAllPrices || Boolean(revealedPriceIds[p.id]);
-
-                    return (
-                      <div className="space-y-2.5 pt-3">
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                          {/* 1. Ombordagi qoldiq (Hozirgi yoki tanlangan sanadagi) */}
-                          <div className="col-span-2 sm:col-span-1">
-                            <span
-                              className={`block text-[11px] font-bold ${
-                                snapshotDate ? 'text-teal-800' : 'text-neutral-600'
-                              }`}
-                            >
-                              {snapshotDate ? `${snapshotDate} dagi qoldiq:` : 'Hozirgi qoldiq:'}
+                          {/* 2. Mahsulot brendi */}
+                          <td className="py-2.5 px-3 border-b border-r border-black align-top">
+                            <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200 uppercase tracking-wider">
+                              {p.brand || 'Umumiy'}
                             </span>
+                          </td>
+
+                          {/* 3. Mahsulot nomi */}
+                          <td className="py-2.5 px-3 border-b border-r border-black align-top">
+                            <div className="font-bold text-neutral-900 text-xs sm:text-[13px] flex items-center gap-1.5 group">
+                              <span className="group-hover:text-rose-700 transition">{p.name}</span>
+                              <History className="w-3.5 h-3.5 text-rose-600 opacity-60 shrink-0" />
+                            </div>
+                            {p.notes && (
+                              <div className="mt-0.5 text-[10.5px] text-neutral-500 italic leading-snug">
+                                Izoh: {p.notes}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* 4. Marka */}
+                          <td className="py-2.5 px-3 border-b border-r border-black align-top">
+                            <div className="flex flex-wrap gap-1 text-[11px] text-neutral-800">
+                              {p.mark1 ? (
+                                <span className="font-medium bg-neutral-100 border border-neutral-200 px-1.5 py-0.5 rounded font-mono">
+                                  {p.mark1}
+                                </span>
+                              ) : (
+                                <span className="text-neutral-400">—</span>
+                              )}
+                              {p.mark2 && (
+                                <span className="font-medium bg-neutral-100 border border-neutral-200 px-1.5 py-0.5 rounded font-mono">
+                                  {p.mark2}
+                                </span>
+                              )}
+                              {p.extraMarks &&
+                                p.extraMarks.map((em, emIdx) => (
+                                  <span
+                                    key={emIdx}
+                                    className="font-medium bg-neutral-100 border border-neutral-200 px-1.5 py-0.5 rounded font-mono"
+                                  >
+                                    {em}
+                                  </span>
+                                ))}
+                            </div>
+                          </td>
+
+                          {/* 5. Hozirgi qoldiq */}
+                          <td className="py-2.5 px-3 text-right border-b border-r border-black align-top">
                             <span
-                              className={`font-extrabold text-xs sm:text-sm font-mono block ${
+                              className={`font-extrabold text-xs sm:text-sm font-mono tabular-nums block ${
                                 snapshotDate ? 'text-teal-900' : 'text-emerald-800'
                               }`}
                             >
                               {stockInfo.primary}
                             </span>
-                            <span className="text-[10px] text-neutral-500 font-medium block">
-                              {stockInfo.secondary}
-                            </span>
-                            {snap && (
-                              <span className="text-[10px] text-teal-800 font-semibold block mt-0.5">
-                                Shu sanagacha sotilgan: {snap.soldUpToDatePieces} dona
+                            {stockInfo.secondary && (
+                              <span className="text-[10.5px] text-neutral-500 font-medium block">
+                                {stockInfo.secondary}
                               </span>
                             )}
-                          </div>
-
-                          {/* 4. Sotib olish (kirim) narxi */}
-                          <div>
-                            <div className="flex items-center gap-1">
-                              <span className="text-neutral-500 block text-[11px]">
-                                Sotib olish (kirim):
+                            {snap && (
+                              <span className="text-[10px] text-teal-800 font-semibold block mt-0.5 font-mono">
+                                Sotilgan: {snap.soldUpToDatePieces} dona
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => toggleProductPriceVisibility(p.id)}
-                                className="text-neutral-400 hover:text-neutral-800 p-0.5 rounded cursor-pointer"
-                                title="Ko'rish / Yashirish"
-                              >
-                                {isPriceVisible ? (
-                                  <EyeOff className="w-3 h-3" />
-                                ) : (
-                                  <Eye className="w-3 h-3" />
-                                )}
-                              </button>
-                            </div>
+                            )}
+                          </td>
+
+                          {/* 6. Sotib olish (birlik narxi + eng kam sotilish) */}
+                          <td
+                            className="py-2.5 px-3 text-right border-b border-r border-black align-top"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             {isPriceVisible ? (
-                              p.price > 0 ? (
-                                <div>
-                                  <span className="font-bold font-mono text-neutral-900">
-                                    {p.price.toLocaleString()} USD
+                              <div className="space-y-1">
+                                {p.price > 0 ? (
+                                  <div>
+                                    <span className="font-bold font-mono text-neutral-900 tabular-nums">
+                                      {p.price.toLocaleString()} USD
+                                    </span>
+                                    <span className="text-[10px] text-neutral-500 block">
+                                      / 1{' '}
+                                      {p.pricingUnitType === 'package' && p.packageUnitName
+                                        ? p.packageUnitName
+                                        : p.pieceUnitName || 'dona'}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="text-[10px] font-medium text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 inline-block">
+                                    Narxsiz
                                   </span>
-                                  <span className="text-[10px] text-neutral-500 block">
-                                    (1{' '}
-                                    {p.pricingUnitType === 'package' && p.packageUnitName
-                                      ? p.packageUnitName
-                                      : p.pieceUnitName || 'dona'}
-                                    )
+                                )}
+                                <div className="pt-0.5 border-t border-neutral-200/70 text-[10.5px]">
+                                  <span className="text-indigo-700 font-semibold">Min sotilish: </span>
+                                  <span className="font-bold font-mono text-indigo-900 tabular-nums">
+                                    {minSellingVal.toLocaleString()} USD
                                   </span>
+                                  {marginInfo.hasCost && (
+                                    <span
+                                      className={`ml-1 inline-flex items-center px-1 py-0.2 rounded font-mono font-bold text-[9.5px] border ${
+                                        marginInfo.marginPercent >= 0
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          : 'bg-rose-50 text-rose-800 border-rose-200'
+                                      }`}
+                                    >
+                                      {marginInfo.marginPercent >= 0 ? '+' : ''}
+                                      {marginInfo.marginPercent.toFixed(1)}%
+                                    </span>
+                                  )}
                                 </div>
-                              ) : (
-                                <span className="text-[10px] font-medium text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 inline-block">
-                                  Narxsiz (o'tkazilgan)
-                                </span>
-                              )
+                              </div>
                             ) : (
                               <button
                                 type="button"
                                 onClick={() => toggleProductPriceVisibility(p.id)}
-                                className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-700 font-semibold text-[11px] border border-neutral-200 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-700 font-semibold text-[11px] border border-neutral-200 cursor-pointer"
                               >
                                 <Eye className="w-3 h-3 text-neutral-600" />
-                                <span>Ko'rish</span>
-                              </button>
-                            )}
-                          </div>
-
-                          {/* 5. Eng kam sotilish narxi */}
-                          <div>
-                            <div className="flex items-center gap-1">
-                              <span className="text-indigo-700 font-semibold block text-[11px]">
-                                Eng kam sotilish:
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => toggleProductPriceVisibility(p.id)}
-                                className="text-indigo-400 hover:text-indigo-800 p-0.5 rounded cursor-pointer"
-                                title="Ko'rish / Yashirish"
-                              >
-                                {isPriceVisible ? (
-                                  <EyeOff className="w-3 h-3" />
-                                ) : (
-                                  <Eye className="w-3 h-3" />
-                                )}
-                              </button>
-                            </div>
-                            {isPriceVisible ? (
-                              <>
-                                <span className="font-bold font-mono text-indigo-900">
-                                  {(p.minSellingPrice !== undefined
-                                    ? p.minSellingPrice
-                                    : p.price || 0
-                                  ).toLocaleString()}{' '}
-                                  USD
-                                </span>
-                                <span className="text-[10px] text-neutral-500 block">
-                                  (1{' '}
-                                  {(p.minSellingPricingUnitType || p.pricingUnitType) === 'package' &&
-                                  p.packageUnitName
-                                    ? p.packageUnitName
-                                    : p.pieceUnitName || 'dona'}
-                                  )
-                                </span>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => toggleProductPriceVisibility(p.id)}
-                                className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-semibold text-[11px] border border-indigo-200 cursor-pointer"
-                              >
-                                <Eye className="w-3 h-3 text-indigo-700" />
                                 <span>Ko&apos;rish</span>
                               </button>
                             )}
-                          </div>
+                          </td>
 
-                          {/* 6. Foyda marjasi */}
-                          <div>
-                            <span className="text-neutral-500 block text-[11px]">Foyda marjasi:</span>
+                          {/* 7. Kirim narx (jami kirim va qoldiq qiymati) */}
+                          <td
+                            className="py-2.5 px-3 text-right border-b border-r border-black align-top"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             {isPriceVisible ? (
-                              marginInfo.hasCost ? (
-                                <div className="mt-0.5">
-                                  <span
-                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono font-bold text-[10.5px] border ${
-                                      marginInfo.marginPercent >= 0
-                                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                                        : 'bg-rose-100 text-rose-800 border-rose-300'
-                                    }`}
-                                  >
-                                    <TrendingUp className="w-3 h-3" />
-                                    <span>
-                                      {marginInfo.marginPercent >= 0 ? `+` : ``}
-                                      {marginInfo.marginPercent.toFixed(1)}%
-                                    </span>
-                                  </span>
-                                  <span className="text-[10px] font-mono text-emerald-800 block mt-0.5">
-                                    {marginInfo.profitPerPiece >= 0 ? `+` : ``}
-                                    {marginInfo.profitPerPiece.toFixed(2)} USD/dona
-                                  </span>
+                              p.price > 0 ? (
+                                <div className="space-y-0.5">
+                                  <div className="font-extrabold font-mono text-neutral-900 tabular-nums">
+                                    {p.totalSum.toLocaleString()} USD
+                                  </div>
+                                  <div className="text-[10px] text-emerald-700 font-mono font-semibold">
+                                    Qoldiq: {rowStockValue.toLocaleString()} USD
+                                  </div>
                                 </div>
                               ) : (
-                                <span className="text-[10.5px] text-neutral-400 italic">
-                                  Tannarxsiz
+                                <span className="text-[10.5px] text-amber-800 font-medium">
+                                  Narx belgilanmagan
                                 </span>
                               )
                             ) : (
-                              <span className="text-[11px] text-neutral-400 font-mono">•••</span>
+                              <span className="text-xs text-neutral-400 font-mono">•••</span>
                             )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })()}
+                          </td>
 
-                  {p.notes && (
-                    <div className="mt-2.5 pt-2 border-t border-neutral-100 text-[11px] text-neutral-500 italic">
-                      Izoh: {p.notes}
-                    </div>
-                  )}
-                </div>
-              ))}
+                          {/* 8. Tarix va harakat */}
+                          <td
+                            className="py-2.5 px-2.5 text-center border-b border-r border-black align-top"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="flex items-center justify-center gap-1 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => toggleProductPriceVisibility(p.id)}
+                                className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                                  isPriceVisible
+                                    ? 'bg-neutral-800 text-white border-neutral-800'
+                                    : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200'
+                                }`}
+                                title="Narxni ko'rish / yashirish"
+                              >
+                                {isPriceVisible ? (
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Eye className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedProductForHistory(p)}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition cursor-pointer"
+                                title="Mahsulot topshirilish va harakat tarixini ko'rish"
+                              >
+                                <History className="w-3.5 h-3.5" />
+                                <span>Tarix</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onEditProduct(p)}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition cursor-pointer"
+                                title="Mahsulotni tahrirlash"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>Tahrir</span>
+                              </button>
+                            </div>
+                          </td>
+
+                          {/* 9. O'chirish */}
+                          <td
+                            className="py-2.5 px-2.5 text-center border-b border-black align-top"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteProduct(p)}
+                              className="p-1.5 text-neutral-500 hover:text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200 rounded-lg transition cursor-pointer"
+                              title="Ombordan o'chirish"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot className="bg-neutral-100 border-t-2 border-black font-bold text-xs">
+                    <tr>
+                      <td
+                        colSpan={4}
+                        className="py-2.5 px-3 text-right text-neutral-800 uppercase border-r border-black"
+                      >
+                        JAMI ({filteredProducts.length} xil mahsulot):
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-extrabold text-emerald-900 border-r border-black whitespace-nowrap">
+                        {totalInventoryPieces.toLocaleString()} dona
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-neutral-500 border-r border-black">
+                        —
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-extrabold text-neutral-900 border-r border-black whitespace-nowrap">
+                        {showAllPrices ? `${totalInventorySum.toLocaleString()} USD` : '•••'}
+                      </td>
+                      <td colSpan={2} className="py-2.5 px-3"></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </StickyTableWrapper>
             </div>
           )}
         </div>
@@ -743,6 +759,13 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
           onClose={() => setSelectedProductForHistory(null)}
           product={selectedProductForHistory}
           userRole="admin"
+        />
+
+        {/* Ikkilamchi nomlar modali */}
+        <WarehouseSecondaryNamesModal
+          isOpen={isSecondaryNamesOpen}
+          onClose={() => setIsSecondaryNamesOpen(false)}
+          products={products}
         />
       </div>
     </div>

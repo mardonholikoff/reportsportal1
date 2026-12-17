@@ -180,7 +180,7 @@ export function matchesWarehouseProductSearch(
       product.mark1,
       product.mark2,
       ...(product.extraMarks || []),
-      product.yukXatiName,
+      product.secondaryName,
       product.packageUnitName,
       product.pieceUnitName,
       product.baseUnit,

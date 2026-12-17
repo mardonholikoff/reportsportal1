@@ -2,13 +2,20 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { Client, DailyPlanItem } from '../types';
+import { Client, DailyPlanItem, WarehouseProduct } from '../types';
 import {
   formatDateDMY,
   formatMoney,
   getAgentDisplayName,
   getClientLogNetDelta,
 } from '../utils/format';
+import { storageService } from '../services/storage';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
+import {
+  ProductNameVariant,
+  resolveProductItemDisplayName,
+  resolveRawProductNameByVariant,
+} from '../utils/productNameVariant';
 import {
   buildClientLastOperationsMap,
   ClientLastOperationsInfo,
@@ -37,6 +44,7 @@ interface RejaPrintModalProps {
   plans: DailyPlanItem[];
   clients: Client[];
   allSystemPlans: DailyPlanItem[];
+  warehouseProducts?: WarehouseProduct[];
 }
 
 type ExportScopeType = 'current' | 'all' | 'open' | 'closed' | 'done';
@@ -80,7 +88,11 @@ function sanitizePdfText(input: string | undefined | null): string {
     .replace(/[^\n\x20-\x7E\xA0-\xFF]/g, ' ');
 }
 
-function buildExecutedActionSummary(item: DailyPlanItem): string {
+function buildExecutedActionSummary(
+  item: DailyPlanItem,
+  nameVariant: ProductNameVariant = 'primary',
+  warehouseProducts?: WarehouseProduct[]
+): string {
   const lines: string[] = [];
   if (item.actionDone) {
     lines.push(`Bajarilgan: ${formatPlannedActionLabel(item.actionDone)}`);
@@ -196,7 +208,8 @@ function buildExecutedActionSummary(item: DailyPlanItem): string {
       lines.push(`${prefix}${frontModeTag} berilgan mahsulotlar:`);
       act.productsDelivered.forEach((p, pIdx) => {
         const lineSum = p.totalPrice || p.quantity * p.unitPrice;
-        lines.push(`${pIdx + 1}. ${p.name} — ${p.quantity} ${p.unit} (${formatMoney(lineSum)})`);
+        const pName = resolveProductItemDisplayName(p, nameVariant, warehouseProducts, false);
+        lines.push(`${pIdx + 1}. ${pName} — ${p.quantity} ${p.unit} (${formatMoney(lineSum)})`);
       });
 
       if (paidAmt > 0) {
@@ -244,7 +257,15 @@ function buildExecutedActionSummary(item: DailyPlanItem): string {
 
     if (act.productsReturned && act.productsReturned.length > 0) {
       const rList = act.productsReturned
-        .map((r, rIdx) => `${rIdx + 1}. ${r.name} — ${r.quantity} ${r.unit}`)
+        .map((r, rIdx) => {
+          const rName = resolveRawProductNameByVariant(
+            r.name,
+            nameVariant,
+            warehouseProducts,
+            (r as any).warehouseId || r.productId
+          );
+          return `${rIdx + 1}. ${rName} — ${r.quantity} ${r.unit}`;
+        })
         .join(', ');
       lines.push(`${prefix}Qaytarildi: ${rList}`);
     }
@@ -366,12 +387,21 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
   plans,
   clients,
   allSystemPlans,
+  warehouseProducts,
 }) => {
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
   const [isGeneratingExcel, setIsGeneratingExcel] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [scope, setScope] = useState<ExportScopeType>('current');
+  const [activeVariant, setActiveVariant] = useState<ProductNameVariant>('primary');
+
+  const resolvedWarehouseProducts = useMemo(() => {
+    if (Array.isArray(warehouseProducts) && warehouseProducts.length > 0) {
+      return warehouseProducts;
+    }
+    return isOpen ? storageService.getWarehouseProducts() : [];
+  }, [warehouseProducts, isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -444,7 +474,7 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
     setTimeout(() => setStatusMessage(null), 4000);
   };
 
-  const buildRowsData = () => {
+  const buildRowsData = (nameVariant: ProductNameVariant = activeVariant) => {
     return effectivePlans.map((item, index) => {
       const plannedLabel = formatPlannedActionLabel(item.plannedAction || item.actionDone);
       const clientObj = clientsById.get(item.clientId);
@@ -510,7 +540,7 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
         item.plannedAmount && item.plannedAmount > 0
           ? `Undirish: ${formatMoney(item.plannedAmount)}`
           : '',
-        buildExecutedActionSummary(item),
+        buildExecutedActionSummary(item, nameVariant, resolvedWarehouseProducts),
       ]
         .filter(Boolean)
         .join('\n');
@@ -540,6 +570,9 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
   const handleDownloadExcel = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    const variant = await requestExportVariant({ actionLabel: 'Reja va amallar (Excel)' });
+    if (!variant) return;
+    setActiveVariant(variant);
     setIsGeneratingExcel(true);
     try {
       await exportPlansDetailedToExcel(
@@ -548,7 +581,9 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
         allSystemPlans,
         title,
         subtitle,
-        'Reja_va_Amallar_Batafsil'
+        'Reja_va_Amallar_Batafsil',
+        variant,
+        resolvedWarehouseProducts
       );
       showTempMessage('Batafsil Excel (.xlsx) fayl yuklab olindi!');
     } catch (err) {
@@ -559,7 +594,9 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
   };
 
   // Generates a super-crisp 3x Retina PNG Canvas of the entire plan table
-  const generateHighResImageCanvas = (): HTMLCanvasElement => {
+  const generateHighResImageCanvas = (
+    nameVariant: ProductNameVariant = activeVariant
+  ): HTMLCanvasElement => {
     const scale = 3;
     const logicalWidth = 1520;
     const padX = 24;
@@ -583,7 +620,7 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
       'Holati / Sabab / Izoh',
     ];
 
-    const rawRows = buildRowsData();
+    const rawRows = buildRowsData(nameVariant);
 
     const measureCanvas = document.createElement('canvas');
     const mCtx = measureCanvas.getContext('2d')!;
@@ -732,12 +769,15 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
     return canvas;
   };
 
-  const handleDownloadImage = (e: React.MouseEvent) => {
+  const handleDownloadImage = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    const variant = await requestExportVariant({ actionLabel: 'Reja va amallar (PNG rasm)' });
+    if (!variant) return;
+    setActiveVariant(variant);
     setIsGeneratingImage(true);
     try {
-      const canvas = generateHighResImageCanvas();
+      const canvas = generateHighResImageCanvas(variant);
       canvas.toBlob(
         (blob) => {
           setIsGeneratingImage(false);
@@ -762,73 +802,97 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
     }
   };
 
-  const handleShareImage = (e: React.MouseEvent) => {
+  const canvasToBlobAsync = (canvas: HTMLCanvasElement): Promise<Blob | null> =>
+    new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), 'image/png', 1.0);
+    });
+
+  const handleShareImage = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsGeneratingImage(true);
     try {
-      const canvas = generateHighResImageCanvas();
-      canvas.toBlob(
-        async (blob) => {
-          setIsGeneratingImage(false);
-          if (!blob) return;
-          const fileDate = new Date().toISOString().slice(0, 10);
-          const fileName = `Rejadagi_mijozlar_${fileDate}.png`;
-          const file = new File([blob], fileName, { type: 'image/png' });
+      const [blobPrimary, blobSecondary] = await Promise.all([
+        canvasToBlobAsync(generateHighResImageCanvas('primary')),
+        canvasToBlobAsync(generateHighResImageCanvas('secondary')),
+      ]);
+      setIsGeneratingImage(false);
 
+      const fileDate = new Date().toISOString().slice(0, 10);
+      const fileName = `Rejadagi_mijozlar_${fileDate}.png`;
+
+      let shareOutcome: Promise<'shared' | 'aborted' | 'fallback'> | null = null;
+      let chosenBlob: Blob | null = null;
+
+      const picked = await requestExportVariant({
+        actionLabel: 'Reja va amallar (Rasm ulashish)',
+        onSelectImmediate: (variant) => {
+          setActiveVariant(variant);
+          chosenBlob = variant === 'primary' ? blobPrimary : blobSecondary;
+          if (!chosenBlob) return;
+          const file = new File([chosenBlob], fileName, { type: 'image/png' });
           if (
             typeof navigator !== 'undefined' &&
             navigator.share &&
             (!navigator.canShare || navigator.canShare({ files: [file] }))
           ) {
-            try {
-              await navigator.share({
+            shareOutcome = navigator
+              .share({
                 title: `${title} (${fileDate})`,
                 text: `${title} — Jami: ${effectivePlans.length} ta mijoz`,
                 files: [file],
-              });
-              showTempMessage('Rasm ulashildi!');
-              return;
-            } catch (shareErr: any) {
-              if (shareErr && shareErr.name === 'AbortError') {
-                return;
-              }
-            }
+              })
+              .then(() => 'shared' as const)
+              .catch((shareErr: any) =>
+                shareErr && shareErr.name === 'AbortError'
+                  ? ('aborted' as const)
+                  : ('fallback' as const)
+              );
           }
-
-          let copiedToClipboard = false;
-          if (
-            typeof navigator !== 'undefined' &&
-            navigator.clipboard &&
-            typeof ClipboardItem !== 'undefined'
-          ) {
-            try {
-              await navigator.clipboard.write([
-                new ClipboardItem({ 'image/png': blob }),
-              ]);
-              copiedToClipboard = true;
-            } catch {
-              // ignore
-            }
-          }
-
-          const url = URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = fileName;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          URL.revokeObjectURL(url);
-
-          showTempMessage(
-            copiedToClipboard
-              ? 'Rasm nusxalandi (Ctrl+V orqali Telegramga yuborishingiz mumkin) va yuklab olindi!'
-              : 'Tiniq PNG rasm yuklab olindi!'
-          );
         },
-        'image/png',
-        1.0
+      });
+      if (!picked || !chosenBlob) return;
+
+      if (shareOutcome) {
+        const res = await shareOutcome;
+        if (res === 'shared') {
+          showTempMessage('Rasm ulashildi!');
+          return;
+        }
+        if (res === 'aborted') {
+          return;
+        }
+      }
+
+      let copiedToClipboard = false;
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof ClipboardItem !== 'undefined'
+      ) {
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({ 'image/png': chosenBlob }),
+          ]);
+          copiedToClipboard = true;
+        } catch {
+          // ignore
+        }
+      }
+
+      const url = URL.createObjectURL(chosenBlob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      showTempMessage(
+        copiedToClipboard
+          ? 'Rasm nusxalandi (Ctrl+V orqali Telegramga yuborishingiz mumkin) va yuklab olindi!'
+          : 'Tiniq PNG rasm yuklab olindi!'
       );
     } catch (err) {
       console.error('Image share error:', err);
@@ -836,9 +900,12 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
     }
   };
 
-  const handleDownloadAndPrintPdf = (e: React.MouseEvent) => {
+  const handleDownloadAndPrintPdf = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    const variant = await requestExportVariant({ actionLabel: 'Reja va amallar (PDF / Print)' });
+    if (!variant) return;
+    setActiveVariant(variant);
     setIsGeneratingPdf(true);
 
     try {
@@ -872,7 +939,7 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
       const totalStr = `Reja: ${sanitizePdfText(formatMoney(totalPlannedAmount))} | To'lov: ${sanitizePdfText(formatMoney(totalExecutedPayments))} | Mahsulot: ${sanitizePdfText(formatMoney(totalExecutedProducts))}`;
       doc.text(totalStr, pageWidth - marginX - 4, 18, { align: 'right' });
 
-      const tableRows = buildRowsData().map((row) =>
+      const tableRows = buildRowsData(variant).map((row) =>
         row.map((cell) => sanitizePdfText(cell))
       );
 
@@ -1020,7 +1087,11 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
               (item.actionsHistory && item.actionsHistory.length > 0
                 ? item.actionsHistory[0].author
                 : undefined);
-            const executedSummary = buildExecutedActionSummary(item);
+            const executedSummary = buildExecutedActionSummary(
+              item,
+              activeVariant,
+              resolvedWarehouseProducts
+            );
 
             return (
               <tr key={item.id} className="break-inside-avoid">

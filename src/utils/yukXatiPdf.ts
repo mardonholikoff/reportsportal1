@@ -9,10 +9,10 @@ import {
 import { formatDateDMY, formatMoney, formatNumber } from './format';
 import {
   resolveProductStandardDisplayName,
-  resolveProductYukXatiDisplayName,
+  resolveProductSecondaryDisplayName,
 } from './yukXatiCatalog';
 
-export type YukXatiVariant = 'standard' | 'complex';
+export type YukXatiVariant = 'standard' | 'secondary';
 
 export interface YukXatiProductRow {
   index: number;
@@ -61,8 +61,8 @@ export interface GeneratedYukXatiAssets {
 }
 
 export interface DualYukXatiAssets {
-  variant1: GeneratedYukXatiAssets; // PNG1 / PDF1 — oddiy ombor nomi bilan
-  variant2: GeneratedYukXatiAssets; // PNG2 / PDF2 — mukammal qiyin uzun nom bilan
+  variant1: GeneratedYukXatiAssets; // 1-variant — ombordagi asosiy mahsulot nomi bilan
+  variant2: GeneratedYukXatiAssets; // 2-variant — admin kiritgan ikkilamchi nom bilan
 }
 
 function round2(n: number): number {
@@ -216,12 +216,12 @@ export function extractYukXatiData(
     totalDiscountedPrice = round2(totalDiscountedPrice + discountedTotal);
 
     const standardName = resolveProductStandardDisplayName(p, warehouseProducts);
-    const yukXatiDisplayName = resolveProductYukXatiDisplayName(p, warehouseProducts);
+    const secondaryDisplayName = resolveProductSecondaryDisplayName(p, warehouseProducts);
 
     return {
       index: idx + 1,
       standardName,
-      name: yukXatiDisplayName,
+      name: secondaryDisplayName,
       quantity: qty,
       unit,
       qtyDisplay: `${formatNumber(qty)} ${unit}`,
@@ -276,7 +276,7 @@ export function getYukXatiDebtText(data: YukXatiData): string {
 
 export function buildYukXatiSummaryText(
   data: YukXatiData,
-  variant: YukXatiVariant = 'complex'
+  variant: YukXatiVariant = 'standard'
 ): string {
   const debtLabelText = getYukXatiDebtText(data);
   const hasDiscount = data.totalDiscountAmount > 0;
@@ -748,7 +748,7 @@ export async function generateAllYukXatiAssets(
 ): Promise<DualYukXatiAssets> {
   const [variant1, variant2] = await Promise.all([
     generateYukXatiVariantAssets(data, 'standard'),
-    generateYukXatiVariantAssets(data, 'complex'),
+    generateYukXatiVariantAssets(data, 'secondary'),
   ]);
   return { variant1, variant2 };
 }

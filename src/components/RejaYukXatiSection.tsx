@@ -21,6 +21,7 @@ import {
   getYukXatiDebtText,
   shareYukXatiFile,
 } from '../utils/yukXatiPdf';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
 
 interface Props {
   plans: DailyPlanItem[];
@@ -55,7 +56,7 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
 
   const [selectedDate, setSelectedDate] = useState<string>(todayYmd);
   const [activeYukXati, setActiveYukXati] = useState<YukXatiData | null>(null);
-  const [activeVariant, setActiveVariant] = useState<YukXatiVariant>('complex');
+  const [activeVariant, setActiveVariant] = useState<YukXatiVariant>('standard');
   const [dualAssets, setDualAssets] = useState<DualYukXatiAssets | null>(null);
   const [isGeneratingAssets, setIsGeneratingAssets] = useState<boolean>(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
@@ -183,112 +184,46 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
     URL.revokeObjectURL(url);
   };
 
-  const handleShareVariant = async (variant: YukXatiVariant, format: 'png' | 'pdf') => {
+  const handleShareRequested = async (format: 'png' | 'pdf') => {
     if (!activeYukXati) return;
-    const assets = await ensureDualAssets(activeYukXati);
-    const selected = variant === 'standard' ? assets.variant1 : assets.variant2;
-    const targetFile = format === 'png' ? selected.pngFile : selected.file;
-    const res = await shareYukXatiFile(targetFile);
-    if (res.message) {
-      setShareFeedback(res.message);
+    const assets = dualAssets ?? (await ensureDualAssets(activeYukXati));
+    const shareHolder: { promise: Promise<{ status: string; message: string }> | null } = {
+      promise: null,
+    };
+    const picked = await requestExportVariant({
+      actionLabel: format === 'png' ? 'Yuk xati (PNG ulashish)' : 'Yuk xati (PDF ulashish)',
+      onSelectImmediate: (variant) => {
+        const yxVar: YukXatiVariant = variant === 'primary' ? 'standard' : 'secondary';
+        setActiveVariant(yxVar);
+        const selected = yxVar === 'standard' ? assets.variant1 : assets.variant2;
+        const targetFile = format === 'png' ? selected.pngFile : selected.file;
+        shareHolder.promise = shareYukXatiFile(targetFile);
+      },
+    });
+    if (!picked) return;
+    if (shareHolder.promise) {
+      const res = await shareHolder.promise;
+      if (res.message) {
+        setShareFeedback(res.message);
+      }
     }
   };
 
-  const handleDownloadActive = async (format: 'png' | 'pdf') => {
+  const handleDownloadRequested = async (format: 'png' | 'pdf') => {
     if (!activeYukXati) return;
+    const picked = await requestExportVariant({
+      actionLabel: format === 'png' ? 'Yuk xati (PNG yuklab olish)' : 'Yuk xati (PDF yuklab olish)',
+    });
+    if (!picked) return;
+    const yxVar: YukXatiVariant = picked === 'primary' ? 'standard' : 'secondary';
+    setActiveVariant(yxVar);
     const assets = await ensureDualAssets(activeYukXati);
-    const selected = activeVariant === 'standard' ? assets.variant1 : assets.variant2;
+    const selected = yxVar === 'standard' ? assets.variant1 : assets.variant2;
     triggerFileDownload(format === 'png' ? selected.pngFile : selected.file);
   };
 
-  const handlePrintPdf = () => {
-    if (!activeYukXati) return;
-    const printableEl = document.getElementById('yuk-xati-printable-area');
-    if (!printableEl) return;
-
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    document.body.appendChild(iframe);
-
-    const doc = iframe.contentWindow?.document;
-    if (!doc) {
-      document.body.removeChild(iframe);
-      return;
-    }
-
-    doc.open();
-    doc.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="utf-8" />
-          <title>Yuk xati № ${escapeHtml(activeYukXati.docNumber)} — ${escapeHtml(
-            activeYukXati.clientName
-          )}</title>
-          <style>
-            @page { size: A4 portrait; margin: 0; }
-            html, body {
-              margin: 0;
-              padding: 0;
-              background: #fff;
-              color: #000;
-              -webkit-print-color-adjust: exact;
-              print-color-adjust: exact;
-            }
-            body {
-              font-family: Arial, "Segoe UI", Roboto, sans-serif;
-              padding: 14mm;
-              box-sizing: border-box;
-            }
-            .yx-title { font-size: 20px; font-weight: 800; margin-bottom: 10px; }
-            .yx-meta { border: 1.5px solid #000; background: #f8fafc; padding: 10px 12px; font-size: 13px; font-weight: 700; margin-bottom: 16px; }
-            .yx-sec-title { font-size: 13px; font-weight: 700; margin: 12px 0 6px; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
-            thead { display: table-header-group; }
-            tr { break-inside: avoid; }
-            th, td { border: 1px solid #000; padding: 6px 8px; }
-            th { background: #1e293b; color: #fff; font-weight: 700; }
-            tfoot td { background: #e2e8f0; font-weight: 800; }
-            .yx-center { text-align: center; }
-            .yx-right { text-align: right; }
-            .yx-debt { border: 2px solid #000; padding: 10px 14px; font-size: 14px; font-weight: 800; margin-top: 8px; background: #fff1f2; }
-          </style>
-        </head>
-        <body>
-          ${printableEl.dataset.printHtml || ''}
-        </body>
-      </html>
-    `);
-    doc.close();
-
-    iframe.contentWindow?.focus();
-    setTimeout(() => {
-      iframe.contentWindow?.print();
-      setTimeout(() => {
-        if (document.body.contains(iframe)) {
-          document.body.removeChild(iframe);
-        }
-      }, 800);
-    }, 150);
-  };
-
-  const escapeHtml = (str: string) =>
-    str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-
-  const printHtmlPayload = useMemo(() => {
-    if (!activeYukXati) return '';
-    const d = activeYukXati;
+  const buildPrintHtmlForVariant = (d: YukXatiData, variant: YukXatiVariant): string => {
     const hasDiscount = d.totalDiscountAmount > 0;
-
     const prodRowsHtml =
       d.products.length > 0
         ? d.products
@@ -296,7 +231,7 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
               (p) => `
           <tr>
             <td class="yx-center">${p.index}</td>
-            <td>${escapeHtml(activeVariant === 'standard' ? p.standardName : p.name)}</td>
+            <td>${escapeHtml(variant === 'standard' ? p.standardName : p.name)}</td>
             <td class="yx-center">${escapeHtml(p.qtyDisplay)}</td>
             <td class="yx-right">${escapeHtml(formatMoney(p.unitPrice))}</td>
             <td class="yx-right"><strong>${escapeHtml(formatMoney(p.baseTotal))}</strong></td>
@@ -406,6 +341,97 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
       </table>
       <div class="yx-debt">${escapeHtml(debtText)}</div>
     `;
+  };
+
+  const handlePrintPdf = async () => {
+    if (!activeYukXati) return;
+    const picked = await requestExportVariant({ actionLabel: 'Yuk xati (Chop etish)' });
+    if (!picked) return;
+    const yxVar: YukXatiVariant = picked === 'primary' ? 'standard' : 'secondary';
+    setActiveVariant(yxVar);
+    const htmlContent = buildPrintHtmlForVariant(activeYukXati, yxVar);
+
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow?.document;
+    if (!doc) {
+      document.body.removeChild(iframe);
+      return;
+    }
+
+    doc.open();
+    doc.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <title>Yuk xati № ${escapeHtml(activeYukXati.docNumber)} — ${escapeHtml(
+            activeYukXati.clientName
+          )}</title>
+          <style>
+            @page { size: A4 portrait; margin: 0; }
+            html, body {
+              margin: 0;
+              padding: 0;
+              background: #fff;
+              color: #000;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
+            }
+            body {
+              font-family: Arial, "Segoe UI", Roboto, sans-serif;
+              padding: 14mm;
+              box-sizing: border-box;
+            }
+            .yx-title { font-size: 20px; font-weight: 800; margin-bottom: 10px; }
+            .yx-meta { border: 1.5px solid #000; background: #f8fafc; padding: 10px 12px; font-size: 13px; font-weight: 700; margin-bottom: 16px; }
+            .yx-sec-title { font-size: 13px; font-weight: 700; margin: 12px 0 6px; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
+            thead { display: table-header-group; }
+            tr { break-inside: avoid; }
+            th, td { border: 1px solid #000; padding: 6px 8px; }
+            th { background: #1e293b; color: #fff; font-weight: 700; }
+            tfoot td { background: #e2e8f0; font-weight: 800; }
+            .yx-center { text-align: center; }
+            .yx-right { text-align: right; }
+            .yx-debt { border: 2px solid #000; padding: 10px 14px; font-size: 14px; font-weight: 800; margin-top: 8px; background: #fff1f2; }
+          </style>
+        </head>
+        <body>
+          ${htmlContent}
+        </body>
+      </html>
+    `);
+    doc.close();
+
+    iframe.contentWindow?.focus();
+    setTimeout(() => {
+      iframe.contentWindow?.print();
+      setTimeout(() => {
+        if (document.body.contains(iframe)) {
+          document.body.removeChild(iframe);
+        }
+      }, 800);
+    }, 150);
+  };
+
+  const escapeHtml = (str: string) =>
+    str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const printHtmlPayload = useMemo(() => {
+    if (!activeYukXati) return '';
+    return buildPrintHtmlForVariant(activeYukXati, activeVariant);
   }, [activeYukXati, activeVariant]);
 
   const hasDiscount = Boolean(activeYukXati && activeYukXati.totalDiscountAmount > 0);
@@ -440,112 +466,61 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
                   </button>
                 </div>
 
-                {/* Action Toolbar: PNG1, PNG2, PDF1, PDF2 Share + Download + Print */}
+                {/* Action Toolbar: PNG, PDF Share + Download + Print */}
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => handleShareVariant('standard', 'png')}
+                      onClick={() => handleShareRequested('png')}
                       disabled={isGeneratingAssets}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
-                      title="PNG1 ulashish (oddiy ombor nomi bilan)"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                      title="PNG ulashish"
                     >
                       <ImageIcon className="w-3.5 h-3.5" />
-                      <span>{isGeneratingAssets ? 'Tayyor...' : 'PNG1 ulashish'}</span>
+                      <span>{isGeneratingAssets ? 'Tayyorlanmoqda...' : 'PNG ulashish'}</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleShareVariant('complex', 'png')}
+                      onClick={() => handleShareRequested('pdf')}
                       disabled={isGeneratingAssets}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer ring-1 ring-emerald-400/50"
-                      title="PNG2 ulashish (mukammal qiyin uzun nom bilan)"
-                    >
-                      <ImageIcon className="w-3.5 h-3.5" />
-                      <span>{isGeneratingAssets ? 'Tayyor...' : 'PNG2 ulashish'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleShareVariant('standard', 'pdf')}
-                      disabled={isGeneratingAssets}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
-                      title="PDF1 ulashish (oddiy ombor nomi bilan)"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                      title="PDF ulashish"
                     >
                       <Share2 className="w-3.5 h-3.5" />
-                      <span>PDF1 ulashish</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleShareVariant('complex', 'pdf')}
-                      disabled={isGeneratingAssets}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer ring-1 ring-indigo-300/50"
-                      title="PDF2 ulashish (mukammal qiyin uzun nom bilan)"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                      <span>PDF2 ulashish</span>
+                      <span>{isGeneratingAssets ? 'Tayyorlanmoqda...' : 'PDF ulashish'}</span>
                     </button>
                   </div>
 
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => handleDownloadActive('png')}
+                      onClick={() => handleDownloadRequested('png')}
                       disabled={isGeneratingAssets}
-                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
-                      title="Tanlangan variantni PNG yuklab olish"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                      title="PNG yuklab olish"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>PNG{activeVariant === 'standard' ? '1' : '2'}</span>
+                      <span>PNG</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDownloadActive('pdf')}
+                      onClick={() => handleDownloadRequested('pdf')}
                       disabled={isGeneratingAssets}
-                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-neutral-700 hover:bg-neutral-600 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
-                      title="Tanlangan variantni PDF yuklab olish"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-neutral-700 hover:bg-neutral-600 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                      title="PDF yuklab olish"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>PDF{activeVariant === 'standard' ? '1' : '2'}</span>
+                      <span>PDF</span>
                     </button>
                     <button
                       type="button"
                       onClick={handlePrintPdf}
-                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-neutral-700 hover:bg-neutral-600 text-white text-xs font-bold transition cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-neutral-700 hover:bg-neutral-600 text-white text-xs font-bold transition cursor-pointer"
                     >
                       <Printer className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">Chop etish</span>
                     </button>
                   </div>
-                </div>
-              </div>
-
-              {/* Preview Variant Switcher */}
-              <div className="px-4 py-2 bg-neutral-100 border-b border-neutral-200 flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[11px] font-bold text-neutral-600">
-                  Ko&apos;rinish varianti:
-                </span>
-                <div className="inline-flex items-center gap-1 bg-white p-0.5 rounded-xl border border-neutral-300">
-                  <button
-                    type="button"
-                    onClick={() => setActiveVariant('standard')}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                      activeVariant === 'standard'
-                        ? 'bg-neutral-900 text-white'
-                        : 'text-neutral-700 hover:bg-neutral-100'
-                    }`}
-                  >
-                    1-variant (PNG1 / PDF1)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveVariant('complex')}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                      activeVariant === 'complex'
-                        ? 'bg-neutral-900 text-white'
-                        : 'text-neutral-700 hover:bg-neutral-100'
-                    }`}
-                  >
-                    2-variant (PNG2 / PDF2)
-                  </button>
                 </div>
               </div>
 

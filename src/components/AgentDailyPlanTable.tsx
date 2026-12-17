@@ -43,6 +43,7 @@ import {
   exportPlansDetailedToExcel,
   exportAgentActivePlanToExcel,
 } from '../utils/exportPlansDetailedExcel';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
 
 interface Props {
   plans: DailyPlanItem[];
@@ -557,7 +558,9 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
             <>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  const variant = await requestExportVariant({ actionLabel: 'Agent faol rejasi (Excel)' });
+                  if (!variant) return;
                   const todayStr = getTodayDateStr();
                   const todayActive = validPlans.filter((p) => {
                     const isOpen = !p.isClosed && p.status !== 'yopildi';
@@ -574,11 +577,13 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                       : displayedPlans.length > 0
                       ? displayedPlans
                       : validPlans;
-                  exportAgentActivePlanToExcel(
+                  await exportAgentActivePlanToExcel(
                     targetPlans,
                     resolvedClients,
                     allSystemPlans,
-                    `Sana: ${formatDateDMY(todayStr)}`
+                    `Sana: ${formatDateDMY(todayStr)}`,
+                    'Agent_Bugungi_Faol_Reja',
+                    variant
                   );
                 }}
                 className="flex items-center justify-center gap-1.5 bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-900 text-white px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-xs font-bold shadow-xs transition min-h-[36px] sm:min-h-[34px] cursor-pointer whitespace-nowrap"
@@ -590,8 +595,10 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
 
               <button
                 type="button"
-                onClick={() =>
-                  exportPlansDetailedToExcel(
+                onClick={async () => {
+                  const variant = await requestExportVariant({ actionLabel: 'Rejalar (Excel)' });
+                  if (!variant) return;
+                  await exportPlansDetailedToExcel(
                     displayedPlans.length > 0 ? displayedPlans : validPlans,
                     resolvedClients,
                     allSystemPlans,
@@ -603,9 +610,10 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                         ? 'Bajarilmasdan yopilgan rejalar'
                         : 'Barcha rejalar'
                     }`,
-                    'Agent_Reja_va_Amallar'
-                  )
-                }
+                    'Agent_Reja_va_Amallar',
+                    variant
+                  );
+                }}
                 className="flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-xs font-bold shadow-xs transition min-h-[36px] sm:min-h-[34px] cursor-pointer whitespace-nowrap"
                 title="Yopilgan va yopilmagan amallar jadvalini to'liq va batafsil Excel (.xlsx) formatda yuklab olish"
               >

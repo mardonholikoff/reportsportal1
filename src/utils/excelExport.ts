@@ -5,6 +5,10 @@ import {
   WarehouseProductChronologyResult,
   formatPiecesForWarehouseProduct,
 } from './warehouseChronology';
+import {
+  ProductNameVariant,
+  resolveWarehouseProductName,
+} from './productNameVariant';
 
 export interface ClientBlock2ExportRow {
   client: Client;
@@ -410,6 +414,7 @@ export interface WarehouseExcelExportOptions {
   filterSummary?: string;
   compactExport?: boolean;
   agentMinimalExport?: boolean;
+  nameVariant?: ProductNameVariant;
 }
 
 export async function exportWarehouseInventoryToXLSX(
@@ -424,6 +429,7 @@ export async function exportWarehouseInventoryToXLSX(
     filterSummary = '',
     compactExport = false,
     agentMinimalExport = false,
+    nameVariant = 'primary',
   } = options;
 
   const workbook = new ExcelJS.Workbook();
@@ -512,7 +518,7 @@ export async function exportWarehouseInventoryToXLSX(
       align: 'right',
       numFmt: '#,##0.##',
     },
-    ...(!agentMinimalExport
+    ...(!compactExport && !agentMinimalExport
       ? [{ key: 'formattedStock', header: "Qadoq / Dona ko'rinishi", width: 24, align: 'left' as const }]
       : []),
     ...(!compactExport && !agentMinimalExport
@@ -547,7 +553,7 @@ export async function exportWarehouseInventoryToXLSX(
       numFmt: '#,##0.00',
     });
   }
-  if (!agentMinimalExport) {
+  if (!compactExport && !agentMinimalExport) {
     colDefs.push({
       key: 'intakeDate',
       header: 'Kirim sanasi',
@@ -678,7 +684,7 @@ export async function exportWarehouseInventoryToXLSX(
     const rowData: Record<string, any> = {
       idx: idx + 1,
       brand: p.brand || 'Umumiy',
-      name: p.name || '',
+      name: resolveWarehouseProductName(p, nameVariant, false),
       mark: markStr || '—',
       unitInfo: `1 ${p.pieceUnitName || 'dona'} = ${p.volumePerPiece || 1} ${p.baseUnit || 'dona'}`,
       initialPieces: Math.round(initialPieces * 100) / 100,

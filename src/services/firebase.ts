@@ -36,7 +36,6 @@ import {
   normalizeDeviceSessionUsername,
 } from '../utils/deviceSessions';
 import { sanitizeJsonSafe } from '../utils/inputSanitizers';
-import { ensureWarehouseYukXatiNames } from '../utils/yukXatiCatalog';
 import {
   storageService,
   getDeletedClientIds,
@@ -1406,8 +1405,9 @@ function mergeTwoCloudPayloads(
   (overlayPayload.clients || []).forEach(addClient);
 
   const whMap = new Map<string, WarehouseProduct>();
-  const addWh = (w: WarehouseProduct) => {
-    if (!w || !w.id || deletedWhSet.has(w.id) || isLegacyWipedRecord(w.id)) return;
+  const addWh = (rawW: WarehouseProduct) => {
+    if (!rawW || !rawW.id || deletedWhSet.has(rawW.id) || isLegacyWipedRecord(rawW.id)) return;
+    const { yukXatiName: _drop, ...w } = rawW as WarehouseProduct & { yukXatiName?: unknown };
     const ex = whMap.get(w.id);
     if (!ex) {
       whMap.set(w.id, w);
@@ -1423,9 +1423,13 @@ function mergeTwoCloudPayloads(
       (newUpd === exUpd && (newEdits > exEdits || (Array.isArray(w.stockHistory) ? w.stockHistory.length : 0) >= (Array.isArray(ex.stockHistory) ? ex.stockHistory.length : 0)));
     const winner = pickNew ? w : ex;
     const loser = pickNew ? ex : w;
+    const resolvedSecondary =
+      winner.secondaryName !== undefined
+        ? winner.secondaryName
+        : loser.secondaryName;
     whMap.set(w.id, {
       ...winner,
-      yukXatiName: winner.yukXatiName || loser.yukXatiName,
+      ...(resolvedSecondary ? { secondaryName: resolvedSecondary } : { secondaryName: undefined }),
       initialIntakeDate: winner.initialIntakeDate || loser.initialIntakeDate,
       initialIntakeUnitType: winner.initialIntakeUnitType || loser.initialIntakeUnitType,
       initialIntakeQuantity: winner.initialIntakeQuantity ?? loser.initialIntakeQuantity,
@@ -1523,7 +1527,7 @@ function mergeTwoCloudPayloads(
     overlayPayload.deviceSessions,
   ]);
 
-  const { products: normalizedMergedWh } = ensureWarehouseYukXatiNames(Array.from(whMap.values()));
+  const normalizedMergedWh = Array.from(whMap.values());
 
   const zakupMap = new Map<string, WarehouseZakupIntake>();
   const addZakup = (z: WarehouseZakupIntake) => {
@@ -1611,7 +1615,7 @@ function computeStateSignature(state: CloudStatePayload): string {
   const wSig = (state.warehouseProducts || [])
     .map(
       (w) =>
-        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}:${w.yukXatiName || ''}`
+        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}:${w.secondaryName || ''}`
     )
     .sort()
     .join('|');
@@ -2639,7 +2643,7 @@ function computeWarehouseSliceSig(items: WarehouseProduct[]): string {
   return items
     .map(
       (w) =>
-        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}:${w.yukXatiName || ''}`
+        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}:${w.secondaryName || ''}`
     )
     .sort()
     .join('|');
@@ -3309,8 +3313,9 @@ async function syncBidirectionalCloudAndRelay(
 
       // 4. Merge Warehouse Products (Local + Cloud Snapshot + Server Relay)
       const whMap = new Map<string, WarehouseProduct>();
-      const mergeWhItem = (w: WarehouseProduct) => {
-        if (!w || !w.id || allDeletedWh.has(w.id) || isLegacyWipedRecord(w.id)) return;
+      const mergeWhItem = (rawW: WarehouseProduct) => {
+        if (!rawW || !rawW.id || allDeletedWh.has(rawW.id) || isLegacyWipedRecord(rawW.id)) return;
+        const { yukXatiName: _drop, ...w } = rawW as WarehouseProduct & { yukXatiName?: unknown };
         const existing = whMap.get(w.id);
         if (!existing) {
           whMap.set(w.id, w);
@@ -3329,9 +3334,13 @@ async function syncBidirectionalCloudAndRelay(
                 (Array.isArray(existing.stockHistory) ? existing.stockHistory.length : 0)));
         const winner = pickNew ? w : existing;
         const loser = pickNew ? existing : w;
+        const resolvedSecondary =
+          winner.secondaryName !== undefined
+            ? winner.secondaryName
+            : loser.secondaryName;
         whMap.set(w.id, {
           ...winner,
-          yukXatiName: winner.yukXatiName || loser.yukXatiName,
+          ...(resolvedSecondary ? { secondaryName: resolvedSecondary } : { secondaryName: undefined }),
           initialIntakeDate: winner.initialIntakeDate || loser.initialIntakeDate,
           initialIntakeUnitType: winner.initialIntakeUnitType || loser.initialIntakeUnitType,
           initialIntakeQuantity: winner.initialIntakeQuantity ?? loser.initialIntakeQuantity,
@@ -3464,7 +3473,7 @@ async function syncBidirectionalCloudAndRelay(
       storageService.getZakupIntakes().forEach(mergeZakupItem);
 
       const mergedClients = Array.from(clientsMap.values());
-      const { products: mergedWh } = ensureWarehouseYukXatiNames(Array.from(whMap.values()));
+      const mergedWh = Array.from(whMap.values());
       const mergedZakupIntakes = Array.from(zakupMap.values()).sort((a, b) => {
         if (b.intakeDate !== a.intakeDate) return b.intakeDate.localeCompare(a.intakeDate);
         return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
@@ -3573,8 +3582,12 @@ async function syncBidirectionalCloudAndRelay(
             (Number(cloudSnap._metaLogChunks) === 0 && mergedLogs.length > 80))
       );
 
+      const legacyFieldNeedsPurge = Boolean(
+        cloudSnap?.warehouseProducts?.some((w: any) => w && 'yukXatiName' in w)
+      );
+
       if (
-        (mergedSig !== snapSig || metaNeedsRepair) &&
+        (mergedSig !== snapSig || metaNeedsRepair || legacyFieldNeedsPurge) &&
         (mergedClients.length > 0 ||
           mergedWh.length > 0 ||
           mergedZakupIntakes.length > 0 ||

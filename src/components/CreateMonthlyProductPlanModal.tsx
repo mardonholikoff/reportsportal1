@@ -24,6 +24,7 @@ import {
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { sanitizeNonNegativeNumber } from '../utils/inputSanitizers';
 import { exportMonthlyProductPlanToExcel } from '../utils/exportMonthlyPlanExcel';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
 import {
   MonthlyPlan,
   MonthlyPlanTarget,
@@ -642,6 +643,8 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
   if (!isOpen) return null;
 
   const handleExportExcel = async () => {
+    const variant = await requestExportVariant({ actionLabel: '1 oylik mahsulot rejasi (Excel)' });
+    if (!variant) return;
     setIsExportingExcel(true);
     try {
       const plannedClients = clients.filter((c) => (clientStatsMap.get(c.id)?.totalQty || 0) > 0);
@@ -705,6 +708,8 @@ export const CreateMonthlyProductPlanModal: React.FC<CreateMonthlyProductPlanMod
         ),
         overallPercentage: aggregates.overallPercentage,
         productColumns: exportCols,
+        nameVariant: variant,
+        warehouseProducts,
         clients: clientRows,
       });
     } finally {

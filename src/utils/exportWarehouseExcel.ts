@@ -1,10 +1,12 @@
 import ExcelJS from 'exceljs';
 import { WarehouseProduct } from '../types';
+import { ProductNameVariant, resolveWarehouseProductName } from './productNameVariant';
 
 export async function exportWarehouseToExcel(
   products: WarehouseProduct[],
   filterTitle = "Barcha mahsulotlar",
-  includePrices = false
+  includePrices = false,
+  nameVariant: ProductNameVariant = 'primary'
 ): Promise<void> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Savdo Boshqaruv Tizimi';
@@ -96,7 +98,7 @@ export async function exportWarehouseToExcel(
     const row = sheet.getRow(rowNumber);
     row.values = [
       index + 1,
-      p.name,
+      resolveWarehouseProductName(p, nameVariant, false),
       p.brand,
       pieces,
       ...(includePrices ? [p.price || 0, minPrice] : []),

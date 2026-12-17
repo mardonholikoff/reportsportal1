@@ -1,11 +1,12 @@
 import ExcelJS from 'exceljs';
-import { Client, DailyPlanItem } from '../types';
+import { Client, DailyPlanItem, WarehouseProduct } from '../types';
 import {
   buildClientLastOperationsMap,
   EMPTY_CLIENT_LAST_OPERATIONS,
 } from './clientActivityDates';
-import { getPlanSoldProductsData } from '../services/storage';
+import { getPlanSoldProductsData, storageService } from '../services/storage';
 import { getAgentDisplayName } from './format';
+import { ProductNameVariant, resolveProductItemDisplayName } from './productNameVariant';
 
 export function formatPhoneList(phones?: string[]): string {
   if (!phones || phones.length === 0) return '—';
@@ -101,8 +102,11 @@ export async function exportPlansDetailedToExcel(
   allSystemPlans?: DailyPlanItem[],
   title: string = 'Kunlik Rejalar va Amallar Hisoboti (Batafsil)',
   subtitle?: string,
-  filePrefix: string = 'Reja_va_Amallar_Batafsil'
+  filePrefix: string = 'Reja_va_Amallar_Batafsil',
+  nameVariant: ProductNameVariant = 'primary',
+  warehouseProducts?: WarehouseProduct[]
 ): Promise<void> {
+  const whList = warehouseProducts || storageService.getWarehouseProducts();
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Savdo Boshqaruv Tizimi';
   workbook.created = new Date();
@@ -305,7 +309,7 @@ export async function exportPlansDetailedToExcel(
         const pList = act.productsDelivered
           .map(
             (p) =>
-              `${p.name}: ${p.quantity} ${p.unit} x ${formatMoney(p.unitPrice)}$ = ${formatMoney(
+              `${resolveProductItemDisplayName(p, nameVariant, whList)}: ${p.quantity} ${p.unit} x ${formatMoney(p.unitPrice)}$ = ${formatMoney(
                 p.totalPrice || p.quantity * p.unitPrice
               )}$`
           )
@@ -332,7 +336,7 @@ export async function exportPlansDetailedToExcel(
 
       if (act.productsReturned && act.productsReturned.length > 0) {
         const rList = act.productsReturned
-          .map((r) => `${r.name} (${r.quantity} ${r.unit})`)
+          .map((r) => `${resolveProductItemDisplayName(r, nameVariant, whList)} (${r.quantity} ${r.unit})`)
           .join('; ');
         returnedDetailsParts.push(`${prefix}Qaytarildi: ${rList}`);
       }
@@ -542,8 +546,11 @@ export async function exportAgentActivePlanToExcel(
   clients: Client[],
   allSystemPlans: DailyPlanItem[],
   subtitle?: string,
-  filePrefix: string = 'Agent_Bugungi_Faol_Reja'
+  filePrefix: string = 'Agent_Bugungi_Faol_Reja',
+  nameVariant: ProductNameVariant = 'primary',
+  warehouseProducts?: WarehouseProduct[]
 ): Promise<void> {
+  const whList = warehouseProducts || storageService.getWarehouseProducts();
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Savdo Boshqaruv Tizimi';
   workbook.created = new Date();
@@ -736,13 +743,15 @@ export async function exportAgentActivePlanToExcel(
     if (allDelivered.length > 0) {
       allDelivered.forEach((p) => {
         const linePrice = p.totalPrice ?? p.quantity * p.unitPrice;
-        amaliyotParts.push(`• ${p.quantity} ${p.unit} ${p.name} (${formatMoney(linePrice)})`);
+        const pName = resolveProductItemDisplayName(p, nameVariant, whList);
+        amaliyotParts.push(`• ${p.quantity} ${p.unit} ${pName} (${formatMoney(linePrice)})`);
       });
     }
 
     if (plan.productsReturned && plan.productsReturned.length > 0) {
       plan.productsReturned.forEach((r) => {
-        amaliyotParts.push(`• Qaytdi: ${r.quantity} ${r.unit} ${r.name}`);
+        const rName = resolveProductItemDisplayName(r, nameVariant, whList);
+        amaliyotParts.push(`• Qaytdi: ${r.quantity} ${r.unit} ${rName}`);
       });
     }
 

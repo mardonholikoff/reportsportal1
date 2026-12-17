@@ -16,6 +16,7 @@ import {
   exportMonthlyDebtPlanTemplateToExcel,
   parseMonthlyDebtPlanExcel,
 } from '../utils/exportMonthlyPlanExcel';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
 import {
   X,
   Calendar,
@@ -625,6 +626,8 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
   };
 
   const handleExportExcel = async () => {
+    const variant = await requestExportVariant({ actionLabel: '1 oylik qarz rejasi (Excel)' });
+    if (!variant) return;
     setIsExportingExcel(true);
     try {
       const selectedForExport = allClients.filter((c) => {
@@ -737,6 +740,8 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
       return;
     }
 
+    const variant = await requestExportVariant({ actionLabel: '1 oylik reja shabloni (Excel)' });
+    if (!variant) return;
     setIsDownloadingTemplate(true);
     try {
       // Include all debtor clients for the chosen period (plus any already selected), sorted by debt desc

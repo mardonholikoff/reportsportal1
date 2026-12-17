@@ -350,7 +350,7 @@ export interface WarehouseProduct {
   createdBy: string; // 'adminc'
   createdAt: string;
   notes?: string;
-  yukXatiName?: string; // Yuk xatida ko'rsatiladigan unikal uzun texnik nom
+  secondaryName?: string; // Admin tomonidan kiritiladigan 2-variant (ikkilamchi) nom
 }
 
 export interface WarehouseZakupIntake {

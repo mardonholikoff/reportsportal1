@@ -42,6 +42,7 @@ import { sanitizeDecimalInputStr, sanitizeTextSafe } from '../utils/inputSanitiz
 import { exportWarehouseInflowsToExcel } from '../utils/exportWarehouseInflowsExcel';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
 
 interface Props {
   isOpen: boolean;
@@ -94,6 +95,8 @@ interface InflowRecord {
   totalValue?: number;
   note?: string;
   returnSource?: 'given' | 'unlisted';
+  warehouseProductId?: string;
+  supplierName?: string;
   matchedWarehouseProduct?: WarehouseProduct;
 }
 
@@ -128,6 +131,8 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
   const deferredSearch = useDeferredValue(searchQuery);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [selectedSupplier, setSelectedSupplier] = useState<string>('all');
+  const [selectedProductKey, setSelectedProductKey] = useState<string>('all');
   const [allTabPageSize, setAllTabPageSize] = useState<number | 'all'>(100);
   const [selectedProductForHistory, setSelectedProductForHistory] =
     useState<WarehouseProduct | null>(null);
@@ -196,6 +201,21 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
       if (c && c.id) clientsById.set(c.id, c);
     });
 
+    // Map zakup intakes by restockLogId and warehouseProductId so supplier filtering works in Omborga kirimlar too
+    const zakupByRestockLogId = new Map<string, WarehouseZakupIntake>();
+    const zakupsByProductId = new Map<string, WarehouseZakupIntake[]>();
+    for (const z of zakupIntakes || []) {
+      if (!z) continue;
+      if (z.restockLogId) {
+        zakupByRestockLogId.set(z.restockLogId, z);
+      }
+      if (z.warehouseProductId) {
+        const list = zakupsByProductId.get(z.warehouseProductId) || [];
+        list.push(z);
+        zakupsByProductId.set(z.warehouseProductId, list);
+      }
+    }
+
     // 1. Initial stock entered into warehouse (Birinchi kiritilgan mahsulotlar soni)
     const initialList: InflowRecord[] = [];
     // 2. Subsequent restocks (Keyingi kirimlar)
@@ -232,6 +252,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
         unitPrice: Math.round(costPerPiece * 100) / 100,
         totalValue: Math.round(initPieces * costPerPiece * 100) / 100,
         note: p.notes || "Omborga dastlabki kiritilgan qoldiq",
+        warehouseProductId: p.id,
         matchedWarehouseProduct: p,
       });
 
@@ -245,6 +266,16 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           h.quantityInUnit !== undefined && h.unit
             ? `${formatNumber(h.quantityInUnit)} ${h.unit}`
             : formatPiecesForWarehouseProduct(p, delta).primary;
+        let linkedZakup = h.id ? zakupByRestockLogId.get(h.id) : undefined;
+        if (!linkedZakup) {
+          const candidates = zakupsByProductId.get(p.id) || [];
+          linkedZakup = candidates.find(
+            (z) =>
+              (z.intakeDate || '') === rDate &&
+              Math.abs((Number(z.totalPieces) || 0) - delta) < 0.01
+          );
+        }
+        const supplierName = linkedZakup?.supplierName?.trim() || undefined;
         restockList.push({
           id: h.id || `restock_${p.id}_${rDate}_${delta}`,
           category: 'restock',
@@ -262,6 +293,8 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           unitPrice: Math.round(costPerPiece * 100) / 100,
           totalValue: Math.round(delta * costPerPiece * 100) / 100,
           note: h.note || 'Omborga yangi keldi (kirim)',
+          warehouseProductId: p.id,
+          supplierName,
           matchedWarehouseProduct: p,
         });
       }
@@ -368,6 +401,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               totalValue: totalVal,
               note: fallbackNote || (ret.name !== matchedWh.name ? `Qaytish nomi: ${ret.name}` : undefined),
               returnSource: isUnlistedReturn ? 'unlisted' : 'given',
+              warehouseProductId: matchedWh.id,
               matchedWarehouseProduct: matchedWh,
             });
           } else {
@@ -461,13 +495,31 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
       returnsInWarehouse: inWhReturns,
       returnsNotInWarehouse: notInWhReturns,
     };
-  }, [isOpen, products, dailyPlans, clients, chronologyMap]);
+  }, [isOpen, products, dailyPlans, clients, chronologyMap, zakupIntakes]);
 
-  // Unified filter predicate (date range + product name search)
+  // Unified filter predicate (date range + product + supplier + search)
   const applyFilters = (items: InflowRecord[]): InflowRecord[] => {
     return items.filter((item) => {
       if (startDate && item.dateStr < startDate) return false;
       if (endDate && item.dateStr > endDate) return false;
+      if (selectedProductKey !== 'all') {
+        if (selectedProductKey.startsWith('id:')) {
+          const targetId = selectedProductKey.slice(3);
+          const itemWhId = item.warehouseProductId || item.matchedWarehouseProduct?.id;
+          if (itemWhId !== targetId) return false;
+        } else if (selectedProductKey.startsWith('name:')) {
+          const targetName = selectedProductKey.slice(5);
+          if ((item.productName || '').toLowerCase().trim() !== targetName) return false;
+        }
+      }
+      if (selectedSupplier !== 'all') {
+        const sup = (item.supplierName || '').trim();
+        if (selectedSupplier === '__none__') {
+          if (sup) return false;
+        } else if (sup.toLowerCase() !== selectedSupplier.toLowerCase()) {
+          return false;
+        }
+      }
       if (deferredSearch.trim()) {
         const wh = item.matchedWarehouseProduct;
         const hay = [
@@ -476,8 +528,9 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           item.mark,
           wh?.mark2 || '',
           ...(wh?.extraMarks || []),
-          wh?.yukXatiName || '',
+          wh?.secondaryName || '',
           item.clientName || '',
+          item.supplierName || '',
           item.author || '',
           item.note || '',
         ].join(' ');
@@ -489,19 +542,19 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
 
   const filteredInitial = useMemo(
     () => applyFilters(initialItems),
-    [initialItems, startDate, endDate, deferredSearch]
+    [initialItems, startDate, endDate, selectedProductKey, selectedSupplier, deferredSearch]
   );
   const filteredRestocks = useMemo(
     () => applyFilters(restockItems),
-    [restockItems, startDate, endDate, deferredSearch]
+    [restockItems, startDate, endDate, selectedProductKey, selectedSupplier, deferredSearch]
   );
   const filteredReturnsInWh = useMemo(
     () => applyFilters(returnsInWarehouse),
-    [returnsInWarehouse, startDate, endDate, deferredSearch]
+    [returnsInWarehouse, startDate, endDate, selectedProductKey, selectedSupplier, deferredSearch]
   );
   const filteredReturnsNotInWh = useMemo(
     () => applyFilters(returnsNotInWarehouse),
-    [returnsNotInWarehouse, startDate, endDate, deferredSearch]
+    [returnsNotInWarehouse, startDate, endDate, selectedProductKey, selectedSupplier, deferredSearch]
   );
 
   const filteredAll = useMemo(() => {
@@ -524,6 +577,23 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
       const d = z.intakeDate || '';
       if (startDate && d < startDate) return false;
       if (endDate && d > endDate) return false;
+      if (selectedProductKey !== 'all') {
+        if (selectedProductKey.startsWith('id:')) {
+          if (z.warehouseProductId !== selectedProductKey.slice(3)) return false;
+        } else if (selectedProductKey.startsWith('name:')) {
+          if ((z.productName || '').toLowerCase().trim() !== selectedProductKey.slice(5)) {
+            return false;
+          }
+        }
+      }
+      if (selectedSupplier !== 'all') {
+        const sup = (z.supplierName || '').trim();
+        if (selectedSupplier === '__none__') {
+          if (sup) return false;
+        } else if (sup.toLowerCase() !== selectedSupplier.toLowerCase()) {
+          return false;
+        }
+      }
       if (deferredSearch.trim()) {
         const wh = products.find((p) => p.id === z.warehouseProductId);
         const hay = [
@@ -532,7 +602,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           z.mark1 || '',
           wh?.mark2 || '',
           ...(wh?.extraMarks || []),
-          wh?.yukXatiName || '',
+          wh?.secondaryName || '',
           z.unitLabel || '',
           z.supplierName || '',
           z.createdBy || '',
@@ -550,7 +620,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
         new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
       );
     });
-  }, [zakupIntakes, products, startDate, endDate, deferredSearch]);
+  }, [zakupIntakes, products, startDate, endDate, selectedProductKey, selectedSupplier, deferredSearch]);
 
   const existingSuppliers = useMemo(() => {
     const map = new Map<string, string>();
@@ -560,8 +630,62 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
         map.set(s.toLowerCase(), s);
       }
     });
+    restockItems.forEach((r) => {
+      const s = (r?.supplierName || '').trim();
+      if (s && !map.has(s.toLowerCase())) {
+        map.set(s.toLowerCase(), s);
+      }
+    });
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
-  }, [zakupIntakes]);
+  }, [zakupIntakes, restockItems]);
+
+  const productFilterOptions = useMemo(() => {
+    const realMap = new Map<string, { key: string; label: string }>();
+    const extraNameMap = new Map<string, { key: string; label: string }>();
+
+    products
+      .filter((p) => p && !isAutoReturnedEntry(p))
+      .forEach((p) => {
+        const key = `id:${p.id}`;
+        const brandPrefix = p.brand && p.brand !== 'Umumiy' ? `${p.brand} — ` : '';
+        const markSuffix = p.mark1 ? ` (${p.mark1})` : '';
+        realMap.set(key, {
+          key,
+          label: `${brandPrefix}${p.name}${markSuffix}`,
+        });
+      });
+
+    returnsNotInWarehouse.forEach((item) => {
+      const norm = (item.productName || '').toLowerCase().trim();
+      if (!norm) return;
+      const key = `name:${norm}`;
+      if (!extraNameMap.has(key)) {
+        extraNameMap.set(key, {
+          key,
+          label: `${item.productName} (Omborda yo'q)`,
+        });
+      }
+    });
+
+    (zakupIntakes || []).forEach((z) => {
+      if (!z) return;
+      if (z.warehouseProductId && realMap.has(`id:${z.warehouseProductId}`)) return;
+      const norm = (z.productName || '').toLowerCase().trim();
+      if (!norm) return;
+      const key = z.warehouseProductId ? `id:${z.warehouseProductId}` : `name:${norm}`;
+      if (!realMap.has(key) && !extraNameMap.has(key)) {
+        const brandPrefix = z.brand && z.brand !== 'Umumiy' ? `${z.brand} — ` : '';
+        extraNameMap.set(key, {
+          key,
+          label: `${brandPrefix}${z.productName}`,
+        });
+      }
+    });
+
+    return [...realMap.values(), ...extraNameMap.values()].sort((a, b) =>
+      a.label.localeCompare(b.label)
+    );
+  }, [products, returnsNotInWarehouse, zakupIntakes]);
 
   const openZakupEditor = (z: WarehouseZakupIntake) => {
     setConfirmDeleteZakupId(null);
@@ -737,7 +861,18 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
     };
   }, [filteredInitial, filteredRestocks, filteredReturnsInWh, filteredReturnsNotInWh, filteredZakup]);
 
-  const hasActiveFilters = Boolean(searchQuery.trim() || startDate || endDate);
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() ||
+      startDate ||
+      endDate ||
+      selectedSupplier !== 'all' ||
+      selectedProductKey !== 'all'
+  );
+
+  const selectedProductFilterLabel = useMemo(() => {
+    if (selectedProductKey === 'all') return '';
+    return productFilterOptions.find((o) => o.key === selectedProductKey)?.label || '';
+  }, [selectedProductKey, productFilterOptions]);
 
   const displayedAll = useMemo(() => {
     if (allTabPageSize === 'all') return filteredAll;
@@ -746,6 +881,8 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
 
   const handleExportInflowsExcel = async () => {
     if (isExportingExcel) return;
+    const variant = await requestExportVariant({ actionLabel: 'Omborga kirimlar (Excel)' });
+    if (!variant) return;
     setIsExportingExcel(true);
     try {
       await exportWarehouseInflowsToExcel({
@@ -760,6 +897,10 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
         startDate,
         endDate,
         searchQuery,
+        supplierFilter: selectedSupplier,
+        productFilterLabel: selectedProductFilterLabel,
+        nameVariant: variant,
+        warehouseProducts: products,
       });
     } finally {
       setIsExportingExcel(false);
@@ -964,13 +1105,13 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
             </button>
           </div>
 
-          {/* Filters Row: Product name search + Date range + Quick Date Presets */}
+          {/* Filters Row: Search + Product + Supplier + Date range + Quick Date Presets */}
           <div className="p-3 rounded-2xl bg-white border border-neutral-200/90 space-y-2.5">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
-              {/* Product name search */}
-              <div className="md:col-span-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+              {/* Text search */}
+              <div className="lg:col-span-4">
                 <label className="block text-[11px] font-bold text-neutral-700 mb-1">
-                  Mahsulot nomi bo&apos;yicha filtrlash
+                  Qidiruv (nom, brend, marka, mijoz...)
                 </label>
                 <div className="relative">
                   <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -978,7 +1119,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Mahsulot nomi, brend, marka yoki mijoz..."
+                    placeholder="Mahsulot nomi, brend, marka, yetkazib beruvchi..."
                     className="w-full pl-9 pr-8 py-2 bg-neutral-50 focus:bg-white rounded-xl border border-neutral-300 focus:border-rose-500 text-xs sm:text-sm text-neutral-900 outline-none transition"
                   />
                   {searchQuery && (
@@ -994,8 +1135,52 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                 </div>
               </div>
 
+              {/* Product dropdown filter */}
+              <div className="lg:col-span-4">
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                  Mahsulot bo&apos;yicha filtrlash
+                </label>
+                <select
+                  value={selectedProductKey}
+                  onChange={(e) => setSelectedProductKey(e.target.value)}
+                  className="w-full px-3 py-2 bg-neutral-50 focus:bg-white rounded-xl border border-neutral-300 focus:border-rose-500 text-xs font-semibold text-neutral-900 outline-none transition"
+                >
+                  <option value="all">
+                    Barcha mahsulotlar ({productFilterOptions.length})
+                  </option>
+                  {productFilterOptions.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Supplier dropdown filter */}
+              <div className="lg:col-span-4">
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1 flex items-center gap-1">
+                  <Truck className="w-3.5 h-3.5 text-violet-600" />
+                  <span>Yetkazib beruvchi bo&apos;yicha filtrlash</span>
+                </label>
+                <select
+                  value={selectedSupplier}
+                  onChange={(e) => setSelectedSupplier(e.target.value)}
+                  className="w-full px-3 py-2 bg-neutral-50 focus:bg-white rounded-xl border border-neutral-300 focus:border-violet-500 text-xs font-semibold text-neutral-900 outline-none transition"
+                >
+                  <option value="all">
+                    Barcha yetkazib beruvchilar ({existingSuppliers.length})
+                  </option>
+                  <option value="__none__">Yetkazib beruvchisiz yozuvlar</option>
+                  {existingSuppliers.map((sup) => (
+                    <option key={sup} value={sup}>
+                      {sup}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Start Date */}
-              <div className="md:col-span-3">
+              <div className="lg:col-span-5">
                 <label className="block text-[11px] font-bold text-neutral-700 mb-1 flex items-center gap-1">
                   <Calendar className="w-3.5 h-3.5 text-rose-600" />
                   <span>Sanadan (boshlanish)</span>
@@ -1009,7 +1194,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </div>
 
               {/* End Date */}
-              <div className="md:col-span-3">
+              <div className="lg:col-span-5">
                 <label className="block text-[11px] font-bold text-neutral-700 mb-1 flex items-center gap-1">
                   <Calendar className="w-3.5 h-3.5 text-rose-600" />
                   <span>Sanagacha (tugash)</span>
@@ -1023,7 +1208,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </div>
 
               {/* Reset Button */}
-              <div className="md:col-span-1 flex justify-end">
+              <div className="lg:col-span-2 flex justify-end">
                 <button
                   type="button"
                   disabled={!hasActiveFilters}
@@ -1031,8 +1216,10 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                     setSearchQuery('');
                     setStartDate('');
                     setEndDate('');
+                    setSelectedSupplier('all');
+                    setSelectedProductKey('all');
                   }}
-                  className="w-full px-2.5 py-2 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 disabled:opacity-40 transition cursor-pointer"
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 disabled:opacity-40 transition cursor-pointer"
                   title="Barcha filtrlarni tozalash"
                 >
                   Tozalash
@@ -1205,25 +1392,25 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           {/* TAB 1: BARCHA KIRIMLAR (UNIFIED VIEW)                     */}
           {/* ========================================================= */}
           {activeTab === 'all' && (
-            <div className="rounded-2xl border border-neutral-200 overflow-hidden">
+            <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
               <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
-                <table className="w-full min-w-[820px] text-left text-xs">
-                  <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                <table className="w-full min-w-[900px] text-left text-xs border-collapse">
+                  <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
                     <tr>
-                      <th className="py-3 px-3 w-10 text-center">№</th>
-                      <th className="py-3 px-3 w-28">Sana</th>
-                      <th className="py-3 px-3 w-44">Kirim turi</th>
-                      <th className="py-3 px-3">Mahsulot nomi</th>
-                      <th className="py-3 px-3 text-right">Miqdor (dona)</th>
-                      <th className="py-3 px-3">Mijoz / Kim kiritdi</th>
-                      <th className="py-3 px-3">Izoh</th>
+                      <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
+                      <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Sana</th>
+                      <th className="py-3 px-3 w-44 border-b-2 border-r border-black">Kirim turi</th>
+                      <th className="py-3 px-3 border-b-2 border-r border-black">Mahsulot nomi</th>
+                      <th className="py-3 px-3 text-right border-b-2 border-r border-black">Miqdor (dona)</th>
+                      <th className="py-3 px-3 border-b-2 border-r border-black">Mijoz / Yetkazib beruvchi</th>
+                      <th className="py-3 px-3 border-b-2 border-black">Izoh</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-neutral-200 bg-white">
+                  <tbody className="bg-white divide-y divide-black">
                     {displayedAll.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-10 text-center text-neutral-500 text-xs">
-                          Tanlangan sana va qidiruv bo&apos;yicha omborga kirimlar topilmadi.
+                        <td colSpan={7} className="py-10 text-center text-neutral-500 text-xs border-b border-black">
+                          Tanlangan filtr va sana bo&apos;yicha omborga kirimlar topilmadi.
                         </td>
                       </tr>
                     ) : (
@@ -1235,18 +1422,18 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                               setSelectedProductForHistory(item.matchedWarehouseProduct);
                             }
                           }}
-                          className={`hover:bg-rose-50/40 transition ${
+                          className={`border-b border-black even:bg-neutral-50/70 hover:bg-rose-50/50 transition ${
                             item.matchedWarehouseProduct ? 'cursor-pointer' : ''
                           }`}
                         >
-                          <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                          <td className="py-2.5 px-2.5 text-center font-mono text-neutral-500 border-b border-r border-black">
                             {idx + 1}
                           </td>
-                          <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                          <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                             {item.dateStr || '-'}
                           </td>
-                          <td className="py-2.5 px-3">{renderCategoryBadge(item.category)}</td>
-                          <td className="py-2.5 px-3">
+                          <td className="py-2.5 px-3 border-b border-r border-black">{renderCategoryBadge(item.category)}</td>
+                          <td className="py-2.5 px-3 border-b border-r border-black">
                             <div className="font-bold text-neutral-900">
                               {item.brand && item.brand !== 'Umumiy' && item.brand !== "Omborda yo'q"
                                 ? `${item.brand} — `
@@ -1259,7 +1446,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                               </div>
                             )}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono">
+                          <td className="py-2.5 px-3 text-right font-mono border-b border-r border-black">
                             <span className="font-extrabold text-emerald-700">
                               +{formatNumber(item.pieces)} dona
                             </span>
@@ -1269,7 +1456,13 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                               </div>
                             )}
                           </td>
-                          <td className="py-2.5 px-3">
+                          <td className="py-2.5 px-3 border-b border-r border-black">
+                            {item.supplierName && (
+                              <div className="font-semibold text-violet-900 text-[11px] flex items-center gap-1">
+                                <Truck className="w-3 h-3 text-violet-600 shrink-0" />
+                                <span>{item.supplierName}</span>
+                              </div>
+                            )}
                             {item.clientName && (
                               <div className="font-semibold text-neutral-800 text-[11px]">
                                 {item.clientName}
@@ -1280,7 +1473,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                               <span>@{item.author}</span>
                             </div>
                           </td>
-                          <td className="py-2.5 px-3 text-[11px] text-neutral-600 max-w-[240px] truncate" title={item.note}>
+                          <td className="py-2.5 px-3 text-[11px] text-neutral-600 max-w-[240px] truncate border-b border-black" title={item.note}>
                             {item.note || '-'}
                           </td>
                         </tr>
@@ -1291,7 +1484,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </StickyTableWrapper>
 
               {filteredAll.length > 100 && (
-                <div className="px-4 py-2.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-between text-xs">
+                <div className="px-4 py-2.5 bg-neutral-50 border-t border-black flex items-center justify-between text-xs">
                   <span className="text-neutral-600">
                     Ko&apos;rsatilmoqda: <strong>{displayedAll.length}</strong> /{' '}
                     <strong>{filteredAll.length}</strong> ta yozuv
@@ -1332,23 +1525,23 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                 </span>
               </div>
 
-              <div className="rounded-2xl border border-indigo-200/80 overflow-hidden">
+              <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
                 <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
-                  <table className="w-full min-w-[780px] text-left text-xs">
-                    <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                  <table className="w-full min-w-[780px] text-left text-xs border-collapse">
+                    <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
                       <tr>
-                        <th className="py-3 px-3 w-10 text-center">№</th>
-                        <th className="py-3 px-3 w-28">Kiritilgan sana</th>
-                        <th className="py-3 px-3">Brend / Mahsulot nomi</th>
-                        <th className="py-3 px-3 text-right">Dastlabki soni (dona)</th>
-                        <th className="py-3 px-3 text-right">Qadoq / Birlik</th>
-                        <th className="py-3 px-3">Kiritdi</th>
+                        <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
+                        <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Kiritilgan sana</th>
+                        <th className="py-3 px-3 border-b-2 border-r border-black">Brend / Mahsulot nomi</th>
+                        <th className="py-3 px-3 text-right border-b-2 border-r border-black">Dastlabki soni (dona)</th>
+                        <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qadoq / Birlik</th>
+                        <th className="py-3 px-3 border-b-2 border-black">Kiritdi</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-neutral-200 bg-white">
+                    <tbody className="bg-white divide-y divide-black">
                       {filteredInitial.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-10 text-center text-neutral-500 text-xs">
+                          <td colSpan={6} className="py-10 text-center text-neutral-500 text-xs border-b border-black">
                             Tanlangan filtr bo&apos;yicha dastlabki kiritilgan mahsulot topilmadi.
                           </td>
                         </tr>
@@ -1361,15 +1554,15 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                 setSelectedProductForHistory(item.matchedWarehouseProduct);
                               }
                             }}
-                            className="hover:bg-indigo-50/40 transition cursor-pointer"
+                            className="border-b border-black even:bg-neutral-50/70 hover:bg-indigo-50/50 transition cursor-pointer"
                           >
-                            <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                            <td className="py-2.5 px-2.5 text-center font-mono text-neutral-500 border-b border-r border-black">
                               {idx + 1}
                             </td>
-                            <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                            <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                               {item.dateStr || '-'}
                             </td>
-                            <td className="py-2.5 px-3">
+                            <td className="py-2.5 px-3 border-b border-r border-black">
                               <div className="font-bold text-neutral-900">
                                 <span className="text-indigo-800">{item.brand}</span> — {item.productName}
                               </div>
@@ -1379,10 +1572,10 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                 </div>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-extrabold text-indigo-900">
+                            <td className="py-2.5 px-3 text-right font-mono font-extrabold text-indigo-900 border-b border-r border-black">
                               {formatNumber(item.pieces)} dona
                             </td>
-                            <td className="py-2.5 px-3 text-right font-mono text-neutral-700">
+                            <td className="py-2.5 px-3 text-right font-mono text-neutral-700 border-b border-r border-black">
                               <div>{item.quantityDisplay}</div>
                               {item.secondaryDisplay && (
                                 <div className="text-[10px] text-neutral-500">
@@ -1390,7 +1583,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                 </div>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-[11px] text-neutral-600 font-mono">
+                            <td className="py-2.5 px-3 text-[11px] text-neutral-600 font-mono border-b border-black">
                               @{item.author}
                             </td>
                           </tr>
@@ -1423,25 +1616,26 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                 </span>
               </div>
 
-              <div className="rounded-2xl border border-emerald-200/80 overflow-hidden">
+              <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
                 <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
-                  <table className="w-full min-w-[780px] text-left text-xs">
-                    <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                  <table className="w-full min-w-[900px] text-left text-xs border-collapse">
+                    <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
                       <tr>
-                        <th className="py-3 px-3 w-10 text-center">№</th>
-                        <th className="py-3 px-3 w-28">Kirim sanasi</th>
-                        <th className="py-3 px-3">Brend / Mahsulot nomi</th>
-                        <th className="py-3 px-3 text-right">Qo&apos;shilgan soni</th>
-                        <th className="py-3 px-3 text-right">Oldin → Keyin</th>
-                        <th className="py-3 px-3">Kim kiritdi</th>
-                        <th className="py-3 px-3">Izoh</th>
+                        <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
+                        <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Kirim sanasi</th>
+                        <th className="py-3 px-3 border-b-2 border-r border-black">Brend / Mahsulot nomi</th>
+                        <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qo&apos;shilgan soni</th>
+                        <th className="py-3 px-3 text-right border-b-2 border-r border-black">Oldin → Keyin</th>
+                        <th className="py-3 px-3 border-b-2 border-r border-black">Yetkazib beruvchi</th>
+                        <th className="py-3 px-3 border-b-2 border-r border-black">Kim kiritdi</th>
+                        <th className="py-3 px-3 border-b-2 border-black">Izoh</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-neutral-200 bg-white">
+                    <tbody className="bg-white divide-y divide-black">
                       {filteredRestocks.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="py-10 text-center text-neutral-500 text-xs">
-                            Tanlangan sana va qidiruv bo&apos;yicha keyingi kirimlar topilmadi.
+                          <td colSpan={8} className="py-10 text-center text-neutral-500 text-xs border-b border-black">
+                            Tanlangan filtr va sana bo&apos;yicha keyingi kirimlar topilmadi.
                           </td>
                         </tr>
                       ) : (
@@ -1453,34 +1647,42 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                 setSelectedProductForHistory(item.matchedWarehouseProduct);
                               }
                             }}
-                            className="hover:bg-emerald-50/40 transition cursor-pointer"
+                            className="border-b border-black even:bg-neutral-50/70 hover:bg-emerald-50/50 transition cursor-pointer"
                           >
-                            <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                            <td className="py-2.5 px-2.5 text-center font-mono text-neutral-500 border-b border-r border-black">
                               {idx + 1}
                             </td>
-                            <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                            <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                               {item.dateStr || '-'}
                             </td>
-                            <td className="py-2.5 px-3">
+                            <td className="py-2.5 px-3 border-b border-r border-black">
                               <div className="font-bold text-neutral-900">
                                 <span className="text-emerald-800">{item.brand}</span> — {item.productName}
                               </div>
+                              {item.mark && (
+                                <div className="text-[10px] text-neutral-500 font-mono">
+                                  Marka: {item.mark}
+                                </div>
+                              )}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-extrabold text-emerald-700">
+                            <td className="py-2.5 px-3 text-right font-mono font-extrabold text-emerald-700 border-b border-r border-black">
                               +{formatNumber(item.pieces)} dona
                               <div className="text-[10px] font-normal text-neutral-500">
                                 {item.quantityDisplay}
                               </div>
                             </td>
-                            <td className="py-2.5 px-3 text-right font-mono text-[11px] text-neutral-700 whitespace-nowrap">
+                            <td className="py-2.5 px-3 text-right font-mono text-[11px] text-neutral-700 whitespace-nowrap border-b border-r border-black">
                               {item.beforePieces !== undefined && item.afterPieces !== undefined
                                 ? `${formatNumber(item.beforePieces)} → ${formatNumber(item.afterPieces)} dona`
                                 : '-'}
                             </td>
-                            <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-700">
+                            <td className="py-2.5 px-3 text-xs font-semibold text-violet-900 border-b border-r border-black">
+                              {item.supplierName || <span className="text-neutral-400 font-normal">-</span>}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-700 border-b border-r border-black">
                               @{item.author}
                             </td>
-                            <td className="py-2.5 px-3 text-[11px] text-neutral-600 max-w-[260px] truncate" title={item.note}>
+                            <td className="py-2.5 px-3 text-[11px] text-neutral-600 max-w-[260px] truncate border-b border-black" title={item.note}>
                               {item.note || '-'}
                             </td>
                           </tr>
@@ -1571,24 +1773,24 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  <div className="rounded-2xl border border-teal-200 overflow-hidden">
+                  <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
                     <StickyTableWrapper maxHeightClassName="max-h-[50vh]">
-                      <table className="w-full min-w-[780px] text-left text-xs">
-                        <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                      <table className="w-full min-w-[780px] text-left text-xs border-collapse">
+                        <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
                           <tr>
-                            <th className="py-3 px-3 w-10 text-center">№</th>
-                            <th className="py-3 px-3 w-28">Sana</th>
-                            <th className="py-3 px-3">Ombordagi mahsulot</th>
-                            <th className="py-3 px-3">Qaytargan mijoz</th>
-                            <th className="py-3 px-3 text-right">Qaytgan miqdor</th>
-                            <th className="py-3 px-3 text-right">Qiymati</th>
-                            <th className="py-3 px-3">Agent</th>
+                            <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
+                            <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Sana</th>
+                            <th className="py-3 px-3 border-b-2 border-r border-black">Ombordagi mahsulot</th>
+                            <th className="py-3 px-3 border-b-2 border-r border-black">Qaytargan mijoz</th>
+                            <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qaytgan miqdor</th>
+                            <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qiymati</th>
+                            <th className="py-3 px-3 border-b-2 border-black">Agent</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-neutral-200 bg-white">
+                        <tbody className="bg-white divide-y divide-black">
                           {filteredReturnsInWh.length === 0 ? (
                             <tr>
-                              <td colSpan={7} className="py-8 text-center text-neutral-500 text-xs">
+                              <td colSpan={7} className="py-8 text-center text-neutral-500 text-xs border-b border-black">
                                 Omborda bor mahsulotlar qaytishi topilmadi.
                               </td>
                             </tr>
@@ -1601,15 +1803,15 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                     setSelectedProductForHistory(item.matchedWarehouseProduct);
                                   }
                                 }}
-                                className="hover:bg-teal-50/40 transition cursor-pointer"
+                                className="border-b border-black even:bg-neutral-50/70 hover:bg-teal-50/50 transition cursor-pointer"
                               >
-                                <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                                <td className="py-2.5 px-2.5 text-center font-mono text-neutral-500 border-b border-r border-black">
                                   {idx + 1}
                                 </td>
-                                <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                                <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                                   {item.dateStr}
                                 </td>
-                                <td className="py-2.5 px-3">
+                                <td className="py-2.5 px-3 border-b border-r border-black">
                                   <div className="font-bold text-neutral-900">
                                     <span className="text-teal-800">{item.brand}</span> — {item.productName}
                                   </div>
@@ -1621,10 +1823,10 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                     </div>
                                   )}
                                 </td>
-                                <td className="py-2.5 px-3 font-medium text-neutral-800">
+                                <td className="py-2.5 px-3 font-medium text-neutral-800 border-b border-r border-black">
                                   {item.clientName || '-'}
                                 </td>
-                                <td className="py-2.5 px-3 text-right font-mono font-extrabold text-teal-700">
+                                <td className="py-2.5 px-3 text-right font-mono font-extrabold text-teal-700 border-b border-r border-black">
                                   +{formatNumber(item.pieces)} dona
                                   {item.secondaryDisplay && (
                                     <div className="text-[10px] font-normal text-neutral-500">
@@ -1632,10 +1834,10 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                     </div>
                                   )}
                                 </td>
-                                <td className="py-2.5 px-3 text-right font-mono font-semibold text-neutral-800">
+                                <td className="py-2.5 px-3 text-right font-mono font-semibold text-neutral-800 border-b border-r border-black">
                                   {item.totalValue ? formatMoney(item.totalValue) : '-'}
                                 </td>
-                                <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-600">
+                                <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-600 border-b border-black">
                                   @{item.author}
                                 </td>
                               </tr>
@@ -1677,52 +1879,52 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  <div className="rounded-2xl border border-amber-300 overflow-hidden">
+                  <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
                     <StickyTableWrapper maxHeightClassName="max-h-[50vh]">
-                      <table className="w-full min-w-[780px] text-left text-xs">
-                        <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                      <table className="w-full min-w-[780px] text-left text-xs border-collapse">
+                        <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
                           <tr>
-                            <th className="py-3 px-3 w-10 text-center">№</th>
-                            <th className="py-3 px-3 w-28">Sana</th>
-                            <th className="py-3 px-3">Qaytgan mahsulot nomi</th>
-                            <th className="py-3 px-3">Qaytargan mijoz</th>
-                            <th className="py-3 px-3 text-right">Qaytgan miqdor</th>
-                            <th className="py-3 px-3 text-right">Qiymati</th>
-                            <th className="py-3 px-3">Agent / Holat</th>
+                            <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
+                            <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Sana</th>
+                            <th className="py-3 px-3 border-b-2 border-r border-black">Qaytgan mahsulot nomi</th>
+                            <th className="py-3 px-3 border-b-2 border-r border-black">Qaytargan mijoz</th>
+                            <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qaytgan miqdor</th>
+                            <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qiymati</th>
+                            <th className="py-3 px-3 border-b-2 border-black">Agent / Holat</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-neutral-200 bg-white">
+                        <tbody className="bg-white divide-y divide-black">
                           {filteredReturnsNotInWh.length === 0 ? (
                             <tr>
-                              <td colSpan={7} className="py-8 text-center text-neutral-500 text-xs">
+                              <td colSpan={7} className="py-8 text-center text-neutral-500 text-xs border-b border-black">
                                 Omborda mavjud bo&apos;lmagan mahsulot qaytishi hozircha mavjud emas.
                               </td>
                             </tr>
                           ) : (
                             filteredReturnsNotInWh.map((item, idx) => (
-                              <tr key={item.id} className="hover:bg-amber-50/40 transition">
-                                <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                              <tr key={item.id} className="border-b border-black even:bg-neutral-50/70 hover:bg-amber-50/50 transition">
+                                <td className="py-2.5 px-2.5 text-center font-mono text-neutral-500 border-b border-r border-black">
                                   {idx + 1}
                                 </td>
-                                <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                                <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                                   {item.dateStr}
                                 </td>
-                                <td className="py-2.5 px-3">
+                                <td className="py-2.5 px-3 border-b border-r border-black">
                                   <div className="font-bold text-neutral-900">{item.productName}</div>
                                   <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
                                     Omborda mavjud emas
                                   </span>
                                 </td>
-                                <td className="py-2.5 px-3 font-medium text-neutral-800">
+                                <td className="py-2.5 px-3 font-medium text-neutral-800 border-b border-r border-black">
                                   {item.clientName || '-'}
                                 </td>
-                                <td className="py-2.5 px-3 text-right font-mono font-extrabold text-amber-800">
+                                <td className="py-2.5 px-3 text-right font-mono font-extrabold text-amber-800 border-b border-r border-black">
                                   {item.quantityDisplay}
                                 </td>
-                                <td className="py-2.5 px-3 text-right font-mono font-semibold text-neutral-800">
+                                <td className="py-2.5 px-3 text-right font-mono font-semibold text-neutral-800 border-b border-r border-black">
                                   {item.totalValue ? formatMoney(item.totalValue) : '-'}
                                 </td>
-                                <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-600">
+                                <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-600 border-b border-black">
                                   @{item.author}
                                 </td>
                               </tr>
@@ -1762,33 +1964,33 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-violet-200 overflow-hidden">
+              <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
                 <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
-                  <table className="w-full min-w-[900px] text-left text-xs">
-                    <thead className="bg-rose-50 text-black text-[11px] font-bold sticky top-0 z-10">
+                  <table className="w-full min-w-[960px] text-left text-xs border-collapse">
+                    <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
                       <tr>
-                        <th className="py-3 px-3 w-10 text-center">№</th>
-                        <th className="py-3 px-3 w-28">Kirim sanasi</th>
-                        <th className="py-3 px-3">Brend / Mahsulot nomi</th>
-                        <th className="py-3 px-3 text-right">Miqdor</th>
-                        <th className="py-3 px-3 text-right">Kirim narxi</th>
-                        <th className="py-3 px-3">Yetkazib beruvchi</th>
-                        <th className="py-3 px-3 text-right">Jami summa</th>
-                        <th className="py-3 px-3">Kim kiritdi</th>
-                        <th className="py-3 px-3">Izoh</th>
+                        <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
+                        <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Kirim sanasi</th>
+                        <th className="py-3 px-3 border-b-2 border-r border-black">Brend / Mahsulot nomi</th>
+                        <th className="py-3 px-3 text-right border-b-2 border-r border-black">Miqdor</th>
+                        <th className="py-3 px-3 text-right border-b-2 border-r border-black">Kirim narxi</th>
+                        <th className="py-3 px-3 border-b-2 border-r border-black">Yetkazib beruvchi</th>
+                        <th className="py-3 px-3 text-right border-b-2 border-r border-black">Jami summa</th>
+                        <th className="py-3 px-3 border-b-2 border-r border-black">Kim kiritdi</th>
+                        <th className="py-3 px-3 border-b-2 border-r border-black last:border-r-0">Izoh</th>
                         {(onUpdateZakupIntake || onDeleteZakupIntake) && (
-                          <th className="py-3 px-3 w-32 text-center">Amal</th>
+                          <th className="py-3 px-3 w-28 text-center border-b-2 border-black">Amal</th>
                         )}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-neutral-200 bg-white">
+                    <tbody className="bg-white divide-y divide-black">
                       {filteredZakup.length === 0 ? (
                         <tr>
                           <td
                             colSpan={onUpdateZakupIntake || onDeleteZakupIntake ? 10 : 9}
-                            className="py-10 text-center text-neutral-500 text-xs"
+                            className="py-10 text-center text-neutral-500 text-xs border-b border-black"
                           >
-                            Tanlangan sana va qidiruv bo&apos;yicha zakup kirimlari topilmadi.
+                            Tanlangan filtr va sana bo&apos;yicha zakup kirimlari topilmadi.
                           </td>
                         </tr>
                       ) : (
@@ -1803,17 +2005,17 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                   setSelectedProductForHistory(matchedWh);
                                 }
                               }}
-                              className={`hover:bg-violet-50/40 transition ${
+                              className={`border-b border-black even:bg-neutral-50/70 hover:bg-violet-50/50 transition ${
                                 matchedWh ? 'cursor-pointer' : ''
                               }`}
                             >
-                              <td className="py-2.5 px-3 text-center font-mono text-neutral-500">
+                              <td className="py-2.5 px-2.5 text-center font-mono text-neutral-500 border-b border-r border-black">
                                 {idx + 1}
                               </td>
-                              <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                              <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                                 {z.intakeDate || '-'}
                               </td>
-                              <td className="py-2.5 px-3">
+                              <td className="py-2.5 px-3 border-b border-r border-black">
                                 <div className="font-bold text-neutral-900">
                                   {z.brand && z.brand !== 'Umumiy' ? (
                                     <span className="text-violet-800">{z.brand} — </span>
@@ -1826,7 +2028,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                   </div>
                                 )}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono">
+                              <td className="py-2.5 px-3 text-right font-mono border-b border-r border-black">
                                 <span className="font-extrabold text-violet-900">
                                   {formatNumber(z.quantity)} {z.unitLabel || 'dona'}
                                 </span>
@@ -1836,31 +2038,33 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                   </div>
                                 )}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono font-semibold text-neutral-800 whitespace-nowrap">
+                              <td className="py-2.5 px-3 text-right font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                                 {formatMoney(z.purchasePrice)}
                                 <span className="text-[10px] text-neutral-500 font-sans">
                                   {' '}
                                   / {z.unitLabel || 'dona'}
                                 </span>
                               </td>
-                              <td className="py-2.5 px-3 text-xs font-semibold text-violet-900">
+                              <td className="py-2.5 px-3 text-xs font-semibold text-violet-900 border-b border-r border-black">
                                 {z.supplierName || <span className="text-neutral-400 font-normal">-</span>}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono font-extrabold text-violet-950 whitespace-nowrap">
+                              <td className="py-2.5 px-3 text-right font-mono font-extrabold text-violet-950 whitespace-nowrap border-b border-r border-black">
                                 {formatMoney(z.totalSum)}
                               </td>
-                              <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-700">
+                              <td className="py-2.5 px-3 font-mono text-[11px] text-neutral-700 border-b border-r border-black">
                                 @{z.createdBy || 'admin'}
                               </td>
                               <td
-                                className="py-2.5 px-3 text-[11px] text-neutral-600 max-w-[220px] truncate"
+                                className={`py-2.5 px-3 text-[11px] text-neutral-600 max-w-[220px] truncate border-b border-black ${
+                                  onUpdateZakupIntake || onDeleteZakupIntake ? 'border-r' : ''
+                                }`}
                                 title={z.note}
                               >
                                 {z.note || '-'}
                               </td>
                               {(onUpdateZakupIntake || onDeleteZakupIntake) && (
                                 <td
-                                  className="py-2.5 px-3 text-center"
+                                  className="py-2.5 px-2.5 text-center border-b border-black"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   {isConfirming && onDeleteZakupIntake ? (
@@ -1915,17 +2119,17 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                       )}
                     </tbody>
                     {filteredZakup.length > 0 && (
-                      <tfoot className="bg-violet-50 border-t-2 border-violet-300 font-bold text-xs">
+                      <tfoot className="bg-violet-50 border-t-2 border-black font-bold text-xs">
                         <tr>
-                          <td colSpan={3} className="py-3 px-3 text-right text-violet-950 uppercase">
+                          <td colSpan={3} className="py-3 px-3 text-right text-violet-950 uppercase border-r border-black">
                             UMUMIY JAMI ({filteredZakup.length} ta zakup):
                           </td>
-                          <td className="py-3 px-3 text-right font-mono font-extrabold text-violet-950 whitespace-nowrap">
+                          <td className="py-3 px-3 text-right font-mono font-extrabold text-violet-950 whitespace-nowrap border-r border-black">
                             {formatNumber(stats.zakupTotalPieces)} dona
                           </td>
-                          <td className="py-3 px-3 text-right text-neutral-500">—</td>
-                          <td className="py-3 px-3 text-neutral-500">—</td>
-                          <td className="py-3 px-3 text-right font-mono font-extrabold text-violet-950 text-sm whitespace-nowrap">
+                          <td className="py-3 px-3 text-right text-neutral-500 border-r border-black">—</td>
+                          <td className="py-3 px-3 text-neutral-500 border-r border-black">—</td>
+                          <td className="py-3 px-3 text-right font-mono font-extrabold text-violet-950 text-sm whitespace-nowrap border-r border-black">
                             {formatMoney(stats.zakupTotalSum)}
                           </td>
                           <td colSpan={onUpdateZakupIntake || onDeleteZakupIntake ? 3 : 2}></td>

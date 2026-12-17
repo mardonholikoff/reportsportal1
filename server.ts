@@ -110,10 +110,19 @@ function loadState(): SharedStateStore {
       for (const p of normalizedProfiles) {
         profilesMap[p.username] = p;
       }
+      const cleanedWhMap: Record<string, any> = {};
+      if (parsed.warehouseProducts && typeof parsed.warehouseProducts === 'object') {
+        for (const [k, v] of Object.entries(parsed.warehouseProducts)) {
+          if (v && typeof v === 'object') {
+            const { yukXatiName: _drop, ...rest } = v as any;
+            cleanedWhMap[k] = rest;
+          }
+        }
+      }
       return {
         clients: parsed.clients || {},
         dailyPlans: parsed.dailyPlans || {},
-        warehouseProducts: parsed.warehouseProducts || {},
+        warehouseProducts: cleanedWhMap,
         zakupIntakes: parsed.zakupIntakes || {},
         monthlyPlans: parsed.monthlyPlans || {},
         systemLogs: parsed.systemLogs || {},
@@ -826,8 +835,9 @@ function mergePayloadIntoState(
   }
 
   if (Array.isArray(payload.warehouseProducts)) {
-    for (const w of payload.warehouseProducts) {
-      if (!w || !w.id || delWhSet.has(w.id) || isLegacyWipedRecord(w.id)) continue;
+    for (const rawW of payload.warehouseProducts) {
+      if (!rawW || !rawW.id || delWhSet.has(rawW.id) || isLegacyWipedRecord(rawW.id)) continue;
+      const { yukXatiName: _drop, ...w } = rawW as any;
       const existing = sharedState.warehouseProducts[w.id];
       if (!existing) {
         sharedState.warehouseProducts[w.id] = w;
@@ -843,14 +853,16 @@ function mergePayloadIntoState(
           (incomingMs === existingMs &&
             (incomingEdits > existingEdits || incomingHist >= existingHist))
         ) {
+          const resolvedSecondary =
+            w.secondaryName !== undefined ? w.secondaryName : existing.secondaryName;
           sharedState.warehouseProducts[w.id] = {
             ...w,
-            yukXatiName: w.yukXatiName || existing.yukXatiName,
+            ...(resolvedSecondary ? { secondaryName: resolvedSecondary } : { secondaryName: undefined }),
           };
-        } else if (!existing.yukXatiName && w.yukXatiName) {
+        } else if (existing.secondaryName === undefined && w.secondaryName !== undefined) {
           sharedState.warehouseProducts[w.id] = {
             ...existing,
-            yukXatiName: w.yukXatiName,
+            secondaryName: w.secondaryName,
           };
         }
       }

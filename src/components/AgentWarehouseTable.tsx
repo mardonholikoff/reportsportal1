@@ -19,6 +19,7 @@ import {
 import { exportWarehouseInventoryToXLSX } from '../utils/excelExport';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
 import { matchesWarehouseProductSearch } from '../utils/searchMatch';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
 
 interface Props {
   products: WarehouseProduct[];
@@ -239,6 +240,8 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
               disabled={isExportingExcel || filteredProducts.length === 0}
               onClick={async () => {
                 if (isExportingExcel || filteredProducts.length === 0) return;
+                const variant = await requestExportVariant({ actionLabel: 'Ombor (Excel)' });
+                if (!variant) return;
                 setIsExportingExcel(true);
                 try {
                   const filterParts: string[] = [];
@@ -255,6 +258,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
                     includeMinSellingPrice: showAllMinPrices,
                     filterSummary: filterParts.join(', '),
                     agentMinimalExport: true,
+                    nameVariant: variant,
                   });
                 } finally {
                   setIsExportingExcel(false);

@@ -76,6 +76,7 @@ import { AddWarehouseDebtModal } from './components/AddWarehouseDebtModal';
 import { AgentRemindersSection } from './components/AgentRemindersSection';
 import { AdminExcelComparisonSection } from './components/AdminExcelComparisonSection';
 import { UserDevicesModal } from './components/UserDevicesModal';
+import { ExportVariantModal } from './components/ExportVariantModal';
 import {
   addSystemLog,
   getLocalSystemLogs,
@@ -5213,6 +5214,8 @@ export default function App() {
           }}
         />
       )}
+
+      <ExportVariantModal />
     </div>
   );
 }

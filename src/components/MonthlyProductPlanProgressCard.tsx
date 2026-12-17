@@ -30,6 +30,7 @@ import { storageService } from '../services/storage';
 import { formatDate, getAgentDisplayName } from '../utils/format';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { exportMonthlyProductPlanToExcel } from '../utils/exportMonthlyPlanExcel';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
 
 interface MonthlyProductPlanProgressCardProps {
   plan: MonthlyPlan | null;
@@ -118,6 +119,8 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
 
   const handleExportExcel = async () => {
     if (!plan || !progress) return;
+    const variant = await requestExportVariant({ actionLabel: '1 oylik mahsulot rejasi (Excel)' });
+    if (!variant) return;
     setIsExportingExcel(true);
     try {
       const mStat = progress.targetResults[0] || {
@@ -163,6 +166,8 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
         overallRemainingQuantity: mStat.remainingQuantity ?? 0,
         overallPercentage: progress.overallPercentage,
         productColumns: Array.from(prodColsMap.values()),
+        nameVariant: variant,
+        warehouseProducts: storageService.getWarehouseProducts(),
         clients: (progress.clientPlanResults || []).map((cr) => ({
           clientName: cr.clientName,
           plannedProducts: cr.plannedProducts || [],

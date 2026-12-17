@@ -59,7 +59,6 @@ import {
   sanitizeDailyPlanRecord,
   sanitizeMonthlyPlanRecord,
 } from '../utils/inputSanitizers';
-import { ensureWarehouseYukXatiNames } from '../utils/yukXatiCatalog';
 export { getPlanDateKey, getClosedDateKey };
 
 const STORAGE_EN_US_MAX2_FMT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
@@ -4623,8 +4622,11 @@ class StorageService {
         });
       }
 
+      const { yukXatiName: _dropLegacy, ...cleanP } = p as WarehouseProduct & {
+        yukXatiName?: unknown;
+      };
       return {
-        ...p,
+        ...cleanP,
         currency: 'USD',
         minSellingPricingUnitType: p.minSellingPricingUnitType || p.pricingUnitType || 'piece',
         minSellingPrice: p.minSellingPrice !== undefined ? p.minSellingPrice : p.price || 0,
@@ -4647,33 +4649,28 @@ class StorageService {
       const deletedIds = getDeletedWarehouseIds();
       const data = localStorage.getItem(WAREHOUSE_KEY);
       if (!data) {
-        const { products: initialFiltered } = ensureWarehouseYukXatiNames(
-          INITIAL_WAREHOUSE_PRODUCTS.filter((p) => !deletedIds.has(p.id)).map(
-            ensureInitialMetadata
-          )
-        );
+        const initialFiltered = INITIAL_WAREHOUSE_PRODUCTS.filter(
+          (p) => !deletedIds.has(p.id)
+        ).map(ensureInitialMetadata);
         localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(initialFiltered));
         this.warehouseCache = initialFiltered;
         return initialFiltered;
       }
       const parsed: WarehouseProduct[] = JSON.parse(data);
-      const filteredBase = parsed
+      const hadLegacyYukXati = parsed.some((p: any) => p && 'yukXatiName' in p);
+      const cleanedBase = parsed
         .filter((p) => p && p.id && !deletedIds.has(p.id) && !isLegacyWipedRecord(p.id))
         .map(ensureInitialMetadata);
-      const { products: withYukXatiNames, changed: namesChanged } =
-        ensureWarehouseYukXatiNames(filteredBase);
-      if (withYukXatiNames.length !== parsed.length || namesChanged) {
-        localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(withYukXatiNames));
+      if (cleanedBase.length !== parsed.length || hadLegacyYukXati) {
+        localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(cleanedBase));
       }
-      this.warehouseCache = withYukXatiNames;
-      return withYukXatiNames;
+      this.warehouseCache = cleanedBase;
+      return cleanedBase;
     } catch {
       const deletedIds = getDeletedWarehouseIds();
-      const { products: fallback } = ensureWarehouseYukXatiNames(
-        INITIAL_WAREHOUSE_PRODUCTS.filter((p) => !deletedIds.has(p.id)).map(
-          ensureInitialMetadata
-        )
-      );
+      const fallback = INITIAL_WAREHOUSE_PRODUCTS.filter(
+        (p) => !deletedIds.has(p.id)
+      ).map(ensureInitialMetadata);
       this.warehouseCache = fallback;
       return fallback;
     }
@@ -4682,10 +4679,9 @@ class StorageService {
   public saveWarehouseProducts(items: WarehouseProduct[]): void {
     try {
       const deletedIds = getDeletedWarehouseIds();
-      const cleaned = items
+      const cleanItems = items
         .filter((p) => p && p.id && !deletedIds.has(p.id) && !isLegacyWipedRecord(p.id))
         .map((p) => sanitizeWarehouseProductRecord(p));
-      const { products: cleanItems } = ensureWarehouseYukXatiNames(cleaned);
       localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(cleanItems));
       this.warehouseCache = null;
       this.notify();
@@ -4876,10 +4872,10 @@ class StorageService {
       id: existing.id,
       createdAt: existing.createdAt,
       currency: 'USD',
-      yukXatiName:
-        productData.yukXatiName && productData.yukXatiName.trim()
-          ? productData.yukXatiName.trim()
-          : existing.yukXatiName,
+      secondaryName:
+        productData.secondaryName !== undefined
+          ? productData.secondaryName.trim() || undefined
+          : existing.secondaryName,
       initialIntakeDate: nextInitialDate,
       initialIntakeUnitType: nextInitialUnitType,
       initialIntakeQuantity: nextInitialQty,
@@ -4892,6 +4888,40 @@ class StorageService {
     products[index] = updatedProduct;
     this.saveWarehouseProducts(products);
     return this.getWarehouseProducts().find((p) => p.id === existing.id) || updatedProduct;
+  }
+
+  public updateWarehouseSecondaryNames(
+    updates: Array<{ id: string; secondaryName: string }>
+  ): WarehouseProduct[] {
+    if (!Array.isArray(updates) || updates.length === 0) return [];
+    const products = [...this.getWarehouseProducts()];
+    const updateMap = new Map<string, string>();
+    updates.forEach((u) => {
+      if (u && u.id) {
+        updateMap.set(u.id, (u.secondaryName || '').replace(/\s+/g, ' ').trim());
+      }
+    });
+    const nowIso = new Date().toISOString();
+    const changedProducts: WarehouseProduct[] = [];
+
+    const nextProducts = products.map((p) => {
+      if (!updateMap.has(p.id)) return p;
+      const nextSec = updateMap.get(p.id) || '';
+      const prevSec = (p.secondaryName || '').replace(/\s+/g, ' ').trim();
+      if (nextSec === prevSec) return p;
+      const updated: WarehouseProduct = {
+        ...p,
+        secondaryName: nextSec || undefined,
+      };
+      (updated as any).updatedAt = nowIso;
+      changedProducts.push(updated);
+      return updated;
+    });
+
+    if (changedProducts.length > 0) {
+      this.saveWarehouseProducts(nextProducts);
+    }
+    return changedProducts;
   }
 
   public updateWarehouseInitialStock(

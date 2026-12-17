@@ -25,6 +25,8 @@ import {
   exportClientProductAnalyticsToXLSX,
   ClientBlock2ExportRow,
 } from '../utils/excelExport';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
+import { resolveRawProductNameByVariant } from '../utils/productNameVariant';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import {
   Search,
@@ -761,6 +763,8 @@ export const ClientTable: React.FC<Props> = ({
   }, [filteredClients, clients.length, clientBlock1BalanceMap]);
 
   const handleExportExcel = async () => {
+    const variant = await requestExportVariant({ actionLabel: 'Mijozlar jadvali (Excel)' });
+    if (!variant) return;
     try {
       setIsExporting(true);
       const sourceList = filteredClients.length > 0 ? filteredClients : clients;
@@ -1835,6 +1839,10 @@ export const ClientTable: React.FC<Props> = ({
   };
 
   const handleExportBlock2Excel = async () => {
+    const variant = await requestExportVariant({
+      actionLabel: 'Mijozlarga berilgan mahsulotlar (Excel)',
+    });
+    if (!variant) return;
     try {
       setIsExportingBlock2(true);
       const periodLabel =
@@ -1846,10 +1854,16 @@ export const ClientTable: React.FC<Props> = ({
 
       const exportRows: ClientBlock2ExportRow[] = block2FilteredRows.map((r) => ({
         client: r.client,
-        productsSummaryLines: r.matchedProducts.map(
-          (mp, mpIdx) =>
-            `${mpIdx + 1}. ${mp.productName} — ${formatNumber(mp.totalQuantity)} dona | ${formatMoney(mp.totalSumUsd)} | ${mp.timesDelivered} marta`
-        ),
+        productsSummaryLines: r.matchedProducts.map((mp, mpIdx) => {
+          const whId = mp.productKey.startsWith('wh:') ? mp.productKey.slice(3) : undefined;
+          const displayName = resolveRawProductNameByVariant(
+            mp.productName,
+            variant,
+            warehouseProducts,
+            whId
+          );
+          return `${mpIdx + 1}. ${displayName} — ${formatNumber(mp.totalQuantity)} dona | ${formatMoney(mp.totalSumUsd)} | ${mp.timesDelivered} marta`;
+        }),
         totalDeliveryEventsCount: r.totalTimesDelivered,
         totalQuantity: r.totalQuantity,
         paidSumUsd: r.paidSumUsd,

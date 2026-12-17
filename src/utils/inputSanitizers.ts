@@ -452,8 +452,13 @@ export function sanitizeWarehouseProductRecord(product: WarehouseProduct): Wareh
     decimals: 3,
   });
 
+  const { yukXatiName: _legacyYukXatiName, secondaryName: rawSecondaryName, ...cleanProductRest } =
+    product as WarehouseProduct & { yukXatiName?: unknown };
+  const cleanSecondaryName =
+    rawSecondaryName !== undefined ? sanitizeTextSafe(String(rawSecondaryName), 250) : '';
+
   return {
-    ...product,
+    ...cleanProductRest,
     id: sanitizeTextSafe(product.id, 128),
     brand: sanitizeTextSafe(product.brand, 160),
     name: sanitizeTextSafe(product.name, 300),
@@ -497,9 +502,7 @@ export function sanitizeWarehouseProductRecord(product: WarehouseProduct): Wareh
       ? { minSellingPrice: sanitizeNonNegativeNumber(product.minSellingPrice, 0, { decimals: 2 }) }
       : {}),
     ...(product.notes !== undefined ? { notes: sanitizeTextSafe(product.notes, 1000) } : {}),
-    ...(product.yukXatiName !== undefined
-      ? { yukXatiName: sanitizeTextSafe(product.yukXatiName, 400) }
-      : {}),
+    ...(cleanSecondaryName ? { secondaryName: cleanSecondaryName } : {}),
     ...(Array.isArray(product.stockHistory)
       ? { stockHistory: product.stockHistory.map(sanitizeWarehouseStockLog) }
       : {}),

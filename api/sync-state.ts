@@ -311,8 +311,9 @@ function mergeTwoStates(base: any, incoming: any) {
   const whMap = new Map<string, any>();
   for (const src of [base.warehouseProducts, incoming?.warehouseProducts]) {
     if (!Array.isArray(src)) continue;
-    for (const w of src) {
-      if (!w || !w.id || delWh.has(w.id) || isLegacyWipedRecord(w.id)) continue;
+    for (const rawW of src) {
+      if (!rawW || !rawW.id || delWh.has(rawW.id) || isLegacyWipedRecord(rawW.id)) continue;
+      const { yukXatiName: _drop, ...w } = rawW as any;
       const ex = whMap.get(w.id);
       if (!ex) {
         whMap.set(w.id, w);
@@ -327,14 +328,16 @@ function mergeTwoStates(base: any, incoming: any) {
           incMs > exMs ||
           (incMs === exMs && (incEdits > exEdits || incHist >= exHist))
         ) {
+          const resolvedSecondary =
+            w.secondaryName !== undefined ? w.secondaryName : ex.secondaryName;
           whMap.set(w.id, {
             ...w,
-            yukXatiName: w.yukXatiName || ex.yukXatiName,
+            ...(resolvedSecondary ? { secondaryName: resolvedSecondary } : { secondaryName: undefined }),
           });
-        } else if (!ex.yukXatiName && w.yukXatiName) {
+        } else if (ex.secondaryName === undefined && w.secondaryName !== undefined) {
           whMap.set(w.id, {
             ...ex,
-            yukXatiName: w.yukXatiName,
+            secondaryName: w.secondaryName,
           });
         }
       }

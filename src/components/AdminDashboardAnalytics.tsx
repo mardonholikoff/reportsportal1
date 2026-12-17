@@ -45,6 +45,8 @@ import {
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
 import { buildWarehouseChronologyMap, ProductChronologyResult } from '../utils/warehouseChronology';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
+import { ProductNameVariant, resolveRawProductNameByVariant } from '../utils/productNameVariant';
 import {
   Package,
   History,
@@ -116,7 +118,18 @@ type ProductDeliverySortMode =
   | 'name_asc';
 
 type ActionFilterType = 'all' | 'telefon qilindi' | 'joyiga borildi' | 'telefon qilindi + joyiga borildi';
-type AnalyticsActionItem = ActionExportItem & { clientId?: string; dateStr?: string };
+interface ActionProductEntryRef {
+  warehouseId?: string;
+  name: string;
+  quantity: number;
+  unit: string;
+}
+type AnalyticsActionItem = ActionExportItem & {
+  clientId?: string;
+  dateStr?: string;
+  deliveredEntries?: ActionProductEntryRef[];
+  returnedEntries?: ActionProductEntryRef[];
+};
 
 const MONTH_NAMES = [
   'Yanvar',
@@ -362,6 +375,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   }, [effectiveBlockView, internalProducts, block1SnapshotDate, block1ChronologyMap]);
 
   const handleExportStockExcel = async () => {
+    const variant = await requestExportVariant({ actionLabel: 'Ombor qoldig‘i (Excel)' });
+    if (!variant) return;
     try {
       setIsExportingStock(true);
       const filterLabel = [
@@ -371,7 +386,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         .filter(Boolean)
         .join(', ') || "Barcha mahsulotlar";
 
-      await exportWarehouseToExcel(filteredProducts, filterLabel, showBlock1Prices);
+      await exportWarehouseToExcel(filteredProducts, filterLabel, showBlock1Prices, variant);
     } catch (err) {
       console.error("Stock Excel export error:", err);
     } finally {
@@ -1169,6 +1184,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   }, [filteredAnnualClients, internalClients.length]);
 
   const handleExportClientsExcel = async () => {
+    const variant = await requestExportVariant({ actionLabel: 'Mijozlar yillik tahlili (Excel)' });
+    if (!variant) return;
     try {
       setIsExportingClients(true);
       const filterLabel = [
@@ -1319,6 +1336,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 detailSeq += 1;
                 targetPaid.items!.push({
                   id: `${plan.id}_b3paid_${detailSeq}`,
+                  warehouseId: p.warehouseId,
                   timestamp: timeStr,
                   name: p.name,
                   quantity: paidQty,
@@ -1344,6 +1362,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 detailSeq += 1;
                 targetCredit.items!.push({
                   id: `${plan.id}_b3cred_${detailSeq}`,
+                  warehouseId: p.warehouseId,
                   timestamp: timeStr,
                   name: p.name,
                   quantity: creditQty,
@@ -1381,6 +1400,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               detailSeq += 1;
               targetObj.items!.push({
                 id: `${plan.id}_b3prod_${detailSeq}`,
+                warehouseId: p.warehouseId,
                 timestamp: timeStr,
                 name: p.name,
                 quantity: qty,
@@ -1713,6 +1733,10 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   }, [filteredDeliveryClients]);
 
   const handleExportDeliveryExcel = async () => {
+    const variant = await requestExportVariant({
+      actionLabel: 'Mahsulot yetkazish yillik tahlili (Excel)',
+    });
+    if (!variant) return;
     try {
       setIsExportingDelivery(true);
       const filterLabel = [
@@ -1722,7 +1746,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         .filter(Boolean)
         .join(', ') || "Barcha mijozlar";
 
-      await exportClientProductsAnnualToExcel(filteredDeliveryClients, delivYear, filterLabel);
+      await exportClientProductsAnnualToExcel(
+        filteredDeliveryClients,
+        delivYear,
+        filterLabel,
+        variant,
+        internalProducts
+      );
     } catch (err) {
       console.error("Delivery Excel export error:", err);
     } finally {
@@ -1855,6 +1885,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       let returnedCount = 0;
       const deliveredDescList: string[] = [];
       const returnedDescList: string[] = [];
+      const deliveredEntriesList: ActionProductEntryRef[] = [];
+      const returnedEntriesList: ActionProductEntryRef[] = [];
       const notesList: string[] = [];
 
       let sawCall = false;
@@ -1945,12 +1977,24 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           const u = (p.unit || 'dona').toLowerCase() === 'birlik' ? 'dona' : p.unit || 'dona';
           const desc = `${p.name} (${p.quantity} ${u})`;
           if (!deliveredDescList.includes(desc)) deliveredDescList.push(desc);
+          deliveredEntriesList.push({
+            warehouseId: p.warehouseId,
+            name: p.name,
+            quantity: p.quantity,
+            unit: u,
+          });
         });
 
         (act.productsReturned || []).forEach((r) => {
           const u = (r.unit || 'dona').toLowerCase() === 'birlik' ? 'dona' : r.unit || 'dona';
           const desc = `${r.name} (${r.quantity} ${u})`;
           if (!returnedDescList.includes(desc)) returnedDescList.push(desc);
+          returnedEntriesList.push({
+            warehouseId: (r as any).warehouseId || r.productId,
+            name: r.name,
+            quantity: r.quantity,
+            unit: u,
+          });
           returnedCount += r.quantity || 0;
         });
 
@@ -2012,6 +2056,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           totalDeliveredSum: totalDeliv,
           returnedProductsDesc: returnedDescList.join(', '),
           returnedCount,
+          deliveredEntries: deliveredEntriesList,
+          returnedEntries: returnedEntriesList,
           note: notesList.join('; '),
         });
       } else {
@@ -2042,6 +2088,18 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         existing.deliveredPaidSum += paidDeliv;
         existing.totalDeliveredSum += totalDeliv;
         existing.returnedCount += returnedCount;
+        if (deliveredEntriesList.length > 0) {
+          existing.deliveredEntries = [
+            ...(existing.deliveredEntries || []),
+            ...deliveredEntriesList,
+          ];
+        }
+        if (returnedEntriesList.length > 0) {
+          existing.returnedEntries = [
+            ...(existing.returnedEntries || []),
+            ...returnedEntriesList,
+          ];
+        }
         if (deliveredDescList.length > 0) {
           const mergedDel = new Set(
             [...(existing.deliveredProductsDesc ? existing.deliveredProductsDesc.split(', ') : []), ...deliveredDescList].filter(Boolean)
@@ -2196,7 +2254,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       returnedProductsDesc: string;
       returnedCount: number;
       notes: string[];
-      rawItems: ActionExportItem[];
+      rawItems: AnalyticsActionItem[];
     }>();
 
     baseFilteredActionItems.forEach((item) => {
@@ -2310,7 +2368,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       returnedProductsDesc: string;
       returnedCount: number;
       notes: string[];
-      rawItems: ActionExportItem[];
+      rawItems: AnalyticsActionItem[];
     }> = [];
 
     map.forEach((group) => {
@@ -2453,7 +2511,24 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   }, [filteredActionItems]);
 
   // 4-Blok Excel Export with solid black borders
+  const formatActionEntriesDesc = (
+    entries: ActionProductEntryRef[] | undefined,
+    fallbackDesc: string,
+    variant: ProductNameVariant
+  ): string => {
+    if (variant !== 'secondary' || !entries || entries.length === 0) return fallbackDesc;
+    const seen = new Set<string>();
+    entries.forEach((e) => {
+      const rName = resolveRawProductNameByVariant(e.name, variant, internalProducts, e.warehouseId);
+      const label = `${rName} (${e.quantity} ${e.unit})`;
+      seen.add(label);
+    });
+    return Array.from(seen).join(', ');
+  };
+
   const handleExportActionsExcel = async () => {
+    const variant = await requestExportVariant({ actionLabel: 'Agentlar amaliyotlari (Excel)' });
+    if (!variant) return;
     try {
       setIsExportingActions(true);
       const dateTitle = `${actionStartDate || 'Boshi'} dan ${actionEndDate || 'Hozirgacha'}`;
@@ -2467,41 +2542,83 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           : "Telefon + Joyiga borilgan";
 
       if (actionViewMode === 'consolidated') {
-        const exportList: ActionExportItem[] = consolidatedActionItems.map((g, idx) => ({
-          id: `cons_${idx}`,
-          timestamp: g.lastTimestamp,
-          agentUsername: g.agents.map(getAgentDisplayName).join(', '),
-          clientName: g.clientName,
-          clientPhone: g.clientPhone,
-          clientLocation: g.clientLocation,
-          actionDone: g.actionSummaryLabel,
-          actionCount: g.totalActionsCount,
-          actionTypeCounts: {
-            total: g.totalActionsCount,
-            visit: g.visitCount,
-            call: g.callCount,
-            both: g.callAndVisitCount,
-          },
-          receiptNaqd: g.receiptNaqd,
-          receiptKarta: g.receiptKarta,
-          receiptBank: g.receiptBank,
-          receiptQr: g.receiptQr,
-          totalReceipt: g.totalReceipt,
-          deliveredProductsDesc: g.deliveredProductsDesc,
-          deliveredCreditSum: g.deliveredCreditSum,
-          deliveredPaidSum: g.deliveredPaidSum,
-          totalDeliveredSum: g.totalDeliveredSum,
-          returnedProductsDesc: g.returnedProductsDesc,
-          returnedCount: g.returnedCount,
-          note: g.notes.join('; ') || '-',
-          rawItems: g.rawItems.map((ri) => ({
+        const exportList: ActionExportItem[] = consolidatedActionItems.map((g, idx) => {
+          const mappedRaw = g.rawItems.map((ri) => ({
             ...ri,
+            deliveredProductsDesc: formatActionEntriesDesc(
+              ri.deliveredEntries,
+              ri.deliveredProductsDesc,
+              variant
+            ),
+            returnedProductsDesc: formatActionEntriesDesc(
+              ri.returnedEntries,
+              ri.returnedProductsDesc,
+              variant
+            ),
             agentUsername:
               ri.agents && ri.agents.length > 0
                 ? ri.agents.map(getAgentDisplayName).join(', ')
                 : getAgentDisplayName(ri.agentUsername),
-          })),
-        }));
+          }));
+          const consDelDesc =
+            variant === 'secondary'
+              ? Array.from(
+                  new Set(
+                    mappedRaw
+                      .flatMap((ri) =>
+                        ri.deliveredProductsDesc && ri.deliveredProductsDesc !== '-'
+                          ? ri.deliveredProductsDesc.split(',').map((s) => s.trim())
+                          : []
+                      )
+                      .filter(Boolean)
+                  )
+                ).join(', ')
+              : g.deliveredProductsDesc;
+          const consRetDesc =
+            variant === 'secondary'
+              ? Array.from(
+                  new Set(
+                    mappedRaw
+                      .flatMap((ri) =>
+                        ri.returnedProductsDesc && ri.returnedProductsDesc !== '-'
+                          ? ri.returnedProductsDesc.split(',').map((s) => s.trim())
+                          : []
+                      )
+                      .filter(Boolean)
+                  )
+                ).join(', ')
+              : g.returnedProductsDesc;
+
+          return {
+            id: `cons_${idx}`,
+            timestamp: g.lastTimestamp,
+            agentUsername: g.agents.map(getAgentDisplayName).join(', '),
+            clientName: g.clientName,
+            clientPhone: g.clientPhone,
+            clientLocation: g.clientLocation,
+            actionDone: g.actionSummaryLabel,
+            actionCount: g.totalActionsCount,
+            actionTypeCounts: {
+              total: g.totalActionsCount,
+              visit: g.visitCount,
+              call: g.callCount,
+              both: g.callAndVisitCount,
+            },
+            receiptNaqd: g.receiptNaqd,
+            receiptKarta: g.receiptKarta,
+            receiptBank: g.receiptBank,
+            receiptQr: g.receiptQr,
+            totalReceipt: g.totalReceipt,
+            deliveredProductsDesc: consDelDesc,
+            deliveredCreditSum: g.deliveredCreditSum,
+            deliveredPaidSum: g.deliveredPaidSum,
+            totalDeliveredSum: g.totalDeliveredSum,
+            returnedProductsDesc: consRetDesc,
+            returnedCount: g.returnedCount,
+            note: g.notes.join('; ') || '-',
+            rawItems: mappedRaw,
+          };
+        });
         await exportAgentActionsToExcel(
           exportList,
           dateTitle,
@@ -2512,6 +2629,16 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         await exportAgentActionsToExcel(
           filteredActionItems.map((ri) => ({
             ...ri,
+            deliveredProductsDesc: formatActionEntriesDesc(
+              ri.deliveredEntries,
+              ri.deliveredProductsDesc,
+              variant
+            ),
+            returnedProductsDesc: formatActionEntriesDesc(
+              ri.returnedEntries,
+              ri.returnedProductsDesc,
+              variant
+            ),
             agentUsername:
               ri.agents && ri.agents.length > 0
                 ? ri.agents.map(getAgentDisplayName).join(', ')
@@ -3576,6 +3703,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   };
 
   const handleExportB5Excel = async () => {
+    const variant = await requestExportVariant({ actionLabel: 'Valyuta konvertatsiyasi (Excel)' });
+    if (!variant) return;
     try {
       setIsExportingB5(true);
       const dateLabel =
@@ -3908,6 +4037,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   }, [b6MatrixRows, b6DatesList]);
 
   const handleExportB6Excel = async () => {
+    const variant = await requestExportVariant({ actionLabel: 'Kunlik amallar matritsasi (Excel)' });
+    if (!variant) return;
     try {
       setIsExportingB6(true);
       const agentLabel =

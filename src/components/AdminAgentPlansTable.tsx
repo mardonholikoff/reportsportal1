@@ -45,6 +45,7 @@ import {
   Edit3,
 } from 'lucide-react';
 import { exportPlansDetailedToExcel } from '../utils/exportPlansDetailedExcel';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
 
 interface Props {
   plans: DailyPlanItem[];
@@ -1101,8 +1102,10 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
             <>
               <button
                 type="button"
-                onClick={() =>
-                  exportPlansDetailedToExcel(
+                onClick={async () => {
+                  const variant = await requestExportVariant({ actionLabel: 'Rejalar (Excel)' });
+                  if (!variant) return;
+                  await exportPlansDetailedToExcel(
                     filteredPlans.length > 0 ? filteredPlans : allSystemPlans,
                     resolvedClients,
                     allSystemPlans,
@@ -1114,9 +1117,10 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                         ? 'Yopilgan rejalar'
                         : 'Barcha (Yopilgan va Yopilmagan) rejalar'
                     } | Sana: ${dateScopeLabel}`,
-                    'Admin_Reja_va_Amallar_Batafsil'
-                  )
-                }
+                    'Admin_Reja_va_Amallar_Batafsil',
+                    variant
+                  );
+                }}
                 className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs flex items-center gap-1.5 cursor-pointer"
                 title="Yopilgan va yopilmagan har qanday amallarni to'liq va batafsil Excel (.xlsx) formatda yuklab olish"
               >

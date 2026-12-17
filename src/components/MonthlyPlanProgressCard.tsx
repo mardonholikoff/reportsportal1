@@ -4,6 +4,7 @@ import { storageService } from '../services/storage';
 import { formatMoney, formatDate, getAgentDisplayName } from '../utils/format';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { exportMonthlyDebtPlanToExcel } from '../utils/exportMonthlyPlanExcel';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
 import {
   Target,
   Calendar,
@@ -133,6 +134,8 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
 
   const handleExportExcel = async () => {
     if (!plan || !progress) return;
+    const variant = await requestExportVariant({ actionLabel: '1 oylik qarz rejasi (Excel)' });
+    if (!variant) return;
     setIsExportingExcel(true);
     try {
       const mainStat = progress.targetResults[0] || {

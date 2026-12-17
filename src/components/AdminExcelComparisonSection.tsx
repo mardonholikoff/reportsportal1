@@ -5,6 +5,8 @@ import { Client, DailyPlanItem, WarehouseProduct } from '../types';
 import { formatMoney, formatNumber } from '../utils/format';
 import { buildWarehouseChronologyMap } from '../utils/warehouseChronology';
 import { storageService } from '../services/storage';
+import { requestExportVariant } from '../utils/exportVariantPrompt';
+import { resolveRawProductNameByVariant } from '../utils/productNameVariant';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import {
   FileSpreadsheet,
@@ -70,6 +72,7 @@ interface ClientComparisonRow {
 
 interface WarehouseComparisonRow {
   key: string;
+  dbId?: string;
   status: 'match' | 'diff' | 'only_excel' | 'only_db';
   brand: string;
   dbName: string;
@@ -1580,6 +1583,7 @@ export const AdminExcelComparisonSection: React.FC<Props> = ({
 
         rows.push({
           key: aggKey,
+          dbId: entry.dbProduct.id,
           status: isMatch ? 'match' : 'diff',
           brand: entry.dbProduct.brand || entry.brand,
           dbName: entry.dbProduct.name,
@@ -1622,6 +1626,7 @@ export const AdminExcelComparisonSection: React.FC<Props> = ({
       const dbValue = getDbProductValue(w);
       rows.push({
         key: `only_db:${w.id}`,
+        dbId: w.id,
         status: 'only_db',
         brand: w.brand || '',
         dbName: w.name,
@@ -1705,6 +1710,12 @@ export const AdminExcelComparisonSection: React.FC<Props> = ({
 
   // Export comparison report to .xlsx
   const handleExportReport = async (mode: CompareTab) => {
+    const variant = await requestExportVariant({
+      actionLabel:
+        mode === 'clients' ? 'Mijozlar taqqoslash (Excel)' : 'Ombor taqqoslash (Excel)',
+    });
+    if (!variant) return;
+
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet(
       mode === 'clients' ? 'Mijozlar taqqoslash' : 'Ombor taqqoslash'
@@ -1760,10 +1771,13 @@ export const AdminExcelComparisonSection: React.FC<Props> = ({
         { header: 'Holat', key: 'status', width: 20 },
       ];
       filteredWhRows.forEach((r, idx) => {
+        const dbDisplayName = r.dbName
+          ? resolveRawProductNameByVariant(r.dbName, variant, warehouseProducts, r.dbId)
+          : '—';
         sheet.addRow({
           num: idx + 1,
           brand: r.brand || '—',
-          dbName: r.dbName || '—',
+          dbName: dbDisplayName,
           excelName: r.excelName || '—',
           mark: r.mark || '—',
           unit: r.unitLabel,
@@ -1856,10 +1870,13 @@ export const AdminExcelComparisonSection: React.FC<Props> = ({
           'Holat',
         ]);
         filteredWhRows.forEach((r, idx) => {
+          const dbDisplayName = r.dbName
+            ? resolveRawProductNameByVariant(r.dbName, variant, warehouseProducts, r.dbId)
+            : '—';
           aoa.push([
             idx + 1,
             r.brand || '—',
-            r.dbName || '—',
+            dbDisplayName,
             r.excelName || '—',
             r.mark || '—',
             r.unitLabel,

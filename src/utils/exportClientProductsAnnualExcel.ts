@@ -1,8 +1,11 @@
 import ExcelJS from 'exceljs';
-import { Client } from '../types';
+import { Client, WarehouseProduct } from '../types';
+import { ProductNameVariant, resolveRawProductNameByVariant } from './productNameVariant';
+import { storageService } from '../services/storage';
 
 export interface Block3ProductDetailItem {
   id: string;
+  warehouseId?: string;
   timestamp: string;
   name: string;
   quantity: number;
@@ -61,8 +64,11 @@ export interface ClientProductAnnualItem {
 export async function exportClientProductsAnnualToExcel(
   items: ClientProductAnnualItem[],
   year: number,
-  filterTitle = "Barcha mijozlar"
+  filterTitle = "Barcha mijozlar",
+  nameVariant: ProductNameVariant = 'primary',
+  warehouseProducts?: WarehouseProduct[]
 ): Promise<void> {
+  const whList = warehouseProducts || storageService.getWarehouseProducts();
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Savdo Boshqaruv Tizimi';
   workbook.created = new Date();
@@ -246,17 +252,39 @@ export async function exportClientProductsAnnualToExcel(
       grandMonthlyPaidSums[mIdx] += m.paid.totalSum;
       grandMonthlyDebtPaymentSums[mIdx] += mDebtPay;
 
+      const buildSummaryText = (
+        bucket: { itemsSummary: string; items?: Block3ProductDetailItem[] }
+      ): string => {
+        if (nameVariant !== 'secondary' || !bucket.items || bucket.items.length === 0) {
+          return bucket.itemsSummary;
+        }
+        const agg = new Map<string, { qty: number; unit: string }>();
+        bucket.items.forEach((it) => {
+          const dName = resolveRawProductNameByVariant(it.name, 'secondary', whList, it.warehouseId);
+          const u = it.unit || 'dona';
+          const key = `${dName}__${u}`;
+          const prev = agg.get(key);
+          if (prev) prev.qty += Number(it.quantity) || 0;
+          else agg.set(key, { qty: Number(it.quantity) || 0, unit: u });
+        });
+        return Array.from(agg.entries())
+          .map(([k, v]) => `${k.split('__')[0]} (${Math.round(v.qty * 100) / 100} ${v.unit})`)
+          .join(', ');
+      };
+
       // Format Qarzga cell content: items summary + sum
       let creditText = '-';
       if (m.onCredit.totalSum > 0 || m.onCredit.totalQuantity > 0) {
-        creditText = `${m.onCredit.itemsSummary ? m.onCredit.itemsSummary + ' ' : ''}(${formatUsd(m.onCredit.totalSum)})`;
+        const creditSummary = buildSummaryText(m.onCredit);
+        creditText = `${creditSummary ? creditSummary + ' ' : ''}(${formatUsd(m.onCredit.totalSum)})`;
       }
 
       // Format Qarzsiz cell content: items summary + sum, and underneath old debt payment if present
       const paidLines: string[] = [];
       if (m.paid.totalSum > 0 || m.paid.totalQuantity > 0) {
+        const paidSummary = buildSummaryText(m.paid);
         paidLines.push(
-          `${m.paid.itemsSummary ? m.paid.itemsSummary + ' ' : ''}(${formatUsd(m.paid.totalSum)})`
+          `${paidSummary ? paidSummary + ' ' : ''}(${formatUsd(m.paid.totalSum)})`
         );
       }
       if (mDebtPay > 0) {
