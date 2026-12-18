@@ -1059,8 +1059,38 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
       return { timestamp: effectiveTimestamp, dateStr: effectiveDateStr };
     };
 
-    // 1. Daily plans deliveries
+    // Deduplicate plans per (clientId, dateKey) preferring canonical plans over synthetic plan_rec_
+    const dedupedPlansMap = new Map<string, DailyPlanItem>();
+    const passthroughPlans: DailyPlanItem[] = [];
     resolvedPlans.forEach((dp) => {
+      if (!dp) return;
+      const dKey = getClosedDateKey(dp) || getPlanDateKey(dp);
+      if (!dp.clientId || !dKey) {
+        passthroughPlans.push(dp);
+        return;
+      }
+      const key = `${dp.clientId}__${dKey}`;
+      const existing = dedupedPlansMap.get(key);
+      if (!existing) {
+        dedupedPlansMap.set(key, dp);
+        return;
+      }
+      const existingIsRec = String(existing.id || '').startsWith('plan_rec_');
+      const dpIsRec = String(dp.id || '').startsWith('plan_rec_');
+      if (existingIsRec && !dpIsRec) {
+        dedupedPlansMap.set(key, dp);
+      } else if (!existingIsRec && dpIsRec) {
+        return;
+      } else {
+        const dpFresh = new Date((dp as any).closedUpdatedAt || dp.lastExecutedAt || dp.closedAt || dp.createdAt || 0).getTime() || 0;
+        const exFresh = new Date((existing as any).closedUpdatedAt || existing.lastExecutedAt || existing.closedAt || existing.createdAt || 0).getTime() || 0;
+        if (dpFresh > exFresh) dedupedPlansMap.set(key, dp);
+      }
+    });
+    const uniquePlansForDeliv = [...Array.from(dedupedPlansMap.values()), ...passthroughPlans];
+
+    // 1. Daily plans deliveries
+    uniquePlansForDeliv.forEach((dp) => {
       if (!dp) return;
       const clientObj = clientsMap.get(dp.clientId);
       const cName = dp.clientName || clientObj?.name || 'Mijoz';
@@ -1156,47 +1186,55 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
       if (clientsWithDelivery.has(client.id)) return;
 
       const clientLogs = Array.isArray(client.logs) ? client.logs : [];
-      const prodAddLog = clientLogs.find(
+      const clientProdAddLogs = clientLogs.filter(
         (l) =>
           l &&
           l.type === 'product_added' &&
-          l.title !== 'Mahsulot omborga qaytarildi'
+          !String(l.id || '').endsWith('_ret') &&
+          !(l.title || '').toLowerCase().includes('qaytarildi')
       );
-      const latestCloseLog = clientLogs.find(
-        (l) =>
-          l &&
-          (l.id?.endsWith('_close') ||
-            l.title === 'Reja yakunlandi va yopildi' ||
-            l.title === 'Reja bajarilmasdan yopildi')
-      );
+      const prodAddLog = clientProdAddLogs[0];
 
       const inferClientDeliveryDate = (prod?: ProductItem): { timestamp: string; dateStr: string } => {
         const prodDateRaw = prod ? (prod as any).date || (prod as any).deliveredAt : '';
         if (prodDateRaw) {
-          const dKey = getPlanDateKey({ createdAt: prodDateRaw } as DailyPlanItem) || todayYmd;
-          return {
-            timestamp: prodDateRaw.includes('T') ? prodDateRaw : `${dKey}T12:00:00.000Z`,
-            dateStr: dKey,
-          };
-        }
-        // If client has a close log (e.g. 2026-11-04) or lastPlanClosedAt, prefer that plan date
-        const closeTime = latestCloseLog?.timestamp || client.lastPlanClosedAt || '';
-        if (closeTime) {
-          const closeKey = getPlanDateKey({ createdAt: closeTime } as DailyPlanItem);
-          if (closeKey) {
+          const dKey = getPlanDateKey({ createdAt: prodDateRaw } as DailyPlanItem) || '';
+          if (dKey) {
             return {
-              timestamp: closeTime.includes('T') ? closeTime : `${closeKey}T12:00:00.000Z`,
-              dateStr: closeKey,
+              timestamp: prodDateRaw.includes('T') ? prodDateRaw : `${dKey}T12:00:00.000Z`,
+              dateStr: dKey,
             };
           }
         }
-        const logTime = prodAddLog?.timestamp || client.updatedAt || client.createdAt || '';
-        const logKey = logTime
-          ? getPlanDateKey({ createdAt: logTime } as DailyPlanItem) || todayYmd
-          : todayYmd;
+        const prodNameLow = (prod?.name || '').toLowerCase().trim();
+        const matchedLog =
+          clientProdAddLogs.find((l) => {
+            const text = `${l.title || ''} ${l.details || ''}`.toLowerCase();
+            return prodNameLow && text.includes(prodNameLow);
+          }) || prodAddLog;
+        if (matchedLog?.timestamp) {
+          const logKey = getPlanDateKey({ createdAt: matchedLog.timestamp } as DailyPlanItem);
+          if (logKey) {
+            return {
+              timestamp: matchedLog.timestamp.includes('T')
+                ? matchedLog.timestamp
+                : `${logKey}T12:00:00.000Z`,
+              dateStr: logKey,
+            };
+          }
+        }
+        const anchorTime = client.createdAt || '';
+        const anchorKey =
+          (anchorTime ? getPlanDateKey({ createdAt: anchorTime } as DailyPlanItem) : '') ||
+          (product.intakeDate ? product.intakeDate.slice(0, 10) : '');
         return {
-          timestamp: logTime && logTime.includes('T') ? logTime : `${logKey}T12:00:00.000Z`,
-          dateStr: logKey,
+          timestamp:
+            anchorTime && anchorTime.includes('T')
+              ? anchorTime
+              : anchorKey
+              ? `${anchorKey}T12:00:00.000Z`
+              : '',
+          dateStr: anchorKey,
         };
       };
 
@@ -1220,7 +1258,6 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
           const payInfo = inferPaymentFromLog();
           const author =
             prodAddLog?.author ||
-            latestCloseLog?.author ||
             client.lastPlanClosedBy ||
             client.createdBy ||
             'adminc';

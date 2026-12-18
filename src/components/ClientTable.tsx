@@ -1156,13 +1156,7 @@ export const ClientTable: React.FC<Props> = ({
           if (d) return d;
         }
 
-        const closeDate = toLocalDateKey(client.lastPlanClosedAt);
-        if (closeDate) return closeDate;
-
-        const updDate = toLocalDateKey(client.updatedAt);
-        if (updDate) return updDate;
-
-        return toLocalDateKey(client.createdAt) || formatLocalYMD(new Date());
+        return toLocalDateKey(client.createdAt) || '';
       };
 
       // Mijozning client.products ro'yxatida bo'lib, dailyPlans ichida qamrab olinmagan mahsulotlarni ham qo'shamiz

@@ -305,7 +305,7 @@ export function isMatchingWarehouseProduct(
     return true;
   }
 
-  if (normPName.length >= 2 && normProdFull.includes(normPName)) {
+  if (normPName.length >= 4 && normProdFull.includes(normPName)) {
     if (normPMark1 && !normProdFull.includes(normPMark1)) {
       const hasLiterEquiv = pLiters.length > 0 && prodLiters.some((pl) => pLiters.includes(pl));
       if (!hasLiterEquiv) return false;
@@ -454,7 +454,7 @@ function matchPrecomputedWhByText(
     return true;
   }
 
-  if (wh.normPName.length >= 2 && normProdFull.includes(wh.normPName)) {
+  if (wh.normPName.length >= 4 && normProdFull.includes(wh.normPName)) {
     if (wh.normPMark1 && !normProdFull.includes(wh.normPMark1)) {
       const hasLiterEquiv = wh.pLiters.length > 0 && prodLiters.some((pl) => wh.pLiters.includes(pl));
       if (!hasLiterEquiv) return false;
@@ -930,6 +930,56 @@ function assembleProductChronology(
  * Produces 100% identical results to calling buildWarehouseProductChronology for each product,
  * while avoiding O(W * (P + C + L)) repeated scans and repeated localStorage JSON parsing.
  */
+function getLocalTodayYmdFast(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function deduplicateDailyPlansForChronology(dailyPlans: DailyPlanItem[]): DailyPlanItem[] {
+  if (!Array.isArray(dailyPlans) || dailyPlans.length <= 1) return dailyPlans || [];
+  const byClientDay = new Map<string, DailyPlanItem>();
+  const passthrough: DailyPlanItem[] = [];
+
+  const getFreshMs = (p: DailyPlanItem): number => {
+    const raw =
+      (p as any).closedUpdatedAt ||
+      p.lastExecutedAt ||
+      p.closedAt ||
+      p.completedAt ||
+      p.createdAt ||
+      '';
+    const ms = raw ? new Date(raw).getTime() : 0;
+    return isNaN(ms) ? 0 : ms;
+  };
+
+  for (let i = 0; i < dailyPlans.length; i++) {
+    const dp = dailyPlans[i];
+    if (!dp) continue;
+    const dKey = getClosedDateKey(dp) || getPlanDateKey(dp);
+    if (!dp.clientId || !dKey) {
+      passthrough.push(dp);
+      continue;
+    }
+    const key = `${dp.clientId}__${dKey}`;
+    const existing = byClientDay.get(key);
+    if (!existing) {
+      byClientDay.set(key, dp);
+      continue;
+    }
+    const existingIsRec = String(existing.id || '').startsWith('plan_rec_');
+    const dpIsRec = String(dp.id || '').startsWith('plan_rec_');
+    if (existingIsRec && !dpIsRec) {
+      byClientDay.set(key, dp);
+    } else if (!existingIsRec && dpIsRec) {
+      continue;
+    } else if (getFreshMs(dp) > getFreshMs(existing)) {
+      byClientDay.set(key, dp);
+    }
+  }
+
+  return [...Array.from(byClientDay.values()), ...passthrough];
+}
+
 export function buildWarehouseChronologyMap(
   products: WarehouseProduct[],
   dailyPlans: DailyPlanItem[],
@@ -939,7 +989,8 @@ export function buildWarehouseChronologyMap(
   const result = new Map<string, WarehouseProductChronologyResult>();
   if (!products || products.length === 0) return result;
 
-  const nowYmd = new Date().toISOString().slice(0, 10);
+  const nowYmd = getLocalTodayYmdFast();
+  const dedupedPlans = deduplicateDailyPlansForChronology(dailyPlans);
 
   // 1. Precompute warehouse product indices & normalized matching tokens ONCE
   const precomputedList: PrecomputedWhMatchData[] = new Array(products.length);
@@ -1075,9 +1126,9 @@ export function buildWarehouseChronologyMap(
     if (c && c.id) clientsMap.set(c.id, c);
   }
 
-  // 3. Single pass over dailyPlans
-  for (let dIdx = 0; dIdx < dailyPlans.length; dIdx++) {
-    const dp = dailyPlans[dIdx];
+  // 3. Single pass over deduplicated dailyPlans
+  for (let dIdx = 0; dIdx < dedupedPlans.length; dIdx++) {
+    const dp = dedupedPlans[dIdx];
     if (!dp) continue;
     const clientObj = clientsMap.get(dp.clientId);
     const cName = dp.clientName || clientObj?.name || 'Mijoz';
@@ -1255,53 +1306,70 @@ export function buildWarehouseChronologyMap(
     const client = clients[cIdx];
     if (!client || !client.id || !client.products || client.products.length === 0) continue;
 
+    let clientProdAddLogs: any[] | undefined;
     let cachedProdAddLog: any | undefined;
-    let cachedLatestCloseLog: any | undefined;
     let parsedClientLogs = false;
 
     const ensureClientLogs = () => {
       if (parsedClientLogs) return;
       parsedClientLogs = true;
       const clientLogs = Array.isArray(client.logs) ? client.logs : [];
-      cachedProdAddLog = clientLogs.find(
-        (l) => l && l.type === 'product_added' && l.title !== 'Mahsulot omborga qaytarildi'
-      );
-      cachedLatestCloseLog = clientLogs.find(
+      clientProdAddLogs = clientLogs.filter(
         (l) =>
           l &&
-          (l.id?.endsWith('_close') ||
-            l.title === 'Reja yakunlandi va yopildi' ||
-            l.title === 'Reja bajarilmasdan yopildi')
+          l.type === 'product_added' &&
+          !String(l.id || '').endsWith('_ret') &&
+          !(l.title || '').toLowerCase().includes('qaytarildi')
       );
+      cachedProdAddLog = clientProdAddLogs[0];
     };
 
-    const inferClientDate = (prod?: ProductItem): { timestamp: string; dateStr: string } => {
+    const inferClientDate = (
+      prod?: ProductItem,
+      whProduct?: WarehouseProduct
+    ): { timestamp: string; dateStr: string } => {
       const prodDateRaw = prod ? (prod as any).date || (prod as any).deliveredAt : '';
       if (prodDateRaw) {
-        const dKey = getPlanDateKey({ createdAt: prodDateRaw } as DailyPlanItem) || nowYmd;
-        return {
-          timestamp: prodDateRaw.includes('T') ? prodDateRaw : `${dKey}T12:00:00.000Z`,
-          dateStr: dKey,
-        };
-      }
-      ensureClientLogs();
-      const closeTime = cachedLatestCloseLog?.timestamp || client.lastPlanClosedAt || '';
-      if (closeTime) {
-        const closeKey = getPlanDateKey({ createdAt: closeTime } as DailyPlanItem);
-        if (closeKey) {
+        const dKey = getPlanDateKey({ createdAt: prodDateRaw } as DailyPlanItem) || '';
+        if (dKey) {
           return {
-            timestamp: closeTime.includes('T') ? closeTime : `${closeKey}T12:00:00.000Z`,
-            dateStr: closeKey,
+            timestamp: prodDateRaw.includes('T') ? prodDateRaw : `${dKey}T12:00:00.000Z`,
+            dateStr: dKey,
           };
         }
       }
-      const logTime = cachedProdAddLog?.timestamp || client.updatedAt || client.createdAt || '';
-      const logKey = logTime
-        ? getPlanDateKey({ createdAt: logTime } as DailyPlanItem) || nowYmd
-        : nowYmd;
+      ensureClientLogs();
+      const prodNameLow = (prod?.name || '').toLowerCase().trim();
+      const matchedLog =
+        (clientProdAddLogs || []).find((l) => {
+          const text = `${l.title || ''} ${l.details || ''}`.toLowerCase();
+          return prodNameLow && text.includes(prodNameLow);
+        }) || cachedProdAddLog;
+      if (matchedLog?.timestamp) {
+        const logKey = getPlanDateKey({ createdAt: matchedLog.timestamp } as DailyPlanItem);
+        if (logKey) {
+          return {
+            timestamp: matchedLog.timestamp.includes('T')
+              ? matchedLog.timestamp
+              : `${logKey}T12:00:00.000Z`,
+            dateStr: logKey,
+          };
+        }
+      }
+      // Never attribute undated legacy client.products to client.updatedAt or lastPlanClosedAt
+      // (which update on unrelated edits, phone calls, or payments); anchor only on client.createdAt or product intake date
+      const anchorTime = client.createdAt || '';
+      const anchorKey =
+        (anchorTime ? getPlanDateKey({ createdAt: anchorTime } as DailyPlanItem) : '') ||
+        (whProduct ? resolveWarehouseProductIntakeDate(whProduct, '') : '');
       return {
-        timestamp: logTime && logTime.includes('T') ? logTime : `${logKey}T12:00:00.000Z`,
-        dateStr: logKey,
+        timestamp:
+          anchorTime && anchorTime.includes('T')
+            ? anchorTime
+            : anchorKey
+            ? `${anchorKey}T12:00:00.000Z`
+            : '',
+        dateStr: anchorKey,
       };
     };
 
@@ -1325,7 +1393,7 @@ export function buildWarehouseChronologyMap(
     matchingByWhId.forEach(({ product, prods }) => {
       ensureClientLogs();
       prods.forEach((prod, idx) => {
-        const { timestamp, dateStr } = inferClientDate(prod);
+        const { timestamp, dateStr } = inferClientDate(prod, product);
         const pieces = convertQuantityToPieces(product, prod.quantity || 0, prod.unit);
         if (pieces > 0) {
           flowEventsByProdId.get(product.id)!.push({
@@ -1335,7 +1403,6 @@ export function buildWarehouseChronologyMap(
             type: 'sale',
             author:
               cachedProdAddLog?.author ||
-              cachedLatestCloseLog?.author ||
               client.lastPlanClosedBy ||
               client.createdBy ||
               'adminc',
@@ -1384,15 +1451,16 @@ export function buildWarehouseProductChronology(
   systemLogs?: SystemLog[],
   allWarehouseProducts: WarehouseProduct[] = []
 ): WarehouseProductChronologyResult {
-  const nowYmd = new Date().toISOString().slice(0, 10);
+  const nowYmd = getLocalTodayYmdFast();
+  const dedupedPlans = deduplicateDailyPlansForChronology(dailyPlans);
   const clientsMap = new Map<string, Client>();
   clients.forEach((c) => clientsMap.set(c.id, c));
 
   const flowEvents: RawFlowEvent[] = [];
   const clientsWithSale = new Set<string>();
 
-  // 1. Collect sales & returns from dailyPlans
-  dailyPlans.forEach((dp) => {
+  // 1. Collect sales & returns from deduplicated dailyPlans
+  dedupedPlans.forEach((dp) => {
     if (!dp) return;
     const clientObj = clientsMap.get(dp.clientId);
     const cName = dp.clientName || clientObj?.name || 'Mijoz';
@@ -1542,43 +1610,55 @@ export function buildWarehouseProductChronology(
   clients.forEach((client) => {
     if (!client || !client.id || clientsWithSale.has(client.id)) return;
     const clientLogs = Array.isArray(client.logs) ? client.logs : [];
-    const prodAddLog = clientLogs.find(
-      (l) => l && l.type === 'product_added' && l.title !== 'Mahsulot omborga qaytarildi'
-    );
-    const latestCloseLog = clientLogs.find(
+    const clientProdAddLogs = clientLogs.filter(
       (l) =>
         l &&
-        (l.id?.endsWith('_close') ||
-          l.title === 'Reja yakunlandi va yopildi' ||
-          l.title === 'Reja bajarilmasdan yopildi')
+        l.type === 'product_added' &&
+        !String(l.id || '').endsWith('_ret') &&
+        !(l.title || '').toLowerCase().includes('qaytarildi')
     );
+    const prodAddLog = clientProdAddLogs[0];
 
     const inferClientDate = (prod?: ProductItem): { timestamp: string; dateStr: string } => {
       const prodDateRaw = prod ? (prod as any).date || (prod as any).deliveredAt : '';
       if (prodDateRaw) {
-        const dKey = getPlanDateKey({ createdAt: prodDateRaw } as DailyPlanItem) || nowYmd;
-        return {
-          timestamp: prodDateRaw.includes('T') ? prodDateRaw : `${dKey}T12:00:00.000Z`,
-          dateStr: dKey,
-        };
-      }
-      const closeTime = latestCloseLog?.timestamp || client.lastPlanClosedAt || '';
-      if (closeTime) {
-        const closeKey = getPlanDateKey({ createdAt: closeTime } as DailyPlanItem);
-        if (closeKey) {
+        const dKey = getPlanDateKey({ createdAt: prodDateRaw } as DailyPlanItem) || '';
+        if (dKey) {
           return {
-            timestamp: closeTime.includes('T') ? closeTime : `${closeKey}T12:00:00.000Z`,
-            dateStr: closeKey,
+            timestamp: prodDateRaw.includes('T') ? prodDateRaw : `${dKey}T12:00:00.000Z`,
+            dateStr: dKey,
           };
         }
       }
-      const logTime = prodAddLog?.timestamp || client.updatedAt || client.createdAt || '';
-      const logKey = logTime
-        ? getPlanDateKey({ createdAt: logTime } as DailyPlanItem) || nowYmd
-        : nowYmd;
+      const prodNameLow = (prod?.name || '').toLowerCase().trim();
+      const matchedLog =
+        clientProdAddLogs.find((l) => {
+          const text = `${l.title || ''} ${l.details || ''}`.toLowerCase();
+          return prodNameLow && text.includes(prodNameLow);
+        }) || prodAddLog;
+      if (matchedLog?.timestamp) {
+        const logKey = getPlanDateKey({ createdAt: matchedLog.timestamp } as DailyPlanItem);
+        if (logKey) {
+          return {
+            timestamp: matchedLog.timestamp.includes('T')
+              ? matchedLog.timestamp
+              : `${logKey}T12:00:00.000Z`,
+            dateStr: logKey,
+          };
+        }
+      }
+      const anchorTime = client.createdAt || '';
+      const anchorKey =
+        (anchorTime ? getPlanDateKey({ createdAt: anchorTime } as DailyPlanItem) : '') ||
+        resolveWarehouseProductIntakeDate(product, '');
       return {
-        timestamp: logTime && logTime.includes('T') ? logTime : `${logKey}T12:00:00.000Z`,
-        dateStr: logKey,
+        timestamp:
+          anchorTime && anchorTime.includes('T')
+            ? anchorTime
+            : anchorKey
+            ? `${anchorKey}T12:00:00.000Z`
+            : '',
+        dateStr: anchorKey,
       };
     };
 
@@ -1597,7 +1677,6 @@ export function buildWarehouseProductChronology(
             type: 'sale',
             author:
               prodAddLog?.author ||
-              latestCloseLog?.author ||
               client.lastPlanClosedBy ||
               client.createdBy ||
               'adminc',

@@ -42,11 +42,16 @@ import {
   exportClientDailyActionsMatrixToExcel,
   ClientDailyMatrixRow,
 } from '../utils/exportClientDailyActionsMatrixExcel';
+import {
+  exportProductActivityToExcel,
+  ProductActivityExportRow,
+} from '../utils/exportProductActivityExcel';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
 import { buildWarehouseChronologyMap, ProductChronologyResult } from '../utils/warehouseChronology';
 import { requestExportVariant } from '../utils/exportVariantPrompt';
 import { ProductNameVariant, resolveRawProductNameByVariant } from '../utils/productNameVariant';
+import { matchesWarehouseProductSearch } from '../utils/searchMatch';
 import {
   Package,
   History,
@@ -98,7 +103,7 @@ interface Props {
   warehouseProducts?: WarehouseProduct[];
   systemLogs?: SystemLog[];
   onDeleteWarehouseProduct?: (id: string) => void;
-  forcedBlockView?: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7';
+  forcedBlockView?: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7' | 'block8';
   userRole?: 'admin' | 'agent';
 }
 
@@ -175,9 +180,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   userRole = 'admin',
 }) => {
   const isAgent = userRole === 'agent';
-  // Navigation between blocks: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7'
+  // Navigation between blocks: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7' | 'block8'
   const [activeBlockView, setActiveBlockView] = useState<
-    'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7'
+    'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7' | 'block8'
   >(forcedBlockView || 'block1');
   const effectiveBlockView = forcedBlockView || activeBlockView;
 
@@ -4794,6 +4799,233 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     }
   };
 
+  // =========================================================================
+  // 8-BLOK DATA & STATES (Mahsulotlar faolligi)
+  // =========================================================================
+  const [b8Search, setB8Search] = useState('');
+  const deferredB8Search = useDeferredValue(b8Search);
+  const [b8StartDate, setB8StartDate] = useState<string>('');
+  const [b8EndDate, setB8EndDate] = useState<string>('');
+  const [b8SelectedProductIds, setB8SelectedProductIds] = useState<string[]>([]);
+  const [b8IsProductPickerOpen, setB8IsProductPickerOpen] = useState(false);
+  const [b8ProductPickerSearch, setB8ProductPickerSearch] = useState('');
+  const [b8SortMode, setB8SortMode] = useState<'sold_desc' | 'sold_asc' | 'name_asc' | 'name_desc'>('sold_desc');
+  const [b8UnsoldPanelOpen, setB8UnsoldPanelOpen] = useState(false);
+  const [b8UnsoldOnly, setB8UnsoldOnly] = useState(false);
+  const [b8UnsoldDaysInput, setB8UnsoldDaysInput] = useState<string>('30');
+  const [b8IsExporting, setB8IsExporting] = useState(false);
+
+  const b8ShiftDaysYmd = (baseYmd: string, deltaDays: number): string => {
+    const [y, m, d] = baseYmd.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    dt.setDate(dt.getDate() + deltaDays);
+    return toLocalYMD(dt);
+  };
+
+  const b8EffectiveWindow = useMemo(() => {
+    if (b8UnsoldOnly) {
+      const days = Math.max(1, parseInt(b8UnsoldDaysInput, 10) || 30);
+      const today = toLocalYMD(new Date());
+      const start = b8ShiftDaysYmd(today, -(days - 1));
+      return {
+        startDate: start,
+        endDate: today,
+        unsoldDays: days,
+      };
+    }
+    return {
+      startDate: b8StartDate,
+      endDate: b8EndDate,
+      unsoldDays: 0,
+    };
+  }, [b8UnsoldOnly, b8UnsoldDaysInput, b8StartDate, b8EndDate]);
+
+  const applyB8QuickPreset = (preset: 'all' | 'today' | 'yesterday' | 'last7' | 'last30' | 'thisMonth') => {
+    setB8UnsoldOnly(false);
+    const today = toLocalYMD(new Date());
+    if (preset === 'all') {
+      setB8StartDate('');
+      setB8EndDate('');
+    } else if (preset === 'today') {
+      setB8StartDate(today);
+      setB8EndDate(today);
+    } else if (preset === 'yesterday') {
+      const y = b8ShiftDaysYmd(today, -1);
+      setB8StartDate(y);
+      setB8EndDate(y);
+    } else if (preset === 'last7') {
+      setB8StartDate(b8ShiftDaysYmd(today, -6));
+      setB8EndDate(today);
+    } else if (preset === 'last30') {
+      setB8StartDate(b8ShiftDaysYmd(today, -29));
+      setB8EndDate(today);
+    } else if (preset === 'thisMonth') {
+      setB8StartDate(`${today.slice(0, 8)}01`);
+      setB8EndDate(today);
+    }
+  };
+
+  const b8PickerFilteredProducts = useMemo(() => {
+    if (effectiveBlockView !== 'block8') return [];
+    const sorted = [...internalProducts].sort((a, b) =>
+      (a.name || '').localeCompare(b.name || '', 'uz')
+    );
+    if (!b8ProductPickerSearch.trim()) return sorted;
+    return sorted.filter((p) => matchesWarehouseProductSearch(p, b8ProductPickerSearch));
+  }, [effectiveBlockView, internalProducts, b8ProductPickerSearch]);
+
+  const toggleB8ProductSelection = (productId: string) => {
+    setB8SelectedProductIds((prev) =>
+      prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId]
+    );
+  };
+
+  const block8ChronologyMap = useMemo(() => {
+    if (effectiveBlockView !== 'block8') return new Map<string, ProductChronologyResult>();
+    const plansForChron = propPlans !== undefined ? propPlans : storageService.getDailyPlans();
+    const clientsForChron = propClients !== undefined ? propClients : storageService.getClients();
+    return buildWarehouseChronologyMap(internalProducts, plansForChron, clientsForChron);
+  }, [effectiveBlockView, internalProducts, propPlans, propClients]);
+
+  const block8Rows = useMemo(() => {
+    if (effectiveBlockView !== 'block8') return [];
+    const { startDate, endDate } = b8EffectiveWindow;
+    const hasDateBound = Boolean(startDate || endDate);
+    const selectedSet = new Set(b8SelectedProductIds);
+    const hasProductPickerFilter = selectedSet.size > 0;
+    const searchActive = Boolean(deferredB8Search.trim());
+
+    const rows: Array<{
+      product: WarehouseProduct;
+      soldPieces: number;
+      unitLabel: string;
+      salesCount: number;
+      lastSaleDate: string;
+    }> = [];
+
+    for (let i = 0; i < internalProducts.length; i++) {
+      const p = internalProducts[i];
+      if (!p) continue;
+      if (hasProductPickerFilter && !selectedSet.has(p.id)) continue;
+      if (searchActive && !matchesWarehouseProductSearch(p, deferredB8Search)) continue;
+
+      const chron = block8ChronologyMap.get(p.id);
+      const events = chron?.timelineEvents || [];
+      let soldPieces = 0;
+      let salesCount = 0;
+      let lastSaleDate = '';
+
+      // Strictly count ONLY genuine client deliveries/sales (eventType === 'sale').
+      // Never count warehouse intakes (initial_intake / restock_intake / zakup), edits, or returns.
+      for (let eIdx = 0; eIdx < events.length; eIdx++) {
+        const ev = events[eIdx];
+        if (!ev || ev.eventType !== 'sale') continue;
+        const dStr = (ev.dateStr || '').trim();
+        if (dStr && (!lastSaleDate || dStr > lastSaleDate)) {
+          lastSaleDate = dStr;
+        }
+        if (hasDateBound) {
+          if (!dStr) continue;
+          if (startDate && dStr < startDate) continue;
+          if (endDate && dStr > endDate) continue;
+        }
+        const qty = Math.abs(Number(ev.deltaPieces) || 0);
+        if (qty > 0) {
+          soldPieces += qty;
+          salesCount += 1;
+        }
+      }
+
+      soldPieces = Math.round(soldPieces * 100) / 100;
+      if (b8UnsoldOnly && soldPieces > 0) continue;
+
+      rows.push({
+        product: p,
+        soldPieces,
+        unitLabel: p.pieceUnitName || 'dona',
+        salesCount,
+        lastSaleDate,
+      });
+    }
+
+    rows.sort((a, b) => {
+      if (b8SortMode === 'sold_desc') {
+        if (b.soldPieces !== a.soldPieces) return b.soldPieces - a.soldPieces;
+        return (a.product.name || '').localeCompare(b.product.name || '', 'uz');
+      }
+      if (b8SortMode === 'sold_asc') {
+        if (a.soldPieces !== b.soldPieces) return a.soldPieces - b.soldPieces;
+        return (a.product.name || '').localeCompare(b.product.name || '', 'uz');
+      }
+      if (b8SortMode === 'name_desc') {
+        return (b.product.name || '').localeCompare(a.product.name || '', 'uz');
+      }
+      return (a.product.name || '').localeCompare(b.product.name || '', 'uz');
+    });
+
+    return rows;
+  }, [
+    effectiveBlockView,
+    internalProducts,
+    block8ChronologyMap,
+    b8EffectiveWindow,
+    b8SelectedProductIds,
+    deferredB8Search,
+    b8UnsoldOnly,
+    b8SortMode,
+  ]);
+
+  const b8Stats = useMemo(() => {
+    let totalSoldPieces = 0;
+    let unsoldCount = 0;
+    let activeSoldProductsCount = 0;
+    block8Rows.forEach((r) => {
+      totalSoldPieces += r.soldPieces;
+      if (r.soldPieces > 0) activeSoldProductsCount += 1;
+      else unsoldCount += 1;
+    });
+    return {
+      totalRows: block8Rows.length,
+      totalSoldPieces: Math.round(totalSoldPieces * 100) / 100,
+      unsoldCount,
+      activeSoldProductsCount,
+    };
+  }, [block8Rows]);
+
+  const handleExportProductActivityExcel = async () => {
+    if (b8IsExporting || block8Rows.length === 0) return;
+    const variant = await requestExportVariant({ actionLabel: 'Mahsulotlar faolligi (Excel)' });
+    if (!variant) return;
+    try {
+      setB8IsExporting(true);
+      const { startDate, endDate, unsoldDays } = b8EffectiveWindow;
+      const parts: string[] = [];
+      if (b8UnsoldOnly) {
+        parts.push(`Oxirgi ${unsoldDays} kunda sotilmaganlar (${startDate} — ${endDate})`);
+      } else if (startDate || endDate) {
+        parts.push(`Muddat: ${startDate || 'Boshidan'} — ${endDate || 'Bugungacha'}`);
+      } else {
+        parts.push('Muddat: Barcha vaqt');
+      }
+      if (b8SelectedProductIds.length > 0) {
+        parts.push(`Tanlangan mahsulotlar: ${b8SelectedProductIds.length} ta`);
+      }
+      if (deferredB8Search.trim()) {
+        parts.push(`Qidiruv: "${deferredB8Search.trim()}"`);
+      }
+      const exportRows: ProductActivityExportRow[] = block8Rows.map((r) => ({
+        product: r.product,
+        soldPieces: r.soldPieces,
+        unitLabel: r.unitLabel,
+      }));
+      await exportProductActivityToExcel(exportRows, parts.join(' | '), variant);
+    } catch (err) {
+      console.error('Block 8 Excel export error:', err);
+    } finally {
+      setB8IsExporting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* ========================================================= */}
@@ -4896,6 +5128,19 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               <span>7-Blok: Agentlar rejalarida o'zgarishlar</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setActiveBlockView('block8')}
+            className={`flex-1 sm:flex-initial px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+              effectiveBlockView === 'block8'
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : 'text-emerald-950 bg-emerald-50/80 hover:bg-emerald-100 border border-emerald-200/90'
+            }`}
+          >
+            <TrendingUp className="w-4 h-4" />
+            <span>8-Blok: Mahsulotlar faolligi</span>
+          </button>
         </div>
       )}
 
@@ -8998,6 +9243,459 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 </tbody>
               </table>
             </StickyTableWrapper>
+          )}
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* 8-BLOK: MAHSULOTLAR FAOLLIGI                              */}
+      {/* ========================================================= */}
+      {effectiveBlockView === 'block8' && (
+        <div className="bg-white rounded-3xl border border-emerald-100 shadow-xs overflow-hidden">
+          <div className="p-4 sm:p-6 bg-gradient-to-r from-emerald-950 via-neutral-900 to-emerald-950 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+                  <TrendingUp className="w-4 h-4" />
+                </div>
+                <h2 className="text-base sm:text-xl font-bold font-display tracking-tight text-white">
+                  8-Blok: Mahsulotlar faolligi
+                </h2>
+              </div>
+              <p className="text-xs text-emerald-100/80">
+                Faqatgina mijozlarga sotilgan miqdor hisobga olinadi (kirim, tahrirlash va qaytarishlar sotuvga qo&apos;shilmaydi)
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
+                <div className="text-[10px] text-emerald-200 uppercase font-semibold">Mahsulotlar</div>
+                <div className="text-sm sm:text-base font-bold font-mono text-white">
+                  {b8Stats.totalRows} ta
+                </div>
+              </div>
+              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
+                <div className="text-[10px] text-emerald-200 uppercase font-semibold">Jami sotilgan</div>
+                <div className="text-sm sm:text-base font-bold font-mono text-emerald-300">
+                  {formatNumber(b8Stats.totalSoldPieces)} dona
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportProductActivityExcel}
+                disabled={b8IsExporting || block8Rows.length === 0}
+                className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-50 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[40px] cursor-pointer shrink-0"
+              >
+                <Download className={`w-4 h-4 ${b8IsExporting ? 'animate-bounce' : ''}`} />
+                <span>{b8IsExporting ? 'Yuklanmoqda...' : '8-Blok Excel (.xlsx)'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Filtrlar va Sotilmaganlar paneli */}
+          <div className="p-4 bg-neutral-50/80 border-b border-neutral-200/80 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              {/* Qidiruv */}
+              <div className="relative">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <input
+                  type="text"
+                  placeholder="Mahsulot nomi yoki brend..."
+                  value={b8Search}
+                  onChange={(e) => setB8Search(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 text-xs bg-white rounded-xl border border-neutral-300 focus:border-emerald-600 outline-none transition"
+                />
+              </div>
+
+              {/* Bir yoki bir nechta mahsulot tanlash */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setB8IsProductPickerOpen((prev) => !prev)}
+                  className={`w-full px-3 py-2 text-xs font-bold rounded-xl border flex items-center justify-between gap-2 transition cursor-pointer ${
+                    b8SelectedProductIds.length > 0
+                      ? 'bg-emerald-50 border-emerald-500 text-emerald-950'
+                      : 'bg-white border-neutral-300 text-neutral-800 hover:border-emerald-500'
+                  }`}
+                >
+                  <span className="truncate">
+                    {b8SelectedProductIds.length > 0
+                      ? `Tanlangan mahsulotlar (${b8SelectedProductIds.length} ta)`
+                      : 'Mahsulot(lar)ni tanlash'}
+                  </span>
+                  <ChevronDown className="w-4 h-4 shrink-0" />
+                </button>
+
+                {b8IsProductPickerOpen && (
+                  <div className="absolute left-0 right-0 mt-1.5 z-40 bg-white rounded-2xl border border-neutral-300 shadow-xl p-2.5 space-y-2 min-w-[270px]">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+                      <input
+                        type="text"
+                        placeholder="Ro'yxatdan qidirish..."
+                        value={b8ProductPickerSearch}
+                        onChange={(e) => setB8ProductPickerSearch(e.target.value)}
+                        className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-neutral-50 rounded-lg border border-neutral-200 focus:border-emerald-600 outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-1.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setB8SelectedProductIds(b8PickerFilteredProducts.map((p) => p.id))
+                        }
+                        className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        Barchasini tanlash
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setB8SelectedProductIds([])}
+                        className="px-2 py-1 rounded-lg bg-neutral-100 text-neutral-700 hover:bg-neutral-200 cursor-pointer"
+                      >
+                        Tozalash
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setB8IsProductPickerOpen(false)}
+                        className="px-2 py-1 rounded-lg bg-neutral-900 text-white hover:bg-neutral-800 cursor-pointer"
+                      >
+                        Yopish
+                      </button>
+                    </div>
+                    <div className="max-h-60 overflow-y-auto divide-y divide-neutral-100 border border-neutral-200 rounded-xl">
+                      {b8PickerFilteredProducts.length === 0 ? (
+                        <div className="p-3 text-center text-[11px] text-neutral-400">
+                          Mahsulot topilmadi
+                        </div>
+                      ) : (
+                        b8PickerFilteredProducts.map((p) => {
+                          const checked = b8SelectedProductIds.includes(p.id);
+                          return (
+                            <label
+                              key={p.id}
+                              className={`flex items-center gap-2 px-2.5 py-1.5 text-xs cursor-pointer hover:bg-emerald-50/50 ${
+                                checked ? 'bg-emerald-50 font-semibold text-emerald-950' : 'text-neutral-800'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleB8ProductSelection(p.id)}
+                                className="rounded border-neutral-300 text-emerald-700 focus:ring-emerald-500"
+                              />
+                              <span className="truncate flex-1">{p.name}</span>
+                              {p.brand && (
+                                <span className="text-[10px] text-neutral-400 shrink-0">{p.brand}</span>
+                              )}
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Boshlanish sanasi */}
+              <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-xl border border-neutral-300">
+                <span className="text-[10px] font-bold text-neutral-500 uppercase shrink-0">Dan:</span>
+                <input
+                  type="date"
+                  value={b8UnsoldOnly ? b8EffectiveWindow.startDate : b8StartDate}
+                  onChange={(e) => {
+                    setB8UnsoldOnly(false);
+                    setB8StartDate(e.target.value);
+                  }}
+                  className="w-full text-xs font-mono font-bold text-neutral-900 outline-none bg-transparent"
+                />
+              </div>
+
+              {/* Tugash sanasi */}
+              <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-xl border border-neutral-300">
+                <span className="text-[10px] font-bold text-neutral-500 uppercase shrink-0">Gacha:</span>
+                <input
+                  type="date"
+                  value={b8UnsoldOnly ? b8EffectiveWindow.endDate : b8EndDate}
+                  onChange={(e) => {
+                    setB8UnsoldOnly(false);
+                    setB8EndDate(e.target.value);
+                  }}
+                  className="w-full text-xs font-mono font-bold text-neutral-900 outline-none bg-transparent"
+                />
+              </div>
+
+              {/* Saralash */}
+              <div>
+                <select
+                  value={b8SortMode}
+                  onChange={(e) =>
+                    setB8SortMode(
+                      e.target.value as 'sold_desc' | 'sold_asc' | 'name_asc' | 'name_desc'
+                    )
+                  }
+                  className="w-full px-3 py-2 text-xs font-semibold bg-white rounded-xl border border-neutral-300 focus:border-emerald-600 outline-none cursor-pointer text-neutral-900"
+                >
+                  <option value="sold_desc">Sotilgani: Ko&apos;pdan kamga</option>
+                  <option value="sold_asc">Sotilgani: Kamdan ko&apos;pga</option>
+                  <option value="name_asc">Nomi: A → Z</option>
+                  <option value="name_desc">Nomi: Z → A</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Tezkor muddat tugmalari + N kundan beri sotilmaganlar tugmasi */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-200/70 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-neutral-700 flex items-center gap-1 mr-1">
+                  <Calendar className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Muddat:</span>
+                </span>
+                {[
+                  { id: 'all' as const, label: 'Barcha vaqt' },
+                  { id: 'today' as const, label: 'Bugun' },
+                  { id: 'yesterday' as const, label: 'Kecha' },
+                  { id: 'last7' as const, label: 'Oxirgi 7 kun' },
+                  { id: 'last30' as const, label: 'Oxirgi 30 kun' },
+                  { id: 'thisMonth' as const, label: 'Shu oy' },
+                ].map((preset) => {
+                  const today = toLocalYMD(new Date());
+                  const isActive =
+                    !b8UnsoldOnly &&
+                    ((preset.id === 'all' && !b8StartDate && !b8EndDate) ||
+                      (preset.id === 'today' && b8StartDate === today && b8EndDate === today) ||
+                      (preset.id === 'yesterday' &&
+                        b8StartDate === b8ShiftDaysYmd(today, -1) &&
+                        b8EndDate === b8ShiftDaysYmd(today, -1)) ||
+                      (preset.id === 'last7' &&
+                        b8StartDate === b8ShiftDaysYmd(today, -6) &&
+                        b8EndDate === today) ||
+                      (preset.id === 'last30' &&
+                        b8StartDate === b8ShiftDaysYmd(today, -29) &&
+                        b8EndDate === today) ||
+                      (preset.id === 'thisMonth' &&
+                        b8StartDate === `${today.slice(0, 8)}01` &&
+                        b8EndDate === today));
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyB8QuickPreset(preset.id)}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                        isActive
+                          ? 'bg-emerald-700 text-white shadow-2xs'
+                          : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setB8UnsoldPanelOpen((prev) => !prev);
+                    if (!b8UnsoldOnly) {
+                      setB8UnsoldOnly(true);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer shadow-2xs ${
+                    b8UnsoldOnly
+                      ? 'bg-rose-700 hover:bg-rose-800 text-white border-rose-800'
+                      : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>
+                    {b8UnsoldOnly
+                      ? `${b8EffectiveWindow.unsoldDays} kundan beri sotilmaganlar (${block8Rows.length} ta)`
+                      : 'Sotilmagan mahsulotlarni ko‘rish (kun kiritish)'}
+                  </span>
+                </button>
+
+                {b8UnsoldOnly && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setB8UnsoldOnly(false);
+                      setB8UnsoldPanelOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold transition cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Barchasini ko&apos;rish</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* N kun kiritish paneli */}
+            {(b8UnsoldPanelOpen || b8UnsoldOnly) && (
+              <div className="p-3 rounded-2xl bg-rose-50/80 border border-rose-200 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-rose-950">
+                    Necha kundan beri umuman sotilmagan mahsulotlar:
+                  </span>
+                  <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-rose-300">
+                    <input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={b8UnsoldDaysInput}
+                      onChange={(e) => {
+                        const clean = sanitizeIntegerInputStr(e.target.value, { max: 3650 });
+                        setB8UnsoldDaysInput(clean);
+                        if (Number(clean) >= 1) setB8UnsoldOnly(true);
+                      }}
+                      placeholder="30"
+                      className="w-16 font-mono font-bold text-neutral-900 outline-none text-center"
+                    />
+                    <span className="font-semibold text-neutral-600">kun</span>
+                  </div>
+                  {[7, 14, 30, 60].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => {
+                        setB8UnsoldDaysInput(String(d));
+                        setB8UnsoldOnly(true);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                        b8UnsoldOnly && Number(b8UnsoldDaysInput) === d
+                          ? 'bg-rose-700 text-white'
+                          : 'bg-white text-rose-900 border border-rose-200 hover:bg-rose-100'
+                      }`}
+                    >
+                      {d} kun
+                    </button>
+                  ))}
+                </div>
+                {b8UnsoldOnly && (
+                  <div className="text-[11px] font-bold text-rose-900 bg-white px-2.5 py-1 rounded-xl border border-rose-200">
+                    Davr: <span className="font-mono">{b8EffectiveWindow.startDate}</span> —{' '}
+                    <span className="font-mono">{b8EffectiveWindow.endDate}</span> • Umuman sotilmagan:{' '}
+                    <span className="font-mono text-rose-700">{block8Rows.length} ta</span> mahsulot
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Tanlangan mahsulotlar ro'yxati (chiplar) */}
+            {b8SelectedProductIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[11px] font-bold text-emerald-900 mr-1">
+                  Tanlangan ({b8SelectedProductIds.length}):
+                </span>
+                {b8SelectedProductIds.slice(0, 12).map((pid) => {
+                  const prod = internalProducts.find((p) => p.id === pid);
+                  if (!prod) return null;
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => toggleB8ProductSelection(pid)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300 text-[11px] font-semibold cursor-pointer"
+                    >
+                      <span className="truncate max-w-[180px]">{prod.name}</span>
+                      <X className="w-3 h-3 shrink-0" />
+                    </button>
+                  );
+                })}
+                {b8SelectedProductIds.length > 12 && (
+                  <span className="text-[11px] font-bold text-neutral-600">
+                    +{b8SelectedProductIds.length - 12} ta boshqa
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setB8SelectedProductIds([])}
+                  className="text-[11px] font-bold text-rose-700 hover:underline ml-1 cursor-pointer"
+                >
+                  Hammasini olib tashlash
+                </button>
+              </div>
+            )}
+          </div>
+
+          {block8Rows.length === 0 ? (
+            <div className="p-12 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center mx-auto">
+                <Package className="w-6 h-6" />
+              </div>
+              <div className="text-sm font-bold text-neutral-800">
+                Mos keladigan mahsulot topilmadi
+              </div>
+              <p className="text-xs text-neutral-500 max-w-md mx-auto">
+                Qidiruv yoki tanlangan filtrlarni o&apos;zgartirib ko&apos;ring.
+              </p>
+            </div>
+          ) : (
+            <div className="p-3 sm:p-4">
+              <div className="rounded-2xl border border-black overflow-hidden bg-white">
+                <StickyTableWrapper>
+                  <table className="w-full min-w-[640px] text-left text-xs border-collapse border border-black">
+                    <thead className="bg-emerald-50 text-neutral-900 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20">
+                      <tr className="border-b-2 border-black">
+                        <th className="py-3 px-3 w-16 text-center border-r border-b-2 border-black">
+                          №
+                        </th>
+                        <th className="py-3 px-4 border-r border-b-2 border-black">
+                          Mahsulot nomi
+                        </th>
+                        <th className="py-3 px-4 w-56 text-right border-b-2 border-black">
+                          Sotilgan miqdori
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="bg-white divide-y divide-black">
+                      {block8Rows.map((row, idx) => (
+                        <tr
+                          key={row.product.id}
+                          onClick={() => setHistoryProduct(row.product)}
+                          className={`border-b border-black cursor-pointer transition-colors ${
+                            idx % 2 === 1
+                              ? 'bg-neutral-50/70 hover:bg-emerald-50/50'
+                              : 'bg-white hover:bg-emerald-50/50'
+                          }`}
+                          title="Mahsulot sotuvlari va qoldiq tarixini ko'rish uchun bosing"
+                        >
+                          <td className="py-2.5 px-3 text-center font-mono font-bold text-neutral-700 border-r border-b border-black">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-4 font-bold text-neutral-900 border-r border-b border-black">
+                            <span>{row.product.name}</span>
+                            {row.product.mark1 ? (
+                              <span className="ml-1.5 text-[11px] font-semibold text-rose-700">
+                                [{row.product.mark1}]
+                              </span>
+                            ) : null}
+                            {row.product.brand ? (
+                              <span className="ml-2 text-[10.5px] font-medium text-neutral-500">
+                                ({row.product.brand})
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono border-b border-black">
+                            <span
+                              className={`inline-block px-2.5 py-0.5 rounded-lg font-extrabold border ${
+                                row.soldPieces > 0
+                                  ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                                  : 'bg-rose-50 text-rose-800 border-rose-200'
+                              }`}
+                            >
+                              {formatNumber(row.soldPieces)} {row.unitLabel}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </StickyTableWrapper>
+              </div>
+            </div>
           )}
         </div>
       )}
