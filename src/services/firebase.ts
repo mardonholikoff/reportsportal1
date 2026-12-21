@@ -357,13 +357,16 @@ export function saveLocalSystemLogs(logs: SystemLog[]): void {
   try {
     const sliced = logs.slice(0, 2500);
     localSystemLogsCache = sliced;
+    // Keep only a compact window in localStorage so mobile quota stays free for clients, plans & monthly indicators
+    const persistWindow = sliced.slice(0, 200);
     try {
-      localStorage.setItem(SYSTEM_LOGS_STORAGE_KEY, JSON.stringify(sliced));
+      localStorage.setItem(SYSTEM_LOGS_STORAGE_KEY, JSON.stringify(persistWindow));
     } catch {
-      // Fallback if localStorage quota is tight
-      const compact = logs.slice(0, 1200);
-      localSystemLogsCache = compact;
-      localStorage.setItem(SYSTEM_LOGS_STORAGE_KEY, JSON.stringify(compact));
+      try {
+        localStorage.setItem(SYSTEM_LOGS_STORAGE_KEY, JSON.stringify(sliced.slice(0, 50)));
+      } catch {
+        // Keep logs in memory only when mobile storage is completely full
+      }
     }
   } catch (e) {
     console.error('Failed to save local system logs', e);
@@ -2770,15 +2773,58 @@ function applyIncomingStateToCallbacks(
   const deletedZakupIds = getDeletedZakupIds();
   const deletedPlanIds = getDeletedPlanIds();
 
+  // Apply lightweight monthly plan indicators & permissions FIRST so larger slices can never block them
+  if (callbacks.onMonthlyPlansChange && Array.isArray(data.monthlyPlans)) {
+    const cleanMp = (data.monthlyPlans as MonthlyPlan[]).filter(
+      (m) => isValidMonthlyPlanRecord(m) && !deletedPlanIds.has(m.id)
+    );
+    const sig = computeMonthlyPlansSliceSig(cleanMp);
+    if (forceApply || sig !== lastAppliedSliceSigs.monthlyPlans) {
+      try {
+        callbacks.onMonthlyPlansChange(cleanMp);
+        lastAppliedSliceSigs.monthlyPlans = sig;
+        anyChanged = true;
+      } catch (err) {
+        console.warn('onMonthlyPlansChange apply warning:', err);
+      }
+    }
+  }
+
+  if (
+    callbacks.onAgentMonthlyPlanPermissionChange &&
+    data.agentMonthlyPlanPermission &&
+    typeof data.agentMonthlyPlanPermission === 'object'
+  ) {
+    const perm: AgentMonthlyPlanPermission = {
+      enabled: Boolean(data.agentMonthlyPlanPermission.enabled),
+      updatedAt: String(data.agentMonthlyPlanPermission.updatedAt || ''),
+      updatedBy: String(data.agentMonthlyPlanPermission.updatedBy || ''),
+    };
+    const sig = `${perm.enabled ? 1 : 0}:${perm.updatedAt}`;
+    if (forceApply || sig !== lastAppliedSliceSigs.agentMonthlyPlanPermission) {
+      try {
+        callbacks.onAgentMonthlyPlanPermissionChange(perm);
+        lastAppliedSliceSigs.agentMonthlyPlanPermission = sig;
+        anyChanged = true;
+      } catch (err) {
+        console.warn('onAgentMonthlyPlanPermissionChange apply warning:', err);
+      }
+    }
+  }
+
   if (callbacks.onClientsChange && Array.isArray(data.clients)) {
     const cleanClients = (data.clients as Client[]).filter(
       (c) => c && c.id && !deletedIds.has(c.id) && !isLegacyWipedRecord(c.id)
     );
     const sig = computeClientsSliceSig(cleanClients);
     if (forceApply || sig !== lastAppliedSliceSigs.clients) {
-      lastAppliedSliceSigs.clients = sig;
-      callbacks.onClientsChange(cleanClients);
-      anyChanged = true;
+      try {
+        callbacks.onClientsChange(cleanClients);
+        lastAppliedSliceSigs.clients = sig;
+        anyChanged = true;
+      } catch (err) {
+        console.warn('onClientsChange apply warning:', err);
+      }
     }
   }
 
@@ -2788,9 +2834,13 @@ function applyIncomingStateToCallbacks(
     );
     const sig = computeWarehouseSliceSig(cleanWh);
     if (forceApply || sig !== lastAppliedSliceSigs.warehouse) {
-      lastAppliedSliceSigs.warehouse = sig;
-      callbacks.onWarehouseChange(cleanWh);
-      anyChanged = true;
+      try {
+        callbacks.onWarehouseChange(cleanWh);
+        lastAppliedSliceSigs.warehouse = sig;
+        anyChanged = true;
+      } catch (err) {
+        console.warn('onWarehouseChange apply warning:', err);
+      }
     }
   }
 
@@ -2800,9 +2850,13 @@ function applyIncomingStateToCallbacks(
     );
     const sig = computeZakupIntakesSliceSig(cleanZakup);
     if (forceApply || sig !== lastAppliedSliceSigs.zakupIntakes) {
-      lastAppliedSliceSigs.zakupIntakes = sig;
-      callbacks.onZakupIntakesChange(cleanZakup);
-      anyChanged = true;
+      try {
+        callbacks.onZakupIntakesChange(cleanZakup);
+        lastAppliedSliceSigs.zakupIntakes = sig;
+        anyChanged = true;
+      } catch (err) {
+        console.warn('onZakupIntakesChange apply warning:', err);
+      }
     }
   }
 
@@ -2824,39 +2878,13 @@ function applyIncomingStateToCallbacks(
     }
     const sig = computePlansSliceSig(cleanPlans);
     if (forceApply || sig !== lastAppliedSliceSigs.plans) {
-      lastAppliedSliceSigs.plans = sig;
-      callbacks.onPlansChange(cleanPlans);
-      anyChanged = true;
-    }
-  }
-
-  if (callbacks.onMonthlyPlansChange && Array.isArray(data.monthlyPlans)) {
-    const cleanMp = (data.monthlyPlans as MonthlyPlan[]).filter(
-      (m) => isValidMonthlyPlanRecord(m) && !deletedPlanIds.has(m.id)
-    );
-    const sig = computeMonthlyPlansSliceSig(cleanMp);
-    if (forceApply || sig !== lastAppliedSliceSigs.monthlyPlans) {
-      lastAppliedSliceSigs.monthlyPlans = sig;
-      callbacks.onMonthlyPlansChange(cleanMp);
-      anyChanged = true;
-    }
-  }
-
-  if (
-    callbacks.onAgentMonthlyPlanPermissionChange &&
-    data.agentMonthlyPlanPermission &&
-    typeof data.agentMonthlyPlanPermission === 'object'
-  ) {
-    const perm: AgentMonthlyPlanPermission = {
-      enabled: Boolean(data.agentMonthlyPlanPermission.enabled),
-      updatedAt: String(data.agentMonthlyPlanPermission.updatedAt || ''),
-      updatedBy: String(data.agentMonthlyPlanPermission.updatedBy || ''),
-    };
-    const sig = `${perm.enabled ? 1 : 0}:${perm.updatedAt}`;
-    if (forceApply || sig !== lastAppliedSliceSigs.agentMonthlyPlanPermission) {
-      lastAppliedSliceSigs.agentMonthlyPlanPermission = sig;
-      callbacks.onAgentMonthlyPlanPermissionChange(perm);
-      anyChanged = true;
+      try {
+        callbacks.onPlansChange(cleanPlans);
+        lastAppliedSliceSigs.plans = sig;
+        anyChanged = true;
+      } catch (err) {
+        console.warn('onPlansChange apply warning:', err);
+      }
     }
   }
 
@@ -2870,10 +2898,14 @@ function applyIncomingStateToCallbacks(
     ]);
     const sig = computeManagedProfilesSliceSig(mergedProf);
     if (forceApply || sig !== lastAppliedSliceSigs.managedProfiles) {
-      lastAppliedSliceSigs.managedProfiles = sig;
-      storageService.saveManagedProfiles(mergedProf);
-      callbacks.onManagedProfilesChange(mergedProf);
-      anyChanged = true;
+      try {
+        storageService.saveManagedProfiles(mergedProf);
+        callbacks.onManagedProfilesChange(mergedProf);
+        lastAppliedSliceSigs.managedProfiles = sig;
+        anyChanged = true;
+      } catch (err) {
+        console.warn('onManagedProfilesChange apply warning:', err);
+      }
     }
   }
 
@@ -2887,10 +2919,14 @@ function applyIncomingStateToCallbacks(
     ]);
     const sig = computeDeviceSessionsSliceSig(mergedDevices);
     if (forceApply || sig !== lastAppliedSliceSigs.deviceSessions) {
-      lastAppliedSliceSigs.deviceSessions = sig;
-      storageService.saveDeviceSessions(mergedDevices);
-      callbacks.onDeviceSessionsChange(mergedDevices);
-      anyChanged = true;
+      try {
+        storageService.saveDeviceSessions(mergedDevices);
+        callbacks.onDeviceSessionsChange(mergedDevices);
+        lastAppliedSliceSigs.deviceSessions = sig;
+        anyChanged = true;
+      } catch (err) {
+        console.warn('onDeviceSessionsChange apply warning:', err);
+      }
     }
   }
 
@@ -2900,9 +2936,13 @@ function applyIncomingStateToCallbacks(
     );
     const sig = computeLogsSliceSig(cleanLogs);
     if (forceApply || sig !== lastAppliedSliceSigs.logs) {
-      lastAppliedSliceSigs.logs = sig;
-      callbacks.onLogsChange(cleanLogs);
-      anyChanged = true;
+      try {
+        callbacks.onLogsChange(cleanLogs);
+        lastAppliedSliceSigs.logs = sig;
+        anyChanged = true;
+      } catch (err) {
+        console.warn('onLogsChange apply warning:', err);
+      }
     }
   }
 

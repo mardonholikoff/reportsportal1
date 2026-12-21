@@ -369,6 +369,37 @@ class StorageService {
   private lastVerifiedAgentAssignRaw: string | null = null;
   private notifyPending: boolean = false;
 
+  private safeSetLocalStorageItem(key: string, serialized: string): boolean {
+    if (typeof window === 'undefined') return false;
+    try {
+      localStorage.setItem(key, serialized);
+      return true;
+    } catch {
+      // Recover from mobile localStorage quota pressure by evicting large non-critical caches
+      try {
+        localStorage.removeItem('savdo_system_archives_v1');
+        localStorage.removeItem('savdo_system_15day_archives_v1');
+        const rawLogs = localStorage.getItem('savdo_system_logs_v1');
+        if (rawLogs) {
+          const parsedLogs = JSON.parse(rawLogs);
+          if (Array.isArray(parsedLogs) && parsedLogs.length > 150) {
+            localStorage.setItem('savdo_system_logs_v1', JSON.stringify(parsedLogs.slice(0, 150)));
+          }
+        }
+        localStorage.setItem(key, serialized);
+        return true;
+      } catch {
+        try {
+          localStorage.removeItem('savdo_system_logs_v1');
+          localStorage.setItem(key, serialized);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+    }
+  }
+
   constructor() {
     if (typeof window !== 'undefined') {
       const FULL_DB_RESET_FLAG = 'savdo_full_db_reset_v20261114_clean_v2';
@@ -561,7 +592,7 @@ class StorageService {
     }
     const serialized = JSON.stringify(clean);
     this.lastVerifiedAgentAssignRaw = null;
-    localStorage.setItem(STORAGE_KEY, serialized);
+    this.safeSetLocalStorageItem(STORAGE_KEY, serialized);
     this.notify();
   }
 
@@ -1825,7 +1856,7 @@ class StorageService {
       const { mergedPlans, recoveredAny } = this.recoverClosedPlansFromClientLogs(filtered);
       const { uniquePlans, duplicateIds } = this.deduplicatePlansByClient(mergedPlans);
       if (duplicateIds.length > 0 || filtered.length !== parsed.length || recoveredAny) {
-        localStorage.setItem(DAILY_PLANS_KEY, JSON.stringify(uniquePlans));
+        this.safeSetLocalStorageItem(DAILY_PLANS_KEY, JSON.stringify(uniquePlans));
       }
       this.plansCache = uniquePlans;
       return uniquePlans;
@@ -1854,7 +1885,7 @@ class StorageService {
     const { mergedPlans } = this.recoverClosedPlansFromClientLogs(activeWithin7Days);
     const { uniquePlans } = this.deduplicatePlansByClient(mergedPlans);
     this.plansCache = uniquePlans;
-    localStorage.setItem(DAILY_PLANS_KEY, JSON.stringify(uniquePlans));
+    this.safeSetLocalStorageItem(DAILY_PLANS_KEY, JSON.stringify(uniquePlans));
     this.notify();
   }
 
@@ -4722,8 +4753,8 @@ class StorageService {
       const cleanItems = items
         .filter((p) => p && p.id && !deletedIds.has(p.id) && !isLegacyWipedRecord(p.id))
         .map((p) => sanitizeWarehouseProductRecord(p));
-      localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(cleanItems));
-      this.warehouseCache = null;
+      this.warehouseCache = cleanItems;
+      this.safeSetLocalStorageItem(WAREHOUSE_KEY, JSON.stringify(cleanItems));
       this.notify();
     } catch (e) {
       console.error('Failed to save warehouse products to localStorage:', e);
@@ -5472,11 +5503,7 @@ class StorageService {
           })
       : [];
     this.zakupIntakesCache = cleaned;
-    try {
-      localStorage.setItem(ZAKUP_INTAKES_KEY, JSON.stringify(cleaned));
-    } catch (e) {
-      console.error('Failed to save zakup intakes to localStorage:', e);
-    }
+    this.safeSetLocalStorageItem(ZAKUP_INTAKES_KEY, JSON.stringify(cleaned));
     this.notify();
   }
 
@@ -5972,23 +5999,7 @@ class StorageService {
       : [];
     this.monthlyPlansCache = sanitized;
     const serialized = JSON.stringify(sanitized);
-    try {
-      localStorage.setItem(MONTHLY_PLANS_KEY, serialized);
-    } catch (e) {
-      // Recover from localStorage 5MB quota exhaustion by trimming old cached system logs and retrying
-      try {
-        const rawLogs = localStorage.getItem('savdo_system_logs_v1');
-        if (rawLogs) {
-          const parsedLogs = JSON.parse(rawLogs);
-          if (Array.isArray(parsedLogs) && parsedLogs.length > 300) {
-            localStorage.setItem('savdo_system_logs_v1', JSON.stringify(parsedLogs.slice(0, 300)));
-          }
-        }
-        localStorage.setItem(MONTHLY_PLANS_KEY, serialized);
-      } catch (retryErr) {
-        console.error('Failed to save monthly plans:', e, retryErr);
-      }
-    }
+    this.safeSetLocalStorageItem(MONTHLY_PLANS_KEY, serialized);
     this.notify();
   }
 
