@@ -301,6 +301,46 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
             </tfoot>`
         : '';
 
+    const hasReturns = d.returnedProducts.length > 0;
+    const retSectionHtml = hasReturns
+      ? `
+      <div class="yx-sec-title">2. Qaytgan mahsulotlar</div>
+      <table>
+        <thead>
+          <tr>
+            <th class="yx-center">№</th>
+            <th>Mahsulot nomi</th>
+            <th class="yx-center">Soni</th>
+            <th class="yx-right">Har biri narxi</th>
+            <th class="yx-right">Umumiy narxi</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${d.returnedProducts
+            .map(
+              (r) => `
+          <tr>
+            <td class="yx-center">${r.index}</td>
+            <td>${escapeHtml(variant === 'standard' ? r.standardName : r.name)}</td>
+            <td class="yx-center">${escapeHtml(r.qtyDisplay)}</td>
+            <td class="yx-right">${escapeHtml(formatMoney(r.unitPrice))}</td>
+            <td class="yx-right"><strong>${escapeHtml(formatMoney(r.totalPrice))}</strong></td>
+          </tr>`
+            )
+            .join('')}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td></td>
+            <td>JAMI QAYTGAN:</td>
+            <td></td>
+            <td></td>
+            <td class="yx-right">${escapeHtml(formatMoney(d.totalReturnedPrice))}</td>
+          </tr>
+        </tfoot>
+      </table>`
+      : '';
+
     const payRowsHtml =
       d.payments.length > 0
         ? d.payments
@@ -351,7 +391,8 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
         <tbody>${prodRowsHtml}</tbody>
         ${prodFootHtml}
       </table>
-      <div class="yx-sec-title">2. To'lovlar</div>
+      ${retSectionHtml}
+      <div class="yx-sec-title">${hasReturns ? '3' : '2'}. To'lovlar</div>
       <table>
         <thead>
           <tr>
@@ -664,10 +705,64 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
                   </div>
                 </div>
 
-                {/* Table 2: Payments */}
+                {/* Table 2 (optional): Returned Products */}
+                {activeYukXati.returnedProducts.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
+                      2. Qaytgan mahsulotlar
+                    </h3>
+                    <div className="overflow-x-auto border border-black rounded-lg">
+                      <table className="w-full text-left text-xs border-collapse min-w-[540px]">
+                        <thead className="bg-neutral-900 text-white border-b border-black">
+                          <tr>
+                            <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
+                            <th className="py-2 px-2.5 border-r border-black">Mahsulot nomi</th>
+                            <th className="py-2 px-2.5 text-center border-r border-black">Soni</th>
+                            <th className="py-2 px-2.5 text-right border-r border-black">Har biri narxi</th>
+                            <th className="py-2 px-2.5 text-right">Umumiy narxi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-black">
+                          {activeYukXati.returnedProducts.map((r) => (
+                            <tr key={r.index} className="hover:bg-neutral-50">
+                              <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
+                                {r.index}
+                              </td>
+                              <td className="py-2 px-2.5 font-medium border-r border-black leading-snug">
+                                {activeVariant === 'standard' ? r.standardName : r.name}
+                              </td>
+                              <td className="py-2 px-2.5 text-center font-mono border-r border-black whitespace-nowrap">
+                                {r.qtyDisplay}
+                              </td>
+                              <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
+                                {formatMoney(r.unitPrice)}
+                              </td>
+                              <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
+                                {formatMoney(r.totalPrice)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
+                          <tr>
+                            <td className="py-2 px-2.5 border-r border-black" />
+                            <td className="py-2 px-2.5 border-r border-black">JAMI QAYTGAN:</td>
+                            <td className="py-2 px-2.5 border-r border-black" />
+                            <td className="py-2 px-2.5 border-r border-black" />
+                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
+                              {formatMoney(activeYukXati.totalReturnedPrice)}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* Table 2/3: Payments */}
                 <div className="space-y-1.5">
                   <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
-                    2. To&apos;lovlar
+                    {activeYukXati.returnedProducts.length > 0 ? '3' : '2'}. To&apos;lovlar
                   </h3>
                   <div className="overflow-x-auto border border-black rounded-lg">
                     <table className="w-full text-left text-xs border-collapse min-w-[420px]">

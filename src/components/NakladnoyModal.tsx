@@ -227,13 +227,17 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data, warehou
       if (returned.length > 0) {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10);
-        doc.text("Qaytarib olingan mahsulotlar ro'yxati:", marginX, curY);
+        doc.text(
+          `${delivered.length > 0 ? '2.' : '1.'} Qaytgan mahsulotlar:`,
+          marginX,
+          curY
+        );
         curY += 3;
 
         autoTable(doc, {
           startY: curY,
           margin: { left: marginX, right: marginX },
-          head: [['#', 'Qaytarilgan mahsulot nomi', "O'lchov", 'Miqdori', 'Birlik narxi', 'Jami summa']],
+          head: [['#', 'Mahsulot nomi', 'Soni', 'Har biri narxi', 'Umumiy narxi']],
           body: returned.map((r, idx) => {
             const displayRetName = resolveRawProductNameByVariant(
               r.name,
@@ -241,15 +245,26 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data, warehou
               resolvedWarehouseProducts,
               r.productId
             );
+            const qtyDisplay = `${formatNumber(r.quantity)} ${r.unit || 'dona'}`;
+            const unitPrice = r.unitPrice || 0;
+            const rowTotal = (r.quantity || 0) * unitPrice;
             return [
               String(idx + 1),
               sanitizePdfText(displayRetName),
-              sanitizePdfText(r.unit),
-              sanitizePdfText(formatNumber(r.quantity)),
-              sanitizePdfText(formatMoney(r.unitPrice || 0)),
-              sanitizePdfText(formatMoney((r.quantity || 0) * (r.unitPrice || 0))),
+              sanitizePdfText(qtyDisplay),
+              sanitizePdfText(formatMoney(unitPrice)),
+              sanitizePdfText(formatMoney(rowTotal)),
             ];
           }),
+          foot: [
+            [
+              '',
+              'JAMI QAYTGAN:',
+              '',
+              '',
+              sanitizePdfText(formatMoney(totalReturnedSum)),
+            ],
+          ],
           theme: 'grid',
           styles: {
             font: 'helvetica',
@@ -260,6 +275,11 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data, warehou
           },
           headStyles: {
             fillColor: [235, 235, 235],
+            textColor: [0, 0, 0],
+            fontStyle: 'bold',
+          },
+          footStyles: {
+            fillColor: [242, 242, 242],
             textColor: [0, 0, 0],
             fontStyle: 'bold',
           },
@@ -492,24 +512,17 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data, warehou
             {returned.length > 0 && (
               <div className="space-y-1.5">
                 <div className="text-xs font-extrabold uppercase tracking-wider text-black">
-                  {delivered.length > 0 ? '2.' : '1.'} Mijozdan qaytarib olingan mahsulotlar ro'yxati:
+                  {delivered.length > 0 ? '2.' : '1.'} Qaytgan mahsulotlar
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse border-2 border-black text-xs text-black">
                     <thead>
                       <tr className="bg-neutral-100 font-extrabold text-black">
                         <th className="border border-black p-2 text-center w-10">№</th>
-                        <th className="border border-black p-2 text-left">
-                          Qaytarilgan mahsulot nomi
-                        </th>
-                        <th className="border border-black p-2 text-center w-24">O'lchov</th>
-                        <th className="border border-black p-2 text-right w-24">Miqdori</th>
-                        <th className="border border-black p-2 text-right w-32">
-                          Birlik narxi (USD)
-                        </th>
-                        <th className="border border-black p-2 text-right w-36">
-                          Jami summa (USD)
-                        </th>
+                        <th className="border border-black p-2 text-left">Mahsulot nomi</th>
+                        <th className="border border-black p-2 text-center w-28">Soni</th>
+                        <th className="border border-black p-2 text-right w-32">Har biri narxi</th>
+                        <th className="border border-black p-2 text-right w-36">Umumiy narxi</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -526,14 +539,13 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data, warehou
                               r.productId
                             )}
                           </td>
-                          <td className="border border-black p-2 text-center">{r.unit}</td>
-                          <td className="border border-black p-2 text-right font-mono font-bold">
-                            {formatNumber(r.quantity)}
+                          <td className="border border-black p-2 text-center font-mono font-bold whitespace-nowrap">
+                            {formatNumber(r.quantity)} {r.unit || 'dona'}
                           </td>
-                          <td className="border border-black p-2 text-right font-mono">
+                          <td className="border border-black p-2 text-right font-mono whitespace-nowrap">
                             {formatMoney(r.unitPrice || 0)}
                           </td>
-                          <td className="border border-black p-2 text-right font-mono font-extrabold">
+                          <td className="border border-black p-2 text-right font-mono font-extrabold whitespace-nowrap">
                             {formatMoney((r.quantity || 0) * (r.unitPrice || 0))}
                           </td>
                         </tr>
@@ -541,10 +553,10 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data, warehou
                     </tbody>
                     <tfoot>
                       <tr className="bg-neutral-100 font-extrabold">
-                        <td colSpan={5} className="border border-black p-2 text-right uppercase">
-                          Qaytarilgan mahsulotlar jami summasi:
+                        <td colSpan={4} className="border border-black p-2 text-right uppercase">
+                          Jami qaytgan:
                         </td>
-                        <td className="border border-black p-2 text-right font-mono text-sm">
+                        <td className="border border-black p-2 text-right font-mono text-sm whitespace-nowrap">
                           {formatMoney(totalReturnedSum)}
                         </td>
                       </tr>

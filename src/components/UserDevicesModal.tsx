@@ -95,6 +95,7 @@ export const UserDevicesModal: React.FC<Props> = ({
   onTerminateSession,
   onTerminateOtherSessions,
 }) => {
+  const isOnline = useOnlineStatus();
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [liveIp, setLiveIp] = useState<string>(() => getCachedClientIpAddress());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -230,8 +231,6 @@ export const UserDevicesModal: React.FC<Props> = ({
       // ignore clipboard errors
     }
   };
-
-  const isOnline = useOnlineStatus();
 
   const handleRefresh = async () => {
     if (guardOfflineMutation('Qurilmalarni yangilash')) return;

@@ -27,6 +27,17 @@ export interface YukXatiProductRow {
   discountedTotal: number;
 }
 
+export interface YukXatiReturnedProductRow {
+  index: number;
+  standardName: string;
+  name: string;
+  quantity: number;
+  unit: string;
+  qtyDisplay: string;
+  unitPrice: number;
+  totalPrice: number;
+}
+
 export interface YukXatiPaymentRow {
   index: number;
   typeLabel: string;
@@ -44,6 +55,8 @@ export interface YukXatiData {
   totalBasePrice: number;
   totalDiscountAmount: number;
   totalDiscountedPrice: number;
+  returnedProducts: YukXatiReturnedProductRow[];
+  totalReturnedPrice: number;
   payments: YukXatiPaymentRow[];
   totalPayments: number;
   currentDebt: number;
@@ -104,6 +117,14 @@ export function extractYukXatiData(
   const docNumber = generateUniqueYukXatiNumber();
 
   const rawProducts: ProductItem[] = [];
+  const rawReturnedProducts: Array<{
+    productId: string;
+    name: string;
+    unit: string;
+    quantity: number;
+    unitPrice?: number;
+    warehouseId?: string;
+  }> = [];
   const rawPayments: Array<{ typeLabel: string; amount: number; amountUzs?: number }> = [];
 
   plans.forEach((plan) => {
@@ -119,6 +140,19 @@ export function extractYukXatiData(
       });
     } else if (plan.productsDelivered && plan.productsDelivered.length > 0) {
       rawProducts.push(...plan.productsDelivered);
+    }
+
+    const hasHistReturns = history.some(
+      (a) => a.productsReturned && a.productsReturned.length > 0
+    );
+    if (hasHistReturns) {
+      history.forEach((a) => {
+        if (a.productsReturned && a.productsReturned.length > 0) {
+          rawReturnedProducts.push(...a.productsReturned);
+        }
+      });
+    } else if (plan.productsReturned && plan.productsReturned.length > 0) {
+      rawReturnedProducts.push(...plan.productsReturned);
     }
 
     const pushFinancial = (
@@ -232,6 +266,40 @@ export function extractYukXatiData(
     };
   });
 
+  let totalReturnedPrice = 0;
+  const returnedProducts: YukXatiReturnedProductRow[] = rawReturnedProducts
+    .filter((r) => (Number(r.quantity) || 0) > 0)
+    .map((r, idx) => {
+      const qty = Number(r.quantity) || 0;
+      const unit = r.unit || 'dona';
+      const unitPrice = round2(Number(r.unitPrice || 0));
+      const totalPrice = round2(qty * unitPrice);
+      totalReturnedPrice = round2(totalReturnedPrice + totalPrice);
+
+      const itemLike: ProductItem = {
+        id: r.productId || `ret-${idx}`,
+        name: r.name || 'Mahsulot',
+        unit,
+        quantity: qty,
+        unitPrice,
+        totalPrice,
+        warehouseId: r.warehouseId,
+      };
+      const standardName = resolveProductStandardDisplayName(itemLike, warehouseProducts);
+      const secondaryDisplayName = resolveProductSecondaryDisplayName(itemLike, warehouseProducts);
+
+      return {
+        index: idx + 1,
+        standardName,
+        name: secondaryDisplayName,
+        quantity: qty,
+        unit,
+        qtyDisplay: `${formatNumber(qty)} ${unit}`,
+        unitPrice,
+        totalPrice,
+      };
+    });
+
   let totalPayments = 0;
   const payments: YukXatiPaymentRow[] = rawPayments.map((pay, idx) => {
     totalPayments = round2(totalPayments + pay.amount);
@@ -253,6 +321,8 @@ export function extractYukXatiData(
     totalBasePrice,
     totalDiscountAmount,
     totalDiscountedPrice,
+    returnedProducts,
+    totalReturnedPrice,
     payments,
     totalPayments,
     currentDebt: round2(client?.currentDebt || 0),
@@ -307,7 +377,21 @@ export function buildYukXatiSummaryText(
     lines.push('Ushbu kunda mahsulot berilmagan');
   }
 
-  lines.push('', "2. To'lovlar");
+  const hasReturns = data.returnedProducts.length > 0;
+  if (hasReturns) {
+    lines.push('', '2. Qaytgan mahsulotlar');
+    data.returnedProducts.forEach((r) => {
+      const displayName = variant === 'standard' ? r.standardName : r.name;
+      lines.push(
+        `${r.index}. ${displayName} | Soni: ${r.qtyDisplay} | Har biri narxi: ${formatMoney(
+          r.unitPrice
+        )} | Umumiy narxi: ${formatMoney(r.totalPrice)}`
+      );
+    });
+    lines.push(`JAMI QAYTGAN: ${formatMoney(data.totalReturnedPrice)}`);
+  }
+
+  lines.push('', `${hasReturns ? '3' : '2'}. To'lovlar`);
   if (data.payments.length > 0) {
     data.payments.forEach((pay) => {
       const payStr =
@@ -621,7 +705,28 @@ function renderYukXatiCanvases(
 
   drawTable('1. Mahsulotlar', prodCols, prodRows, prodFooterRows);
 
-  // --- TABLE 2: PAYMENTS ---
+  // --- TABLE 2 (OPTIONAL): RETURNED PRODUCTS ---
+  const hasReturns = data.returnedProducts.length > 0;
+  if (hasReturns) {
+    const retCols: Array<{ header: string; width: number; align: 'left' | 'center' | 'right' }> = [
+      { header: '№', width: 58, align: 'center' },
+      { header: 'Mahsulot nomi', width: 589, align: 'left' },
+      { header: 'Soni', width: 135, align: 'center' },
+      { header: 'Har biri narxi', width: 155, align: 'right' },
+      { header: 'Umumiy narxi', width: 175, align: 'right' },
+    ];
+    const retRows = data.returnedProducts.map((r) => [
+      String(r.index),
+      variant === 'standard' ? r.standardName : r.name,
+      r.qtyDisplay,
+      formatMoney(r.unitPrice),
+      formatMoney(r.totalPrice),
+    ]);
+    const retFooterRows = [['', 'JAMI QAYTGAN:', '', '', formatMoney(data.totalReturnedPrice)]];
+    drawTable('2. Qaytgan mahsulotlar', retCols, retRows, retFooterRows);
+  }
+
+  // --- TABLE 2/3: PAYMENTS ---
   const payCols: Array<{ header: string; width: number; align: 'left' | 'center' | 'right' }> = [
     { header: '№', width: 70, align: 'center' },
     { header: "To'lov turi", width: 692, align: 'left' },
@@ -644,7 +749,7 @@ function renderYukXatiCanvases(
       ? [['', "JAMI TO'LOV:", formatMoney(data.totalPayments)]]
       : undefined;
 
-  drawTable("2. To'lovlar", payCols, payRows, payFooterRows);
+  drawTable(`${hasReturns ? '3' : '2'}. To'lovlar`, payCols, payRows, payFooterRows);
 
   // --- BOTTOM: QOLDIQ ---
   const debtLabelText = getYukXatiDebtText(data);

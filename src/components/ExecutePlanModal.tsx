@@ -2507,7 +2507,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   const handleOpenNakladnoy = () => {
     if (!planItem) return;
-    const { validProducts } = buildFormProductsAndReturns();
+    const { validProducts, productsReturned } = buildFormProductsAndReturns();
     const numPaymentAmount = totalPaymentUsd;
     const finNoteCombined = [combinedPaymentSummary.autoBreakdownNote, paymentNote.trim()]
       .filter(Boolean)
@@ -2558,6 +2558,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
       financialAction: financialData,
       productsDelivered: validProducts.length > 0 ? validProducts : undefined,
       deliveryPayment: validProducts.length > 0 ? deliveryPayData : undefined,
+      productsReturned: productsReturned.length > 0 ? productsReturned : undefined,
     };
 
     const draftClient: Client | undefined = resolvedClient
@@ -6179,10 +6180,64 @@ export const ExecutePlanModal: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* Table 2: Payments */}
+                {/* Table 2 (optional): Returned Products */}
+                {nakladnoyPreview.returnedProducts.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
+                      2. Qaytgan mahsulotlar
+                    </h3>
+                    <div className="overflow-x-auto border border-black rounded-lg">
+                      <table className="w-full text-left text-xs border-collapse min-w-[540px]">
+                        <thead className="bg-neutral-900 text-white border-b border-black">
+                          <tr>
+                            <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
+                            <th className="py-2 px-2.5 border-r border-black">Mahsulot nomi</th>
+                            <th className="py-2 px-2.5 text-center border-r border-black">Soni</th>
+                            <th className="py-2 px-2.5 text-right border-r border-black">Har biri narxi</th>
+                            <th className="py-2 px-2.5 text-right">Umumiy narxi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-black">
+                          {nakladnoyPreview.returnedProducts.map((r) => (
+                            <tr key={r.index} className="hover:bg-neutral-50">
+                              <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
+                                {r.index}
+                              </td>
+                              <td className="py-2 px-2.5 font-medium border-r border-black leading-snug">
+                                {r.standardName}
+                              </td>
+                              <td className="py-2 px-2.5 text-center font-mono border-r border-black whitespace-nowrap">
+                                {r.qtyDisplay}
+                              </td>
+                              <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
+                                {formatMoney(r.unitPrice)}
+                              </td>
+                              <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
+                                {formatMoney(r.totalPrice)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
+                          <tr>
+                            <td className="py-2 px-2.5 border-r border-black" />
+                            <td className="py-2 px-2.5 border-r border-black">JAMI QAYTGAN:</td>
+                            <td className="py-2 px-2.5 border-r border-black" />
+                            <td className="py-2 px-2.5 border-r border-black" />
+                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
+                              {formatMoney(nakladnoyPreview.totalReturnedPrice)}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* Table 2/3: Payments */}
                 <div className="space-y-1.5">
                   <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
-                    2. To&apos;lovlar
+                    {nakladnoyPreview.returnedProducts.length > 0 ? '3' : '2'}. To&apos;lovlar
                   </h3>
                   <div className="overflow-x-auto border border-black rounded-lg">
                     <table className="w-full text-left text-xs border-collapse min-w-[420px]">
