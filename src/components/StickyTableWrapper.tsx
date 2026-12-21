@@ -139,7 +139,7 @@ export const StickyTableWrapper: React.FC<StickyTableWrapperProps> = ({
       {/* Scrollable Table Viewport with Sticky Column Headers */}
       <div
         ref={scrollRef}
-        className={`w-full overflow-auto scroll-smooth sticky-table-viewport ${maxHeightClassName} ${viewportClassName}`}
+        className={`w-full overflow-auto sticky-table-viewport overscroll-x-contain overscroll-y-auto touch-auto ${maxHeightClassName} ${viewportClassName}`}
       >
         {children}
       </div>

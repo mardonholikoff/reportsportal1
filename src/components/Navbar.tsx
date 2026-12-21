@@ -99,9 +99,9 @@ export const Navbar: React.FC<Props> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-rose-100 w-full">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4 w-full">
+      <div className="max-w-7xl mx-auto px-3 sm:px-4 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-2 lg:gap-4 w-full min-w-0">
         {/* Zone 1: Left area - Online status, last sync timestamp & sync trigger */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
           {/* Online / Offline status badge */}
           <div
             className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
@@ -143,7 +143,7 @@ export const Navbar: React.FC<Props> = ({
                 : "Hali sinxronlanmagan"
             }
           >
-            <span className="hidden lg:inline text-neutral-500 font-sans font-medium">Oxirgi:</span>
+            <span className="hidden xl:inline text-neutral-500 font-sans font-medium">Oxirgi:</span>
             <span>{formattedSyncTime}</span>
           </span>
 
@@ -151,28 +151,28 @@ export const Navbar: React.FC<Props> = ({
           <button
             onClick={onTriggerSync}
             disabled={isSyncing}
-            className="flex items-center gap-1 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg text-xs font-medium text-neutral-700 hover:text-neutral-900 hover:bg-neutral-100 transition-colors border border-transparent hover:border-neutral-200 min-h-[34px] sm:min-h-[36px] cursor-pointer"
+            className="flex items-center gap-1 p-1.5 sm:px-2 sm:py-1.5 lg:px-2.5 rounded-lg text-xs font-medium text-neutral-700 hover:text-neutral-900 hover:bg-neutral-100 transition-colors border border-transparent hover:border-neutral-200 min-h-[34px] sm:min-h-[36px] cursor-pointer shrink-0"
             title="Bulut bilan sinxronlash"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 text-neutral-600 shrink-0 ${isSyncing ? 'animate-spin text-rose-600' : ''}`}
             />
-            <span className="hidden md:inline">Sinxronlash</span>
+            <span className="hidden lg:inline">Sinxronlash</span>
           </button>
         </div>
 
         {/* Zone 2: Primary Action & User Profile */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 lg:gap-2.5 shrink-0">
           {/* Admin only: Omborga mahsulotlar kiritish button */}
           {user.role === 'admin' && onOpenWarehouseModal && (
             <button
               onClick={onOpenWarehouseModal}
-              className="hidden sm:flex items-center gap-1.5 bg-neutral-900 hover:bg-neutral-800 active:bg-black text-white px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all min-h-[38px] sm:min-h-[44px] justify-center cursor-pointer border border-neutral-800"
+              className="hidden sm:flex items-center gap-1.5 bg-neutral-900 hover:bg-neutral-800 active:bg-black text-white px-2.5 sm:px-3 lg:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all min-h-[38px] sm:min-h-[42px] lg:min-h-[44px] justify-center cursor-pointer border border-neutral-800 shrink-0"
               title="Omborga mahsulotlar kiritish"
             >
               <PackagePlus className="w-4 h-4 stroke-[2.2] text-rose-400 shrink-0" />
-              <span className="whitespace-nowrap hidden md:inline">Omborga mahsulotlar kiritish</span>
-              <span className="whitespace-nowrap md:hidden">Ombor</span>
+              <span className="whitespace-nowrap hidden lg:inline">Omborga mahsulotlar kiritish</span>
+              <span className="whitespace-nowrap lg:hidden">Ombor</span>
             </button>
           )}
 
@@ -180,7 +180,7 @@ export const Navbar: React.FC<Props> = ({
           {user.role === 'admin' && (
             <button
               onClick={onOpenAddModal}
-              className="flex items-center gap-1 bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all min-h-[38px] sm:min-h-[44px] justify-center cursor-pointer"
+              className="flex items-center gap-1 bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white px-2.5 sm:px-3 lg:px-4 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all min-h-[38px] sm:min-h-[42px] lg:min-h-[44px] justify-center cursor-pointer shrink-0"
               title="Yangi mijoz qo'shish"
             >
               <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] shrink-0" />
@@ -204,13 +204,14 @@ export const Navbar: React.FC<Props> = ({
           <div className="relative">
             <button
               onClick={() => setShowUserMenu(!showUserMenu)}
-              className="flex items-center gap-1.5 p-1 sm:px-2.5 sm:py-1.5 rounded-xl border border-neutral-200 hover:border-rose-200 hover:bg-rose-50/50 transition-colors text-neutral-800 text-xs font-medium min-h-[38px] sm:min-h-[44px] justify-center cursor-pointer"
+              className="flex items-center gap-1.5 p-1 sm:px-1.5 lg:px-2.5 sm:py-1.5 rounded-xl border border-neutral-200 hover:border-rose-200 hover:bg-rose-50/50 transition-colors text-neutral-800 text-xs font-medium min-h-[38px] sm:min-h-[42px] lg:min-h-[44px] justify-center cursor-pointer shrink-0"
               aria-label="Foydalanuvchi menyusi"
+              title={displayName}
             >
               <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-rose-100 text-rose-900 border border-rose-200 flex items-center justify-center font-bold text-xs shrink-0 uppercase shadow-2xs">
                 {displayName.slice(0, 2).toUpperCase()}
               </div>
-              <span className="hidden md:inline font-semibold text-neutral-900">
+              <span className="hidden lg:inline font-semibold text-neutral-900 whitespace-nowrap">
                 {displayName}
               </span>
             </button>

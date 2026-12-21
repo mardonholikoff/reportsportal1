@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   DailyPlanItem,
   PlanActionType,
@@ -10,7 +11,7 @@ import {
   DeliveryPaymentInfo,
   DeliveryPaymentType,
 } from '../types';
-import { formatMoney, formatDateDMY, getAgentDisplayName } from '../utils/format';
+import { formatMoney, formatNumber, formatDateDMY, getAgentDisplayName } from '../utils/format';
 import {
   storageService,
   getPlanSoldProductsData,
@@ -56,7 +57,9 @@ import {
   Calendar,
   Edit3,
   AlertTriangle,
+  FileText,
 } from 'lucide-react';
+import { YukXatiData, extractYukXatiData } from '../utils/yukXatiPdf';
 
 interface Props {
   planItem: DailyPlanItem | null;
@@ -873,6 +876,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
   };
   const [closeDate, setCloseDate] = useState<string>(() => getTodayDateStr());
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [nakladnoyPreview, setNakladnoyPreview] = useState<YukXatiData | null>(null);
   const originalPlanDate = useMemo(
     () => (planItem ? getClosedDateKey(planItem) || getPlanDateKey(planItem) || '' : ''),
     [planItem]
@@ -882,6 +886,12 @@ export const ExecutePlanModal: React.FC<Props> = ({
     setSubmitError(null);
     setRowStockNotices({});
   }, [isOpen, closeDate, products, hasProducts, extraReturns, hasReturns, reportNote]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setNakladnoyPreview(null);
+    }
+  }, [isOpen]);
 
   const oldPiecesByWhId = useMemo(() => {
     const map = new Map<string, number>();
@@ -2422,43 +2432,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
     onClose();
   };
 
-  const executeSaveReport = (closeAfterSave: boolean) => {
-    if (!planItem) return;
-    if (deliveryValidation.errors.length > 0) {
-      setSubmitError(deliveryValidation.errors[0]);
-      return;
-    }
-    setSubmitError(null);
-    const isReopenedActive = Boolean(planItem.reopenedAt && !planItem.closedAt);
-    const isClosed = !isReopenedActive && Boolean(planItem.isClosed || planItem.status === 'yopildi');
-    if (isClosed && userRole !== 'admin') {
-      setSubmitError(
-        "Yopilgan rejani tahrirlash uchun avval uni 'Faol rejalarga qayta ochish' tugmasi orqali oching."
-      );
-      return;
-    }
-
-    // 1. Financial data (Section 2 - supports single or multiple payment methods)
-    const numPaymentAmount = totalPaymentUsd;
-    const finNoteCombined = [combinedPaymentSummary.autoBreakdownNote, paymentNote.trim()]
-      .filter(Boolean)
-      .join(' | ');
-
-    const financialData =
-      hasPayment && numPaymentAmount > 0
-        ? {
-            method: combinedPaymentSummary.primaryMethod,
-            methodLabel: combinedPaymentSummary.methodLabel,
-            amount: numPaymentAmount,
-            amountUzs: isPaymentUzsMode && totalPaymentUzs > 0 ? totalPaymentUzs : undefined,
-            exchangeRate: isPaymentUzsMode && totalPaymentUzs > 0 ? numExchangeRate : undefined,
-            currency: 'USD',
-            note: finNoteCombined,
-            splits: activePaymentSplits,
-          }
-        : undefined;
-
-    // 2. Delivered products & delivery payment (Section 3 - proportional order discount + multi-method / partial credit + UZS conversion)
+  const buildFormProductsAndReturns = () => {
     const extraOrderDisc = typeof orderDiscountAmount === 'number' ? orderDiscountAmount : 0;
     const rawValidProducts = hasProducts
       ? products.filter((p) => p.name.trim() !== '')
@@ -2490,29 +2464,6 @@ export const ExecutePlanModal: React.FC<Props> = ({
       };
     });
 
-    const effectivePaid = totalDeliveryPaidUsd;
-    const effectiveDeliveryUzs =
-      isDeliveryUzsMode && deliveryPayMode !== 'qarzga' && effectivePaid > 0 && totalDeliveryPaidUzs > 0
-        ? Math.round(totalDeliveryPaidUzs)
-        : undefined;
-
-    const deliveryPayData: DeliveryPaymentInfo | undefined =
-      hasProducts && validProducts.length > 0
-        ? {
-            paymentType: deliveryPaymentSummary.paymentType,
-            paymentLabel: deliveryPaymentSummary.paymentLabel,
-            currency: 'USD',
-            paidAmount: effectivePaid,
-            paidAmountUzs: effectiveDeliveryUzs,
-            exchangeRate: effectiveDeliveryUzs ? numExchangeRate : undefined,
-            totalAmount: totalDeliveredSum,
-            debtAmount: remainingDeliveryDebtUsd,
-            splits: activeDeliverySplits.length > 0 ? activeDeliverySplits : undefined,
-            isPartialCredit: remainingDeliveryDebtUsd > 0 && effectivePaid > 0,
-          }
-        : undefined;
-
-    // 3. Products returned (Section 4.1 + 4.2)
     const directReturned =
       hasReturns
         ? Object.entries(returnsMap)
@@ -2550,6 +2501,141 @@ export const ExecutePlanModal: React.FC<Props> = ({
         : [];
 
     const productsReturned = [...directReturned, ...extraReturnedList];
+    return { validProducts, productsReturned };
+  };
+
+  const handleOpenNakladnoy = () => {
+    if (!planItem) return;
+    const { validProducts } = buildFormProductsAndReturns();
+    const numPaymentAmount = totalPaymentUsd;
+    const finNoteCombined = [combinedPaymentSummary.autoBreakdownNote, paymentNote.trim()]
+      .filter(Boolean)
+      .join(' | ');
+
+    const financialData =
+      hasPayment && numPaymentAmount > 0
+        ? {
+            method: combinedPaymentSummary.primaryMethod,
+            methodLabel: combinedPaymentSummary.methodLabel,
+            amount: numPaymentAmount,
+            amountUzs: isPaymentUzsMode && totalPaymentUzs > 0 ? totalPaymentUzs : undefined,
+            exchangeRate: isPaymentUzsMode && totalPaymentUzs > 0 ? numExchangeRate : undefined,
+            currency: 'USD',
+            note: finNoteCombined,
+            splits: activePaymentSplits,
+          }
+        : undefined;
+
+    const effectivePaid = totalDeliveryPaidUsd;
+    const effectiveDeliveryUzs =
+      isDeliveryUzsMode && deliveryPayMode !== 'qarzga' && effectivePaid > 0 && totalDeliveryPaidUzs > 0
+        ? Math.round(totalDeliveryPaidUzs)
+        : undefined;
+
+    const deliveryPayData: DeliveryPaymentInfo | undefined =
+      hasProducts && validProducts.length > 0
+        ? {
+            paymentType: deliveryPaymentSummary.paymentType,
+            paymentLabel: deliveryPaymentSummary.paymentLabel,
+            currency: 'USD',
+            paidAmount: effectivePaid,
+            paidAmountUzs: effectiveDeliveryUzs,
+            exchangeRate: effectiveDeliveryUzs ? numExchangeRate : undefined,
+            totalAmount: totalDeliveredSum,
+            debtAmount: remainingDeliveryDebtUsd,
+            splits: activeDeliverySplits.length > 0 ? activeDeliverySplits : undefined,
+            isPartialCredit: remainingDeliveryDebtUsd > 0 && effectivePaid > 0,
+          }
+        : undefined;
+
+    const effectiveDateKey =
+      closeDate || getClosedDateKey(planItem) || getPlanDateKey(planItem) || getTodayDateStr();
+
+    const draftPlan: DailyPlanItem = {
+      ...planItem,
+      actionsHistory: [],
+      financialAction: financialData,
+      productsDelivered: validProducts.length > 0 ? validProducts : undefined,
+      deliveryPayment: validProducts.length > 0 ? deliveryPayData : undefined,
+    };
+
+    const draftClient: Client | undefined = resolvedClient
+      ? {
+          ...resolvedClient,
+          currentDebt: balanceImpactSummary.projectedDebt,
+          currentAdvance: balanceImpactSummary.projectedAdvance,
+        }
+      : undefined;
+
+    const previewData = extractYukXatiData(
+      [draftPlan],
+      draftClient,
+      effectiveDateKey,
+      actualWarehouseProducts
+    );
+    setNakladnoyPreview(previewData);
+  };
+
+  const executeSaveReport = (closeAfterSave: boolean) => {
+    if (!planItem) return;
+    if (deliveryValidation.errors.length > 0) {
+      setSubmitError(deliveryValidation.errors[0]);
+      return;
+    }
+    setSubmitError(null);
+    const isReopenedActive = Boolean(planItem.reopenedAt && !planItem.closedAt);
+    const isClosed = !isReopenedActive && Boolean(planItem.isClosed || planItem.status === 'yopildi');
+    if (isClosed && userRole !== 'admin') {
+      setSubmitError(
+        "Yopilgan rejani tahrirlash uchun avval uni 'Faol rejalarga qayta ochish' tugmasi orqali oching."
+      );
+      return;
+    }
+
+    // 1. Financial data (Section 2 - supports single or multiple payment methods)
+    const numPaymentAmount = totalPaymentUsd;
+    const finNoteCombined = [combinedPaymentSummary.autoBreakdownNote, paymentNote.trim()]
+      .filter(Boolean)
+      .join(' | ');
+
+    const financialData =
+      hasPayment && numPaymentAmount > 0
+        ? {
+            method: combinedPaymentSummary.primaryMethod,
+            methodLabel: combinedPaymentSummary.methodLabel,
+            amount: numPaymentAmount,
+            amountUzs: isPaymentUzsMode && totalPaymentUzs > 0 ? totalPaymentUzs : undefined,
+            exchangeRate: isPaymentUzsMode && totalPaymentUzs > 0 ? numExchangeRate : undefined,
+            currency: 'USD',
+            note: finNoteCombined,
+            splits: activePaymentSplits,
+          }
+        : undefined;
+
+    // 2. Delivered products & delivery payment + 3. Products returned
+    const { validProducts, productsReturned } = buildFormProductsAndReturns();
+
+    const effectivePaid = totalDeliveryPaidUsd;
+    const effectiveDeliveryUzs =
+      isDeliveryUzsMode && deliveryPayMode !== 'qarzga' && effectivePaid > 0 && totalDeliveryPaidUzs > 0
+        ? Math.round(totalDeliveryPaidUzs)
+        : undefined;
+
+    const deliveryPayData: DeliveryPaymentInfo | undefined =
+      hasProducts && validProducts.length > 0
+        ? {
+            paymentType: deliveryPaymentSummary.paymentType,
+            paymentLabel: deliveryPaymentSummary.paymentLabel,
+            currency: 'USD',
+            paidAmount: effectivePaid,
+            paidAmountUzs: effectiveDeliveryUzs,
+            exchangeRate: effectiveDeliveryUzs ? numExchangeRate : undefined,
+            totalAmount: totalDeliveredSum,
+            debtAmount: remainingDeliveryDebtUsd,
+            splits: activeDeliverySplits.length > 0 ? activeDeliverySplits : undefined,
+            isPartialCredit: remainingDeliveryDebtUsd > 0 && effectivePaid > 0,
+          }
+        : undefined;
 
     const hasFinancialOrProducts =
       Boolean(financialData) ||
@@ -5817,21 +5903,34 @@ export const ExecutePlanModal: React.FC<Props> = ({
             )}
 
             {/* Modal Actions */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2">
-              <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className={`px-3.5 py-2.5 sm:py-2 rounded-xl border border-neutral-300 sm:border-neutral-200 text-sm sm:text-xs font-bold sm:font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer min-h-[48px] sm:min-h-[40px] ${
+            <div className="flex flex-col sm:flex-row sm:items-end sm:justify-end gap-2">
+              <div className="grid grid-cols-2 sm:flex sm:items-end gap-2 w-full sm:w-auto">
+                <div
+                  className={`flex flex-col gap-1.5 ${
                     isClosed
                       ? isAgentClosedReadOnly && !onQuickReopen
                         ? 'col-span-2 sm:col-span-1'
-                        : ''
+                        : 'col-span-2 sm:col-span-1 order-2 sm:order-1'
                       : 'col-span-2 sm:col-span-1 order-3 sm:order-1'
                   }`}
                 >
-                  {isAgentClosedReadOnly ? 'Yopish' : 'Bekor qilish'}
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenNakladnoy}
+                    className="w-full px-3.5 py-2.5 sm:py-1.5 rounded-xl border border-neutral-800 bg-neutral-900 hover:bg-black active:bg-neutral-950 text-white text-sm sm:text-xs font-bold shadow-2xs transition cursor-pointer min-h-[44px] sm:min-h-[34px] flex items-center justify-center gap-1.5"
+                    title="Yopishdan oldin amallarni nakladnoy (yuk xati) holatida ko'rish"
+                  >
+                    <FileText className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+                    <span className="truncate">Nakladnoy holatida ko&apos;rish</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="w-full px-3.5 py-2.5 sm:py-1.5 rounded-xl border border-neutral-300 sm:border-neutral-200 text-sm sm:text-xs font-bold sm:font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer min-h-[46px] sm:min-h-[34px]"
+                  >
+                    {isAgentClosedReadOnly ? 'Yopish' : 'Bekor qilish'}
+                  </button>
+                </div>
 
                 {isAgentClosedReadOnly ? (
                   onQuickReopen ? (
@@ -5938,6 +6037,220 @@ export const ExecutePlanModal: React.FC<Props> = ({
           </div>
         </div>
       )}
+      {/* Minimal Yuk xati / Nakladnoy Preview Modal (matching RejaYukXatiSection format) */}
+      {nakladnoyPreview &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[9999] bg-black/70 flex items-center justify-center p-2.5 sm:p-5"
+            onClick={() => setNakladnoyPreview(null)}
+          >
+            <div
+              className="bg-white w-full max-w-4xl max-h-[92dvh] rounded-2xl border border-black shadow-2xl flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Minimal Header: Doc number + X only */}
+              <div className="px-4 py-3 bg-neutral-900 text-white flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileText className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span className="font-bold text-sm truncate">
+                    Yuk xati № {nakladnoyPreview.docNumber}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNakladnoyPreview(null)}
+                  className="p-1.5 rounded-lg hover:bg-neutral-700 text-neutral-300 hover:text-white transition cursor-pointer shrink-0"
+                  title="Yopish"
+                  aria-label="Yopish"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Document Body: Exact RejaYukXatiSection format */}
+              <div className="flex-1 min-h-0 p-4 sm:p-6 overflow-y-auto overscroll-contain space-y-5 bg-white text-neutral-950">
+                {/* Top: Doc number + Sana + Mijoz nomi */}
+                <div className="border-2 border-black bg-neutral-50 px-4 py-3 rounded-lg space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-300 pb-1.5">
+                    <span className="text-sm sm:text-base font-extrabold tracking-wide text-black">
+                      YUK XATI № <span className="font-mono">{nakladnoyPreview.docNumber}</span>
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold text-black">
+                      Sana: <span className="font-mono">{nakladnoyPreview.dateFormatted}</span>
+                    </span>
+                  </div>
+                  <div className="text-sm sm:text-base font-extrabold text-black">
+                    Mijoz: {nakladnoyPreview.clientName}
+                  </div>
+                </div>
+
+                {/* Table 1: Products */}
+                <div className="space-y-1.5">
+                  <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
+                    1. Mahsulotlar
+                  </h3>
+                  <div className="overflow-x-auto border border-black rounded-lg">
+                    <table className="w-full text-left text-xs border-collapse min-w-[540px]">
+                      <thead className="bg-neutral-900 text-white border-b border-black">
+                        <tr>
+                          <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
+                          <th className="py-2 px-2.5 border-r border-black">Mahsulot nomi</th>
+                          <th className="py-2 px-2.5 text-center border-r border-black">Dona</th>
+                          <th className="py-2 px-2.5 text-right border-r border-black">Dona narxi</th>
+                          <th className="py-2 px-2.5 text-right">Umumiy narx</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-black">
+                        {nakladnoyPreview.products.length > 0 ? (
+                          nakladnoyPreview.products.map((p) => (
+                            <tr key={p.index} className="hover:bg-neutral-50">
+                              <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
+                                {p.index}
+                              </td>
+                              <td className="py-2 px-2.5 font-medium border-r border-black leading-snug">
+                                {p.standardName}
+                              </td>
+                              <td className="py-2 px-2.5 text-center font-mono border-r border-black whitespace-nowrap">
+                                {p.qtyDisplay}
+                              </td>
+                              <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
+                                {formatMoney(p.unitPrice)}
+                              </td>
+                              <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
+                                {formatMoney(p.baseTotal)}
+                              </td>
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td
+                              colSpan={5}
+                              className="py-4 px-3 text-center text-neutral-500 italic"
+                            >
+                              Ushbu kunda mahsulot berilmagan
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                      {nakladnoyPreview.products.length > 0 && (
+                        <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
+                          <tr>
+                            <td className="py-2 px-2.5 border-r border-black" />
+                            <td className="py-2 px-2.5 border-r border-black">JAMI:</td>
+                            <td className="py-2 px-2.5 border-r border-black" />
+                            <td className="py-2 px-2.5 border-r border-black" />
+                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
+                              {formatMoney(nakladnoyPreview.totalBasePrice)}
+                            </td>
+                          </tr>
+                          {nakladnoyPreview.totalDiscountAmount > 0 && (
+                            <>
+                              <tr className="bg-neutral-100 border-t border-black">
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 border-r border-black">Chegirma:</td>
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 text-right font-mono text-rose-700 whitespace-nowrap">
+                                  -{formatMoney(nakladnoyPreview.totalDiscountAmount)}
+                                </td>
+                              </tr>
+                              <tr className="bg-neutral-100 border-t border-black">
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 border-r border-black">
+                                  YAKUNIY SUMMA:
+                                </td>
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 border-r border-black" />
+                                <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
+                                  {formatMoney(nakladnoyPreview.totalDiscountedPrice)}
+                                </td>
+                              </tr>
+                            </>
+                          )}
+                        </tfoot>
+                      )}
+                    </table>
+                  </div>
+                </div>
+
+                {/* Table 2: Payments */}
+                <div className="space-y-1.5">
+                  <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
+                    2. To&apos;lovlar
+                  </h3>
+                  <div className="overflow-x-auto border border-black rounded-lg">
+                    <table className="w-full text-left text-xs border-collapse min-w-[420px]">
+                      <thead className="bg-neutral-900 text-white border-b border-black">
+                        <tr>
+                          <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
+                          <th className="py-2 px-2.5 border-r border-black">To&apos;lov turi</th>
+                          <th className="py-2 px-2.5 text-right">To&apos;lov summasi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-black">
+                        {nakladnoyPreview.payments.length > 0 ? (
+                          nakladnoyPreview.payments.map((pay) => (
+                            <tr key={pay.index} className="hover:bg-neutral-50">
+                              <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
+                                {pay.index}
+                              </td>
+                              <td className="py-2 px-2.5 font-medium border-r border-black">
+                                {pay.typeLabel}
+                              </td>
+                              <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
+                                {pay.amountUzs && pay.amountUzs > 0
+                                  ? `${formatMoney(pay.amount)} (${formatNumber(pay.amountUzs)} so'm)`
+                                  : formatMoney(pay.amount)}
+                              </td>
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td
+                              colSpan={3}
+                              className="py-4 px-3 text-center text-neutral-500 italic"
+                            >
+                              Ushbu kunda to&apos;lov qilinmagan
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                      {nakladnoyPreview.payments.length > 0 && (
+                        <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
+                          <tr>
+                            <td className="py-2 px-2.5 border-r border-black" />
+                            <td className="py-2 px-2.5 border-r border-black">JAMI TO&apos;LOV:</td>
+                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
+                              {formatMoney(nakladnoyPreview.totalPayments)}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      )}
+                    </table>
+                  </div>
+                </div>
+
+                {/* Bottom: Qoldiq */}
+                <div
+                  className={`border-2 border-black rounded-lg px-4 py-3 flex items-center justify-between gap-2 ${
+                    nakladnoyPreview.currentDebt > 0 ? 'bg-rose-50' : 'bg-emerald-50'
+                  }`}
+                >
+                  <span className="text-sm sm:text-base font-extrabold text-black">Qoldiq:</span>
+                  <span className="text-sm sm:text-base font-mono font-extrabold text-black">
+                    {nakladnoyPreview.currentDebt > 0
+                      ? formatMoney(nakladnoyPreview.currentDebt)
+                      : '0 USD'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </>
   );
 };

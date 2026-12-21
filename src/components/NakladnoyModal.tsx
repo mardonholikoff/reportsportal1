@@ -301,7 +301,7 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data, warehou
         }
       `}</style>
 
-      <div className="relative w-full max-w-4xl bg-neutral-100 rounded-3xl shadow-2xl border border-neutral-300 my-auto max-h-[94vh] flex flex-col overflow-hidden">
+      <div className="relative w-full max-w-4xl bg-neutral-100 rounded-3xl shadow-2xl border border-neutral-300 my-auto max-h-[94dvh] flex flex-col overflow-hidden">
         {/* Top Action Bar (Hidden when printing) */}
         <div className="no-print-nakladnoy px-5 py-3.5 bg-neutral-900 text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -339,7 +339,7 @@ export const NakladnoyModal: React.FC<Props> = ({ isOpen, onClose, data, warehou
         </div>
 
         {/* Scrollable Document Viewport */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-6 bg-neutral-200/80">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-6 bg-neutral-200/80">
           {/* A4 Paper Sheet with Crisp Black Borders */}
           <div
             id="nakladnoy-printable-area"

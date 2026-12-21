@@ -150,35 +150,45 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-1 sm:p-2.5 overflow-hidden bg-neutral-900/65 backdrop-blur-xs animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-2.5 overflow-hidden overscroll-contain bg-neutral-900/65 backdrop-blur-xs animate-in fade-in duration-150">
       <div
-        className="relative w-full h-full max-w-[98vw] max-h-[97vh] bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-rose-100 overflow-hidden flex flex-col"
+        className="relative w-full h-[100dvh] sm:h-full max-w-full sm:max-w-[98vw] sm:max-h-[97dvh] bg-white rounded-none sm:rounded-3xl shadow-2xl border-0 sm:border sm:border-rose-100 overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-6 py-4 bg-gradient-to-r from-neutral-900 to-neutral-800 text-white flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center text-white border border-white/20 shadow-xs">
-              <Warehouse className="w-5 h-5 stroke-[2.2]" />
+        <div className="px-3 sm:px-6 py-2.5 sm:py-4 bg-gradient-to-r from-neutral-900 to-neutral-800 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white/10 flex items-center justify-center text-white border border-white/20 shadow-xs shrink-0">
+                <Warehouse className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.2]" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-lg font-bold font-display tracking-tight text-white flex items-center gap-1.5 sm:gap-2 truncate">
+                  <span className="truncate">Ombordagi mahsulotlar zaxirasi</span>
+                  <span className="text-[10px] sm:text-xs bg-white/20 text-white px-1.5 sm:px-2 py-0.5 rounded-full font-mono shrink-0">
+                    {products.length} ta
+                  </span>
+                </h2>
+                <p className="hidden sm:block text-xs text-neutral-300">
+                  Omborga kiritilgan barcha mahsulotlar va sana bo'yicha zaxira tahlili
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-bold font-display tracking-tight text-white flex items-center gap-2">
-                <span>Ombordagi mahsulotlar zaxirasi</span>
-                <span className="text-xs bg-white/20 text-white px-2 py-0.5 rounded-full font-mono">
-                  {products.length} ta
-                </span>
-              </h2>
-              <p className="text-xs text-neutral-300">
-                Omborga kiritilgan barcha mahsulotlar va sana bo'yicha zaxira tahlili
-              </p>
-            </div>
+            <button
+              onClick={onClose}
+              type="button"
+              className="sm:hidden w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer shrink-0"
+              aria-label="Yopish"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap justify-end">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-start sm:justify-end">
             <button
               type="button"
               onClick={() => setIsSecondaryNamesOpen(true)}
-              className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition border border-white/20 cursor-pointer"
+              className="flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition border border-white/20 cursor-pointer"
               title="Barcha ombor mahsulotlari uchun 2-variant ikkilamchi nomlarni tahrirlash va saqlash"
             >
               <Languages className="w-3.5 h-3.5 text-amber-300" />
@@ -191,7 +201,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                   onClose();
                   onOpenInflowsModal();
                 }}
-                className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition border border-white/20 cursor-pointer"
+                className="flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition border border-white/20 cursor-pointer"
                 title="Omborga kirimlar: dastlabki kiritilganlar, keyingi kirimlar va qaytishlar"
               >
                 <PackageCheck className="w-3.5 h-3.5 text-emerald-300" />
@@ -202,18 +212,18 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
               type="button"
               onClick={handleExportWarehouseExcel}
               disabled={isExportingExcel || filteredProducts.length === 0}
-              className="flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+              className="flex items-center gap-1 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition shadow-xs cursor-pointer"
               title="Barcha ko'rinayotgan mahsulotlarni qoldig'i bilan Excel (.xlsx) faylga yuklab olish"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>{isExportingExcel ? 'Yuklanmoqda...' : 'Excelga yuklash (.xlsx)'}</span>
+              <span>{isExportingExcel ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}</span>
             </button>
             <button
               onClick={() => {
                 onClose();
                 onOpenIntakeModal();
               }}
-              className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+              className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition shadow-xs cursor-pointer"
             >
               <PackagePlus className="w-3.5 h-3.5" />
               <span>Yangi kirim</span>
@@ -221,15 +231,18 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
             <button
               onClick={onClose}
               type="button"
-              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+              className="hidden sm:flex w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white items-center justify-center transition cursor-pointer"
+              aria-label="Yopish"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
+        {/* Unified Scrollable Body (Filter bar + Table scroll smoothly together on mobile/tablet) */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col bg-neutral-50/40">
         {/* Filter and KPI bar */}
-        <div className="p-4 bg-neutral-50 border-b border-neutral-200 space-y-3 shrink-0">
+        <div className="p-2.5 sm:p-4 bg-neutral-50 border-b border-neutral-200 space-y-2 sm:space-y-3 shrink-0">
           <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
             <div className="flex flex-1 items-center gap-2 w-full sm:w-auto">
               <div className="relative flex-1">
@@ -349,7 +362,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
         </div>
 
         {/* Content Table */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-neutral-50/40">
+        <div className="p-2.5 sm:p-5 sm:flex-1 sm:min-h-0 sm:overflow-y-auto sm:overscroll-contain">
           {filteredProducts.length === 0 ? (
             <div className="text-center py-12 text-neutral-500 space-y-3 bg-white rounded-2xl border border-neutral-200">
               <Package className="w-12 h-12 text-neutral-300 mx-auto" />
@@ -360,20 +373,20 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
             </div>
           ) : (
             <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
-              <StickyTableWrapper maxHeightClassName="max-h-[62vh]">
+              <StickyTableWrapper maxHeightClassName="max-h-[68dvh] sm:max-h-[65vh]">
                 <table className="w-full min-w-[1080px] text-left text-xs border-collapse">
-                  <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
+                  <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-20">
                     <tr>
-                      <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">
+                      <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black bg-rose-50">
                         №
                       </th>
-                      <th className="py-3 px-3 w-32 border-b-2 border-r border-black">
+                      <th className="py-3 px-3 w-32 border-b-2 border-r border-black bg-rose-50">
                         Mahsulot brendi
                       </th>
-                      <th className="py-3 px-3 min-w-[210px] border-b-2 border-r border-black">
+                      <th className="sticky left-0 z-30 bg-rose-50 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)] py-3 px-3 min-w-[170px] sm:min-w-[210px] border-b-2 border-r border-black">
                         Nomi
                       </th>
-                      <th className="py-3 px-3 min-w-[130px] border-b-2 border-r border-black">
+                      <th className="py-3 px-3 min-w-[130px] border-b-2 border-r border-black bg-rose-50">
                         Marka
                       </th>
                       <th className="py-3 px-3 text-right min-w-[155px] border-b-2 border-r border-black">
@@ -443,7 +456,11 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                           </td>
 
                           {/* 3. Mahsulot nomi */}
-                          <td className="py-2.5 px-3 border-b border-r border-black align-top">
+                          <td
+                            className={`sticky left-0 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] py-2.5 px-3 border-b border-r border-black align-top ${
+                              idx % 2 === 1 ? 'bg-neutral-50' : 'bg-white'
+                            }`}
+                          >
                             <div className="font-bold text-neutral-900 text-xs sm:text-[13px] flex items-center gap-1.5 group">
                               <span className="group-hover:text-rose-700 transition">{p.name}</span>
                               <History className="w-3.5 h-3.5 text-rose-600 opacity-60 shrink-0" />
@@ -668,6 +685,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
               </StickyTableWrapper>
             </div>
           )}
+        </div>
         </div>
 
         {/* Footer */}

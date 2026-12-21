@@ -23,6 +23,27 @@ body {
   color: #171717; /* text-neutral-900: deep crisp black */
 }
 
+html.modal-scroll-locked,
+body.modal-scroll-locked {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
+.fixed.inset-0 {
+  overscroll-behavior: contain;
+}
+
+.fixed.inset-0 .sticky-table-viewport {
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.fixed.inset-0 .overflow-x-auto {
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+}
+
 /* Tabular numbers for finance, debt, counts */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
@@ -45,6 +66,12 @@ body {
 }
 
 /* Sticky Table Column Headers across all tables */
+.sticky-table-viewport {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+}
+
 .sticky-table-viewport table {
   border-collapse: separate;
   border-spacing: 0;
@@ -77,6 +104,12 @@ body {
   #root {
     background: #ffffff !important;
     color: #000000 !important;
+    position: static !important;
+    top: auto !important;
+    left: auto !important;
+    right: auto !important;
+    width: auto !important;
+    padding-right: 0 !important;
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;

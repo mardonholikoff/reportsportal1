@@ -2,9 +2,11 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { installGlobalNumericInputGuards } from './utils/inputSanitizers';
+import { installGlobalModalScrollLock } from './utils/globalModalScrollLock';
 import './index.css';
 
 installGlobalNumericInputGuards();
+installGlobalModalScrollLock();
 
 if (typeof window !== 'undefined' && 'caches' in window) {
   caches

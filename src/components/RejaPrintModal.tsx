@@ -34,6 +34,7 @@ import {
   Share2,
   FileSpreadsheet,
   Filter,
+  ChevronDown,
 } from 'lucide-react';
 
 interface RejaPrintModalProps {
@@ -394,6 +395,7 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
   const [isGeneratingExcel, setIsGeneratingExcel] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [scope, setScope] = useState<ExportScopeType>('current');
+  const [isScopeOpen, setIsScopeOpen] = useState(false);
   const [activeVariant, setActiveVariant] = useState<ProductNameVariant>('primary');
 
   const resolvedWarehouseProducts = useMemo(() => {
@@ -404,15 +406,37 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
   }, [warehouseProducts, isOpen]);
 
   useEffect(() => {
-    if (isOpen) {
-      document.body.classList.add('reja-print-active');
-      setScope('current');
-    } else {
+    if (!isOpen) {
       document.body.classList.remove('reja-print-active');
       setStatusMessage(null);
+      return;
     }
+
+    document.body.classList.add('reja-print-active');
+    setScope('current');
+    setIsScopeOpen(false);
+
+    const scrollY = window.scrollY;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevBodyPosition = document.body.style.position;
+    const prevBodyTop = document.body.style.top;
+    const prevBodyWidth = document.body.style.width;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    document.body.style.position = 'fixed';
+    document.body.style.top = `-${scrollY}px`;
+    document.body.style.width = '100%';
+
     return () => {
       document.body.classList.remove('reja-print-active');
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.body.style.position = prevBodyPosition;
+      document.body.style.top = prevBodyTop;
+      document.body.style.width = prevBodyWidth;
+      window.scrollTo(0, scrollY);
     };
   }, [isOpen]);
 
@@ -1018,8 +1042,12 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
     }
   };
 
-  const renderSheetContent = () => (
-    <div className="w-full bg-white text-black border-2 border-black p-4 box-border font-sans">
+  const renderSheetContent = (isScreenPreview = false) => (
+    <div
+      className={`bg-white text-black border-2 border-black p-3 sm:p-4 box-border font-sans ${
+        isScreenPreview ? 'min-w-[820px] sm:min-w-0 w-full' : 'w-full'
+      }`}
+    >
       {/* Header */}
       <div className="border-b-2 border-black pb-2.5 mb-3 flex flex-wrap justify-between items-start gap-4">
         <div>
@@ -1187,128 +1215,155 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
     </div>
   );
 
-  return (
-    <>
-      {/* 1. Screen Modal UI */}
-      <div className="no-print fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-4 bg-black/70 backdrop-blur-xs overflow-y-auto">
-        <div className="relative w-full max-w-6xl bg-white rounded-2xl shadow-2xl border border-neutral-300 my-4 overflow-hidden flex flex-col max-h-[92vh]">
-          {/* Top Controls */}
-          <div className="px-4 sm:px-5 py-3.5 bg-neutral-900 text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-2.5">
-              <Printer className="w-5 h-5 text-rose-400 shrink-0" />
-              <div>
-                <h3 className="text-sm sm:text-base font-bold leading-tight">
-                  {title} (Excel / PDF / Tiniq Rasm)
+  const scopeOptions: ReadonlyArray<{ id: ExportScopeType; label: string }> = [
+    { id: 'current', label: `Ko'rsatilayotgan ro'yxat (${plans.length})` },
+    {
+      id: 'all',
+      label: `Barchasi: Yopilgan va Yopilmagan (${
+        allSystemPlans && allSystemPlans.length > 0 ? allSystemPlans.length : plans.length
+      })`,
+    },
+    {
+      id: 'open',
+      label: `Faqat yopilmaganlar (${
+        (allSystemPlans && allSystemPlans.length > 0 ? allSystemPlans : plans).filter(
+          (p) => !p.isClosed && p.status !== 'yopildi'
+        ).length
+      })`,
+    },
+    {
+      id: 'closed',
+      label: `Faqat yopilganlar (${
+        (allSystemPlans && allSystemPlans.length > 0 ? allSystemPlans : plans).filter((p) =>
+          Boolean(p.isClosed || p.status === 'yopildi')
+        ).length
+      })`,
+    },
+    {
+      id: 'done',
+      label: `Amal bajarilganlar (${
+        (allSystemPlans && allSystemPlans.length > 0 ? allSystemPlans : plans).filter((p) =>
+          Boolean(p.status === 'bajarildi' || p.actionDone)
+        ).length
+      })`,
+    },
+  ];
+  const activeScopeOption = scopeOptions.find((o) => o.id === scope) || scopeOptions[0];
+
+  const screenModalNode = (
+    <div className="no-print fixed inset-0 z-[70] flex items-stretch sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-xs overflow-hidden">
+      <div className="relative w-full h-[100dvh] sm:h-auto sm:max-h-[92dvh] sm:max-w-6xl bg-white rounded-none sm:rounded-2xl shadow-2xl border-0 sm:border sm:border-neutral-300 overflow-hidden flex flex-col">
+        {/* Top Controls */}
+        <div className="px-3.5 sm:px-5 py-2.5 sm:py-3.5 bg-neutral-900 text-white flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-start justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Printer className="w-4 h-4 sm:w-5 sm:h-5 text-rose-400 shrink-0" />
+              <div className="min-w-0">
+                <h3 className="text-xs sm:text-base font-bold leading-tight truncate">
+                  {title}
                 </h3>
-                <p className="text-[11px] text-neutral-300">
-                  Yopilgan va yopilmagan barcha amallar jadvali ({effectivePlans.length} ta qator) — Excel (.xlsx), PDF yoki PNG formatda yuklash
+                <p className="text-[10.5px] sm:text-[11px] text-neutral-300 truncate">
+                  {effectivePlans.length} ta qator — Excel, PDF yoki PNG
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              {statusMessage && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 border border-emerald-400/40 text-emerald-300 text-xs font-bold">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{statusMessage}</span>
-                </span>
-              )}
-              <button
-                type="button"
-                disabled={isGeneratingExcel}
-                onClick={handleDownloadExcel}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
-                title="To'liq va batafsil Excel (.xlsx) formatda yuklab olish"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                <span>{isGeneratingExcel ? 'Yuklanmoqda...' : 'Excel (.xlsx) yuklash'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={isGeneratingPdf}
-                onClick={handleDownloadAndPrintPdf}
-                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 active:bg-rose-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
-              >
-                <Download className="w-4 h-4" />
-                <span>{isGeneratingPdf ? 'PDF tayyorlanmoqda...' : 'PDF / Print saqlash'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={isGeneratingImage}
-                onClick={handleDownloadImage}
-                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
-                title="Jadvalni yuqori aniqlikdagi tiniq PNG rasm formatida yuklab olish"
-              >
-                <ImageIcon className="w-4 h-4" />
-                <span>{isGeneratingImage ? 'Tayyorlanmoqda...' : 'Rasm (PNG)'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={isGeneratingImage}
-                onClick={handleShareImage}
-                className="px-3 py-2 rounded-xl bg-neutral-700 hover:bg-neutral-600 disabled:opacity-60 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
-                title="Rasmni Telegram, WhatsApp yoki boshqa ilovalarga ulashish (Share)"
-              >
-                <Share2 className="w-4 h-4" />
-                <span>Share</span>
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white cursor-pointer"
-                aria-label="Yopish"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="sm:hidden p-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white cursor-pointer shrink-0"
+              aria-label="Yopish"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            {statusMessage && (
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{statusMessage}</span>
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={isGeneratingExcel}
+              onClick={handleDownloadExcel}
+              className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-60 text-white text-[11px] sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+              title="To'liq va batafsil Excel (.xlsx) formatda yuklab olish"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <span>{isGeneratingExcel ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isGeneratingPdf}
+              onClick={handleDownloadAndPrintPdf}
+              className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-rose-600 hover:bg-rose-700 active:bg-rose-800 disabled:opacity-60 text-white text-[11px] sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <span>{isGeneratingPdf ? 'Tayyorlanmoqda...' : 'PDF / Print'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isGeneratingImage}
+              onClick={handleDownloadImage}
+              className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 disabled:opacity-60 text-white text-[11px] sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+              title="Jadvalni yuqori aniqlikdagi tiniq PNG rasm formatida yuklab olish"
+            >
+              <ImageIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <span>{isGeneratingImage ? 'Tayyorlanmoqda...' : 'PNG'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isGeneratingImage}
+              onClick={handleShareImage}
+              className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-neutral-700 hover:bg-neutral-600 disabled:opacity-60 text-white text-[11px] sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+              title="Rasmni Telegram, WhatsApp yoki boshqa ilovalarga ulashish (Share)"
+            >
+              <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <span>Share</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="hidden sm:flex p-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white cursor-pointer"
+              aria-label="Yopish"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
 
-          {/* Scope Filter Bar */}
-          <div className="px-4 sm:px-5 py-2.5 bg-neutral-50 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-neutral-700">
-              <Filter className="w-3.5 h-3.5 text-neutral-500" />
-              <span>Yuklab olish qamrovi:</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: 'current', label: `Ko'rsatilayotgan ro'yxat (${plans.length})` },
-                  {
-                    id: 'all',
-                    label: `Barchasi: Yopilgan va Yopilmagan (${
-                      allSystemPlans && allSystemPlans.length > 0 ? allSystemPlans.length : plans.length
-                    })`,
-                  },
-                  {
-                    id: 'open',
-                    label: `Faqat yopilmaganlar (${
-                      (allSystemPlans && allSystemPlans.length > 0 ? allSystemPlans : plans).filter(
-                        (p) => !p.isClosed && p.status !== 'yopildi'
-                      ).length
-                    })`,
-                  },
-                  {
-                    id: 'closed',
-                    label: `Faqat yopilganlar (${
-                      (allSystemPlans && allSystemPlans.length > 0 ? allSystemPlans : plans).filter(
-                        (p) => Boolean(p.isClosed || p.status === 'yopildi')
-                      ).length
-                    })`,
-                  },
-                  {
-                    id: 'done',
-                    label: `Amal bajarilganlar (${
-                      (allSystemPlans && allSystemPlans.length > 0 ? allSystemPlans : plans).filter(
-                        (p) => Boolean(p.status === 'bajarildi' || p.actionDone)
-                      ).length
-                    })`,
-                  },
-                ] as const
-              ).map((tab) => (
+        {/* Collapsible Scope Filter Bar (opens on click) */}
+        <div className="px-3.5 sm:px-5 py-2 bg-neutral-50 border-b border-neutral-200 shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsScopeOpen((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white border border-neutral-300 hover:border-neutral-400 text-left text-xs font-bold text-neutral-800 transition cursor-pointer"
+            aria-expanded={isScopeOpen}
+          >
+            <span className="flex items-center gap-1.5 min-w-0">
+              <Filter className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+              <span className="shrink-0 text-neutral-600">Yuklab olish qamrovi:</span>
+              <span className="truncate text-neutral-900">{activeScopeOption.label}</span>
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-neutral-500 shrink-0 transition-transform ${
+                isScopeOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {isScopeOpen && (
+            <div className="mt-2 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 animate-in fade-in duration-150">
+              {scopeOptions.map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setScope(tab.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  onClick={() => {
+                    setScope(tab.id);
+                    setIsScopeOpen(false);
+                  }}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer text-left sm:text-center ${
                     scope === tab.id
                       ? 'bg-neutral-900 text-white shadow-xs'
                       : 'bg-white border border-neutral-300 text-neutral-700 hover:bg-neutral-100'
@@ -1318,63 +1373,70 @@ export const RejaPrintModal: React.FC<RejaPrintModalProps> = ({
                 </button>
               ))}
             </div>
-          </div>
+          )}
+        </div>
 
-          {/* Screen Preview Body */}
-          <div className="p-3 sm:p-6 overflow-y-auto bg-neutral-100 flex-1">
-            {renderSheetContent()}
-          </div>
+        {/* Screen Preview Body (scrolls smoothly inside modal without dragging background) */}
+        <div className="p-2.5 sm:p-6 flex-1 min-h-0 overflow-y-auto overflow-x-auto overscroll-contain bg-neutral-100">
+          {renderSheetContent(true)}
+        </div>
 
-          {/* Bottom Controls */}
-          <div className="px-5 py-3 bg-white border-t border-neutral-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <span className="text-xs text-neutral-600">
-              * Yopilgan va yopilmagan har qanday amallarni to&apos;liq va batafsil holatda <strong>Excel (.xlsx)</strong>, <strong>PDF</strong> yoki <strong>PNG rasm</strong> formatida yuklab olishingiz mumkin.
-            </span>
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                disabled={isGeneratingExcel}
-                onClick={handleDownloadExcel}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Excel (.xlsx) yuklash</span>
-              </button>
-              <button
-                type="button"
-                disabled={isGeneratingPdf}
-                onClick={handleDownloadAndPrintPdf}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>{isGeneratingPdf ? 'Tayyorlanmoqda...' : 'PDF / Print saqlash'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={isGeneratingImage}
-                onClick={handleDownloadImage}
-                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <ImageIcon className="w-3.5 h-3.5" />
-                <span>Rasm (PNG) yuklash</span>
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-neutral-300 text-neutral-700 hover:bg-neutral-100 text-xs font-bold cursor-pointer"
-              >
-                Yopish
-              </button>
-            </div>
+        {/* Bottom Controls */}
+        <div className="hidden sm:flex px-5 py-3 bg-white border-t border-neutral-200 flex-wrap items-center justify-between gap-3 shrink-0">
+          <span className="text-xs text-neutral-600">
+            * Yopilgan va yopilmagan har qanday amallarni to&apos;liq va batafsil holatda <strong>Excel (.xlsx)</strong>, <strong>PDF</strong> yoki <strong>PNG rasm</strong> formatida yuklab olishingiz mumkin.
+          </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              disabled={isGeneratingExcel}
+              onClick={handleDownloadExcel}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Excel (.xlsx) yuklash</span>
+            </button>
+            <button
+              type="button"
+              disabled={isGeneratingPdf}
+              onClick={handleDownloadAndPrintPdf}
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isGeneratingPdf ? 'Tayyorlanmoqda...' : 'PDF / Print saqlash'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isGeneratingImage}
+              onClick={handleDownloadImage}
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span>Rasm (PNG) yuklash</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-neutral-300 text-neutral-700 hover:bg-neutral-100 text-xs font-bold cursor-pointer"
+            >
+              Yopish
+            </button>
           </div>
         </div>
       </div>
+    </div>
+  );
+
+  return (
+    <>
+      {/* 1. Screen Modal UI portaled directly to document.body */}
+      {typeof document !== 'undefined' ? createPortal(screenModalNode, document.body) : screenModalNode}
 
       {/* 2. Top-level Print Portal directly inside document.body (for Ctrl+P / browser print) */}
       {typeof document !== 'undefined' &&
         createPortal(
           <div id="reja-print-portal-root" aria-hidden="true">
-            {renderSheetContent()}
+            {renderSheetContent(false)}
           </div>,
           document.body
         )}

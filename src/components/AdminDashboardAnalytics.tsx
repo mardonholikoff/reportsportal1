@@ -5575,27 +5575,29 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
           {filteredProducts.length > 0 && (
             <div>
-              <StickyTableWrapper>
-                <table className="w-full min-w-[980px] text-left text-xs">
+              <StickyTableWrapper maxHeightClassName="max-h-[68dvh] sm:max-h-[74vh]">
+                <table className="w-full min-w-[920px] text-left text-xs">
                   <thead className="bg-rose-50 border-b border-rose-100 text-neutral-800 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20">
                     <tr>
-                      <th className="py-3 px-3 w-10 text-center">#</th>
-                      <th className="py-3 px-3">Mahsulot nomi</th>
-                      <th className="py-3 px-3">Brendi</th>
-                      <th className="py-3 px-3.5 text-right font-bold text-emerald-950">
+                      <th className="py-3 px-2.5 sm:px-3 w-10 text-center bg-rose-50">#</th>
+                      <th className="py-3 px-3 bg-rose-50 sticky left-0 z-30 min-w-[150px] max-w-[185px] sm:min-w-[200px] sm:max-w-none shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)]">
+                        Mahsulot nomi
+                      </th>
+                      <th className="py-3 px-3 bg-rose-50">Brendi</th>
+                      <th className="py-3 px-3.5 text-right font-bold text-emerald-950 bg-rose-50">
                         {block1SnapshotDate
                           ? `${block1SnapshotDate} sanadagi qoldiq`
                           : "Ombordagi joriy qoldiq (Barcha o'lchamlar)"}
                       </th>
                       {showBlock1Prices && (
                         <>
-                          <th className="py-3 px-3 text-right">Sotib olish (kirim)</th>
-                          <th className="py-3 px-3 text-right">Minimal sotish</th>
+                          <th className="py-3 px-3 text-right bg-rose-50">Sotib olish (kirim)</th>
+                          <th className="py-3 px-3 text-right bg-rose-50">Minimal sotish</th>
                         </>
                       )}
-                      <th className="py-3 px-3 text-right">Kiritilgan sana</th>
+                      <th className="py-3 px-3 text-right bg-rose-50">Kiritilgan sana</th>
                       {onDeleteWarehouseProduct && (
-                        <th className="py-3 px-3 text-center w-16">Amal</th>
+                        <th className="py-3 px-3 text-center w-16 bg-rose-50">Amal</th>
                       )}
                     </tr>
                   </thead>
@@ -5611,17 +5613,19 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         ? chron.currentFormatted
                         : formatWarehouseStock(p);
 
+                      const rowBg = index % 2 === 1 ? 'bg-neutral-50' : 'bg-white';
+
                       return (
                         <tr
                           key={p.id}
                           onClick={() => setHistoryProduct(p)}
-                          className={`cursor-pointer transition-colors ${
-                            index % 2 === 1 ? 'bg-neutral-50/50 hover:bg-rose-50/40' : 'bg-white hover:bg-rose-50/40'
-                          }`}
+                          className={`group cursor-pointer transition-colors ${rowBg} hover:bg-rose-50/60`}
                           title="Ushbu mahsulot bo'yicha qoldiq harakati va sotuv xronologiyasini ko'rish uchun bosing"
                         >
-                          <td className="py-3 px-3 text-center font-mono text-neutral-400">{globalIndex + 1}</td>
-                          <td className="py-3 px-3 font-bold text-neutral-900 hover:text-rose-800 underline decoration-rose-200 underline-offset-2">
+                          <td className="py-3 px-2.5 sm:px-3 text-center font-mono text-neutral-400">{globalIndex + 1}</td>
+                          <td
+                            className={`py-3 px-3 font-bold text-neutral-900 hover:text-rose-800 underline decoration-rose-200 underline-offset-2 sticky left-0 z-10 min-w-[150px] max-w-[185px] sm:min-w-[200px] sm:max-w-none shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] ${rowBg} group-hover:bg-rose-50 transition-colors`}
+                          >
                             {p.name}
                             {p.mark1 ? <span className="ml-1 text-[11px] font-semibold text-rose-700">[{p.mark1}]</span> : null}
                           </td>
@@ -6238,25 +6242,25 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             </div>
           ) : (
             <div>
-              <StickyTableWrapper>
+              <StickyTableWrapper maxHeightClassName="max-h-[68dvh] sm:max-h-[74vh]">
                 <table className="w-full text-left text-xs whitespace-nowrap border-collapse">
                   <thead className="bg-rose-50 text-neutral-800 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20 border-b border-rose-200">
                     <tr>
                       <th
                         rowSpan={2}
-                        className="py-3 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center border-b border-r border-rose-200 bg-rose-50 sticky left-0 z-30"
+                        className="py-3 px-2 w-[36px] min-w-[36px] max-w-[36px] sm:w-[38px] sm:min-w-[38px] sm:max-w-[38px] text-center border-b border-r border-rose-200 bg-rose-50 sm:sticky sm:left-0 sm:z-30"
                       >
                         #
                       </th>
                       <th
                         rowSpan={2}
-                        className="py-3 px-3 w-[140px] min-w-[140px] max-w-[140px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] border-b border-r border-rose-200 bg-rose-50 sticky left-[38px] z-30"
+                        className="py-3 px-2.5 sm:px-3 w-[130px] min-w-[130px] max-w-[130px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] border-b border-r border-rose-200 bg-rose-50 sticky left-0 sm:left-[38px] z-30 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)] sm:shadow-none"
                       >
                         Mijoz nomi
                       </th>
                       <th
                         rowSpan={2}
-                        className="py-3 px-3 w-[100px] min-w-[100px] max-w-[100px] sm:w-[130px] sm:min-w-[130px] sm:max-w-[130px] text-right bg-rose-100 text-rose-950 border-b border-r-2 border-rose-200 sticky left-[178px] sm:left-[233px] z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                        className="py-3 px-3 w-[105px] min-w-[105px] max-w-[105px] sm:w-[130px] sm:min-w-[130px] sm:max-w-[130px] text-right bg-rose-100 text-rose-950 border-b border-r-2 border-rose-200 sm:sticky sm:left-[233px] sm:z-30 sm:shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]"
                       >
                         Hozirgi qarz
                       </th>
@@ -6312,17 +6316,17 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                           className={`${isOdd ? 'bg-neutral-50/70' : 'bg-white'} border-b border-black`}
                         >
                           <td
-                            className={`py-2.5 px-2 w-[38px] min-w-[38px] max-w-[38px] text-center font-mono text-neutral-400 border-r border-neutral-200 border-b border-black sticky left-0 z-10 ${stickyRowBg}`}
+                            className={`py-2.5 px-2 w-[36px] min-w-[36px] max-w-[36px] sm:w-[38px] sm:min-w-[38px] sm:max-w-[38px] text-center font-mono text-neutral-400 border-r border-neutral-200 border-b border-black sm:sticky sm:left-0 sm:z-10 ${stickyRowBg}`}
                           >
                             {globalIndex + 1}
                           </td>
                           <td
-                            className={`py-2.5 px-3 w-[140px] min-w-[140px] max-w-[140px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] font-bold text-neutral-900 border-r border-neutral-200 border-b border-black sticky left-[38px] z-10 overflow-hidden ${stickyRowBg}`}
+                            className={`py-2.5 px-2.5 sm:px-3 w-[130px] min-w-[130px] max-w-[130px] sm:w-[195px] sm:min-w-[195px] sm:max-w-[195px] font-bold text-neutral-900 border-r border-neutral-200 border-b border-black sticky left-0 sm:left-[38px] z-10 overflow-hidden shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] sm:shadow-none ${stickyRowBg}`}
                           >
                             <div className="truncate" title={c.name}>{c.name}</div>
                           </td>
                           <td
-                            className={`py-2.5 px-3 w-[100px] min-w-[100px] max-w-[100px] sm:w-[130px] sm:min-w-[130px] sm:max-w-[130px] text-right font-mono font-bold border-r-2 border-rose-200 border-b border-black sticky left-[178px] sm:left-[233px] z-10 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] ${stickyDebtBg}`}
+                            className={`py-2.5 px-3 w-[105px] min-w-[105px] max-w-[105px] sm:w-[130px] sm:min-w-[130px] sm:max-w-[130px] text-right font-mono font-bold border-r-2 border-rose-200 border-b border-black sm:sticky sm:left-[233px] sm:z-10 sm:shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] ${stickyDebtBg}`}
                           >
                             {item.currentDebt > 0 ? (
                               <span className="text-rose-700 font-extrabold">{formatMoney(item.currentDebt)}</span>
@@ -6394,15 +6398,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                   </tbody>
                   <tfoot className="bg-rose-100 border-t-2 border-rose-300 text-neutral-900 font-extrabold text-xs sticky bottom-0 z-20">
                     <tr>
-                      <td
-                        colSpan={2}
-                        className="py-3 px-3 uppercase tracking-wide text-rose-950 bg-rose-100 border-r border-rose-200 sticky left-0 z-30"
-                      >
-                        <div className="truncate max-w-[165px] sm:max-w-[220px]">
-                          JAMI ({clientStats.filteredClientsCount} ta mijoz)
+                      <td className="py-3 px-1 bg-rose-100 border-r border-rose-200 sm:sticky sm:left-0 sm:z-30" />
+                      <td className="py-3 px-2.5 sm:px-3 uppercase tracking-wide text-rose-950 bg-rose-100 border-r border-rose-200 sticky left-0 sm:left-[38px] z-30 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)] sm:shadow-none">
+                        <div className="truncate max-w-[120px] sm:max-w-[180px]">
+                          JAMI ({clientStats.filteredClientsCount})
                         </div>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono text-rose-900 bg-rose-200 border-r-2 border-rose-300 sticky left-[178px] sm:left-[233px] z-30 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]">
+                      <td className="py-3 px-3 text-right font-mono text-rose-900 bg-rose-200 border-r-2 border-rose-300 sm:sticky sm:left-[233px] sm:z-30 sm:shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]">
                         {formatMoney(clientStats.totalDebt)}
                       </td>
                       <td colSpan={2} className="py-3 px-3 bg-rose-100 text-[10px] text-rose-900 font-semibold">
@@ -8417,24 +8419,26 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               </div>
             </div>
           ) : (
-            <StickyTableWrapper>
-              <table className="w-full min-w-[1040px] text-left text-xs">
+            <StickyTableWrapper maxHeightClassName="max-h-[68dvh] sm:max-h-[74vh]">
+              <table className="w-full min-w-[960px] sm:min-w-[1040px] text-left text-xs">
                 <thead className="bg-amber-50 border-b border-amber-200 text-neutral-800 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20">
                   <tr>
-                    <th className="py-3 px-3 w-12 text-center">#</th>
-                    <th className="py-3 px-3">Sana va Mijoz</th>
-                    <th className="py-3 px-3 text-center">Shunchaki to'lov yoki Mahsulot uchun</th>
-                    <th className="py-3 px-3 text-center">To'lov usuli</th>
-                    <th className="py-3 px-3 text-center">Konvertatsiya bo'lgan yoki yo'q</th>
-                    <th className="py-3 px-3.5 text-right text-amber-950">Qabul qilingan so'm miqdori</th>
-                    <th className="py-3 px-3 text-right text-neutral-800">Kurs</th>
-                    <th className="py-3 px-3.5 text-right text-teal-950 bg-teal-50/70">
+                    <th className="py-3 px-2.5 sm:px-3 w-11 text-center bg-amber-50">#</th>
+                    <th className="py-3 px-3 bg-amber-50 sticky left-0 z-30 min-w-[165px] max-w-[220px] sm:min-w-[220px] sm:max-w-[260px] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)]">
+                      Sana va Mijoz
+                    </th>
+                    <th className="py-3 px-3 text-center bg-amber-50">Shunchaki to'lov yoki Mahsulot uchun</th>
+                    <th className="py-3 px-3 text-center bg-amber-50">To'lov usuli</th>
+                    <th className="py-3 px-3 text-center bg-amber-50">Konvertatsiya bo'lgan yoki yo'q</th>
+                    <th className="py-3 px-3.5 text-right text-amber-950 bg-amber-50">Qabul qilingan so'm miqdori</th>
+                    <th className="py-3 px-3 text-right text-neutral-800 bg-amber-50">Kurs</th>
+                    <th className="py-3 px-3.5 text-right text-teal-950 bg-teal-50">
                       <div>Qabul qilingan dollar miqdori</div>
                       <div className="text-[9px] font-semibold text-teal-700 normal-case tracking-normal">
                         (konvertatsiyasiz)
                       </div>
                     </th>
-                    <th className="py-3 px-3.5 text-right text-emerald-950">Jami dollar qiymati</th>
+                    <th className="py-3 px-3.5 text-right text-emerald-950 bg-amber-50">Jami dollar qiymati</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-150">
@@ -8448,9 +8452,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                             {/* Level 1: Month Summary Row */}
                             <tr
                               onClick={() => toggleB5Month(month.monthKey)}
-                              className="bg-amber-100/75 hover:bg-amber-100 transition cursor-pointer select-none border-t border-amber-200"
+                              className="group bg-amber-100 hover:bg-amber-200/70 transition cursor-pointer select-none border-t border-amber-200"
                             >
-                              <td className="py-3 px-3 text-center">
+                              <td className="py-3 px-2.5 sm:px-3 text-center">
                                 <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-700 text-white shadow-2xs">
                                   {isMonthOpen ? (
                                     <ChevronDown className="w-4 h-4" />
@@ -8459,17 +8463,19 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                   )}
                                 </span>
                               </td>
-                              <td colSpan={3} className="py-3 px-3">
-                                <div className="flex items-center gap-2 flex-wrap">
+                              <td className="py-3 px-3 sticky left-0 z-10 bg-amber-100 group-hover:bg-amber-200/90 min-w-[165px] max-w-[220px] sm:min-w-[220px] sm:max-w-[260px] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] transition-colors">
+                                <div className="flex items-center gap-1.5 flex-wrap">
                                   <Calendar className="w-4 h-4 text-amber-800 shrink-0" />
-                                  <span className="text-sm font-extrabold text-amber-950">
+                                  <span className="text-xs sm:text-sm font-extrabold text-amber-950">
                                     {month.monthLabel}
                                   </span>
-                                  <span className="text-[11px] font-bold text-amber-900 bg-white/80 border border-amber-300/80 px-2 py-0.5 rounded-lg">
+                                  <span className="text-[10px] sm:text-[11px] font-bold text-amber-900 bg-white/85 border border-amber-300/80 px-1.5 py-0.5 rounded-lg">
                                     {month.days.length} kun • {month.uniqueClientsCount} mijoz • {month.count} to'lov
                                   </span>
                                 </div>
                               </td>
+                              <td className="py-3 px-2" />
+                              <td className="py-3 px-2" />
                               <td className="py-3 px-3 text-center">
                                 {month.hasConverted && month.hasDirectUsd ? (
                                   <div className="inline-flex flex-col items-center gap-0.5">
@@ -8516,9 +8522,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                   <React.Fragment key={day.dateStr}>
                                     <tr
                                       onClick={() => toggleB5Day(day.dateStr)}
-                                      className="bg-slate-50 hover:bg-slate-100 transition cursor-pointer select-none"
+                                      className="group bg-slate-50 hover:bg-slate-100 transition cursor-pointer select-none"
                                     >
-                                      <td className="py-2.5 px-3 text-center border-l-4 border-l-amber-500">
+                                      <td className="py-2.5 px-2.5 sm:px-3 text-center border-l-4 border-l-amber-500">
                                         <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-slate-700 text-white">
                                           {isDayOpen ? (
                                             <ChevronDown className="w-3.5 h-3.5" />
@@ -8527,21 +8533,23 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                           )}
                                         </span>
                                       </td>
-                                      <td colSpan={3} className="py-2.5 px-3 pl-5">
-                                        <div className="flex items-center gap-2 flex-wrap">
+                                      <td className="py-2.5 px-3 pl-3.5 sm:pl-4 sticky left-0 z-10 bg-slate-50 group-hover:bg-slate-100 min-w-[165px] max-w-[220px] sm:min-w-[220px] sm:max-w-[260px] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] transition-colors">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
                                           <span className="font-mono font-extrabold text-slate-900 text-xs sm:text-sm">
                                             {day.dayFormatted}
                                           </span>
                                           {day.weekday && (
-                                            <span className="text-[11px] font-semibold text-slate-600">
+                                            <span className="text-[10px] sm:text-[11px] font-semibold text-slate-600">
                                               ({day.weekday})
                                             </span>
                                           )}
-                                          <span className="text-[11px] font-bold text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded-lg">
+                                          <span className="text-[10px] sm:text-[11px] font-bold text-slate-700 bg-white border border-slate-200 px-1.5 py-0.5 rounded-lg">
                                             {day.uniqueClientsCount} mijoz • {day.count} to'lov
                                           </span>
                                         </div>
                                       </td>
+                                      <td className="py-2.5 px-2" />
+                                      <td className="py-2.5 px-2" />
                                       <td className="py-2.5 px-3 text-center">
                                         {day.hasConverted && day.hasDirectUsd ? (
                                           <div className="inline-flex flex-col items-center gap-0.5">
@@ -8584,21 +8592,20 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                                         const hasMixed =
                                           (item.isConverted && item.directUsd > 0) ||
                                           (item.isConverted && mixedConversionClientIds.has(item.clientId));
+                                        const rowBg = idx % 2 === 1 ? 'bg-neutral-50' : 'bg-white';
                                         return (
                                           <tr
                                             key={item.id}
-                                            className={
-                                              idx % 2 === 1
-                                                ? 'bg-neutral-50/50 hover:bg-amber-50/30'
-                                                : 'bg-white hover:bg-amber-50/30'
-                                            }
+                                            className={`group ${rowBg} hover:bg-amber-50/60 transition-colors`}
                                           >
-                                            <td className="py-2.5 px-3 text-center font-mono font-bold text-neutral-400 border-l-4 border-l-slate-300">
+                                            <td className="py-2.5 px-2.5 sm:px-3 text-center font-mono font-bold text-neutral-400 border-l-4 border-l-slate-300">
                                               {idx + 1}
                                             </td>
-                                            <td className="py-2.5 px-3 pl-6">
+                                            <td
+                                              className={`py-2.5 px-3 pl-4 sm:pl-6 sticky left-0 z-10 min-w-[165px] max-w-[220px] sm:min-w-[220px] sm:max-w-[260px] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] ${rowBg} group-hover:bg-amber-50 transition-colors`}
+                                            >
                                               <div className="font-bold text-neutral-900">{item.clientName}</div>
-                                              <div className="text-[11px] text-neutral-500 font-mono flex items-center gap-2 mt-0.5">
+                                              <div className="text-[11px] text-neutral-500 font-mono flex items-center gap-2 mt-0.5 flex-wrap">
                                                 <span>{formatDate(item.timestamp)}</span>
                                                 {item.clientPhone && <span>• {item.clientPhone}</span>}
                                               </div>
@@ -8670,21 +8677,20 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         const hasMixed =
                           (item.isConverted && item.directUsd > 0) ||
                           (item.isConverted && mixedConversionClientIds.has(item.clientId));
+                        const rowBg = idx % 2 === 1 ? 'bg-neutral-50' : 'bg-white';
                         return (
                           <tr
                             key={item.id}
-                            className={
-                              idx % 2 === 1
-                                ? 'bg-neutral-50/50 hover:bg-amber-50/30'
-                                : 'bg-white hover:bg-amber-50/30'
-                            }
+                            className={`group ${rowBg} hover:bg-amber-50/60 transition-colors`}
                           >
-                            <td className="py-3 px-3 text-center font-mono font-bold text-neutral-500">
+                            <td className="py-3 px-2.5 sm:px-3 text-center font-mono font-bold text-neutral-500">
                               {idx + 1}
                             </td>
-                            <td className="py-3 px-3">
+                            <td
+                              className={`py-3 px-3 sticky left-0 z-10 min-w-[165px] max-w-[220px] sm:min-w-[220px] sm:max-w-[260px] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] ${rowBg} group-hover:bg-amber-50 transition-colors`}
+                            >
                               <div className="font-bold text-neutral-900">{item.clientName}</div>
-                              <div className="text-[11px] text-neutral-500 font-mono flex items-center gap-2 mt-0.5">
+                              <div className="text-[11px] text-neutral-500 font-mono flex items-center gap-2 mt-0.5 flex-wrap">
                                 <span>{formatDate(item.timestamp)}</span>
                                 {item.clientPhone && <span>• {item.clientPhone}</span>}
                               </div>
@@ -9013,14 +9019,14 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               </p>
             </div>
           ) : (
-            <StickyTableWrapper>
-              <table className="w-full text-left text-xs border-collapse">
+            <StickyTableWrapper maxHeightClassName="max-h-[68dvh] sm:max-h-[74vh]">
+              <table className="w-full min-w-[720px] text-left text-xs border-collapse">
                 <thead className="bg-teal-50 border-b-2 border-teal-200 text-neutral-800 font-bold text-[11px] sticky top-0 z-20">
                   <tr>
-                    <th className="py-2.5 px-2.5 w-10 text-center border-r border-teal-200 bg-teal-50 sticky left-0 z-30">
+                    <th className="py-2.5 px-1.5 sm:px-2.5 w-8 min-w-[32px] sm:w-10 sm:min-w-[40px] text-center border-r border-teal-200 bg-teal-50 sm:sticky sm:left-0 sm:z-30">
                       №
                     </th>
-                    <th className="py-2.5 px-3 min-w-[230px] max-w-[280px] border-r-2 border-teal-300 bg-teal-50 sticky left-10 z-30 shadow-2xs">
+                    <th className="py-2.5 px-2.5 sm:px-3 w-[130px] min-w-[130px] max-w-[145px] sm:w-auto sm:min-w-[220px] sm:max-w-[280px] border-r-2 border-teal-300 bg-teal-50 sticky left-0 sm:left-10 z-30 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)]">
                       Mijozlar ro'yxati ({b6MatrixRows.length} ta)
                     </th>
                     {b6DatesList.map((dStr) => {
@@ -9032,7 +9038,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         <th
                           key={dStr}
                           title={`Sana: ${dayNum}.${monthNum}.${parts[0]} — Jami bajarilgan: ${dayTotal} ta`}
-                          className="py-2 px-1.5 min-w-[46px] text-center border-r border-teal-200/80 font-mono"
+                          className="py-2 px-1.5 min-w-[46px] text-center border-r border-teal-200/80 font-mono bg-teal-50"
                         >
                           <div className="text-[11px] font-extrabold text-teal-950 leading-tight">
                             {dayNum}.{monthNum}
@@ -9047,7 +9053,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         </th>
                       );
                     })}
-                    <th className="py-2.5 px-3 min-w-[80px] text-center bg-teal-100/80 text-teal-950 border-l-2 border-teal-300">
+                    <th className="py-2.5 px-3 min-w-[80px] text-center bg-teal-100 text-teal-950 border-l-2 border-teal-300">
                       Jami (kun)
                     </th>
                   </tr>
@@ -9059,17 +9065,15 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                     return (
                       <tr
                         key={row.clientId}
-                        className={`${
-                          isEven ? 'bg-white' : 'bg-neutral-50/70'
-                        } hover:bg-teal-50/40 transition-colors`}
+                        className={`group ${stickyBg} hover:bg-teal-50/60 transition-colors`}
                       >
                         <td
-                          className={`py-2 px-2 text-center font-mono text-[11px] font-semibold text-neutral-500 border-r border-neutral-200 sticky left-0 z-10 ${stickyBg}`}
+                          className={`py-2 px-1.5 sm:px-2 w-8 min-w-[32px] sm:w-10 sm:min-w-[40px] text-center font-mono text-[11px] font-semibold text-neutral-500 border-r border-neutral-200 sm:sticky sm:left-0 sm:z-10 ${stickyBg} group-hover:bg-teal-50 transition-colors`}
                         >
                           {idx + 1}
                         </td>
                         <td
-                          className={`py-2 px-3 border-r-2 border-teal-200 sticky left-10 z-10 ${stickyBg} max-w-[280px]`}
+                          className={`py-2 px-2.5 sm:px-3 border-r-2 border-teal-200 sticky left-0 sm:left-10 z-10 w-[130px] min-w-[130px] max-w-[145px] sm:w-auto sm:min-w-[220px] sm:max-w-[280px] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] ${stickyBg} group-hover:bg-teal-50 transition-colors`}
                         >
                           <div className="font-bold text-neutral-900 truncate" title={row.clientName}>
                             {row.clientName}
@@ -9132,11 +9136,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                 </tbody>
                 <tfoot className="bg-teal-50/95 border-t-2 border-teal-300 font-bold sticky bottom-0 z-20">
                   <tr>
-                    <td
-                      colSpan={2}
-                      className="py-2.5 px-3 text-right text-teal-950 uppercase tracking-wider text-[11px] border-r-2 border-teal-300 sticky left-0 z-30 bg-teal-100"
-                    >
-                      JAMI KUNLIK BAJARILGANLAR:
+                    <td className="py-2.5 px-1 bg-teal-100 border-r border-teal-200 sm:sticky sm:left-0 sm:z-30" />
+                    <td className="py-2.5 px-2.5 sm:px-3 text-right text-teal-950 uppercase tracking-wider text-[10px] sm:text-[11px] border-r-2 border-teal-300 sticky left-0 sm:left-10 z-30 bg-teal-100 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)]">
+                      JAMI:
                     </td>
                     {b6DatesList.map((dStr) => {
                       const dayStat = b6SummaryStats.perDayTotals[dStr];

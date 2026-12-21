@@ -944,7 +944,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-1 sm:p-2.5 overflow-hidden bg-neutral-900/65 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-2.5 overflow-hidden overscroll-contain bg-neutral-900/65 backdrop-blur-xs animate-in fade-in duration-150"
       onMouseDown={(e) => {
         outerBackdropMouseDownRef.current = e.target === e.currentTarget;
       }}
@@ -956,23 +956,33 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
       }}
     >
       <div
-        className="relative w-full h-full max-w-[98vw] max-h-[97vh] bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-rose-100 overflow-hidden flex flex-col"
+        className="relative w-full h-[100dvh] sm:h-full max-w-full sm:max-w-[98vw] sm:max-h-[97dvh] bg-white rounded-none sm:rounded-3xl shadow-2xl border-0 sm:border sm:border-rose-100 overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-5 sm:px-6 py-4 bg-gradient-to-r from-neutral-900 via-neutral-850 to-neutral-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 flex items-center justify-center text-emerald-300 border border-emerald-400/30 shadow-xs shrink-0">
-              <PackageCheck className="w-5 h-5 stroke-[2.2]" />
+        <div className="px-3.5 sm:px-6 py-2.5 sm:py-4 bg-gradient-to-r from-neutral-900 via-neutral-850 to-neutral-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 sm:gap-3">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-emerald-500/20 flex items-center justify-center text-emerald-300 border border-emerald-400/30 shadow-xs shrink-0">
+                <PackageCheck className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.2]" />
+              </div>
+              <div>
+                <h2 className="text-sm sm:text-lg font-bold font-display tracking-tight text-white">
+                  Omborga kirimlar
+                </h2>
+              </div>
             </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-bold font-display tracking-tight text-white">
-                Omborga kirimlar
-              </h2>
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="sm:hidden w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer shrink-0"
+              aria-label="Yopish"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap justify-end">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-start sm:justify-end">
             <button
               type="button"
               onClick={handleExportInflowsExcel}
@@ -980,11 +990,11 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                 isExportingExcel ||
                 (activeTab === 'zakup' ? filteredZakup.length === 0 : stats.totalRecords === 0)
               }
-              className="flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+              className="flex items-center gap-1 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition shadow-xs cursor-pointer"
               title="Jadvalni qora chegarali Excel (.xlsx) faylga yuklab olish"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>{isExportingExcel ? 'Yuklanmoqda...' : 'Excelga yuklash (.xlsx)'}</span>
+              <span>{isExportingExcel ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}</span>
             </button>
             {onOpenWarehouseInventory && (
               <button
@@ -993,7 +1003,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                   onClose();
                   onOpenWarehouseInventory();
                 }}
-                className="flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition border border-white/15 cursor-pointer"
+                className="flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition border border-white/15 cursor-pointer"
               >
                 <Warehouse className="w-3.5 h-3.5" />
                 <span>Ombor zaxirasi</span>
@@ -1006,7 +1016,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                   onClose();
                   onOpenIntakeModal();
                 }}
-                className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+                className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition shadow-xs cursor-pointer"
               >
                 <PackagePlus className="w-3.5 h-3.5" />
                 <span>Yangi kirim</span>
@@ -1015,7 +1025,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+              className="hidden sm:flex w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white items-center justify-center transition cursor-pointer"
               aria-label="Yopish"
             >
               <X className="w-5 h-5" />
@@ -1023,8 +1033,10 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           </div>
         </div>
 
+        {/* Single Unified Scrollable Body (Summary cards + Filters + Tables scroll smoothly on mobile/tablet/desktop) */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col bg-white">
         {/* Return & Zakup Summary Cards + Filters */}
-        <div className="px-4 sm:px-5 pt-4 pb-3 bg-neutral-50/90 border-b border-neutral-200 shrink-0 space-y-3">
+        <div className="px-3 sm:px-5 pt-3 sm:pt-4 pb-3 bg-neutral-50/90 border-b border-neutral-200 shrink-0 space-y-2.5 sm:space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {/* 1. Qaytish: Omborda bor */}
             <button
@@ -1387,20 +1399,20 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
         </div>
 
         {/* Scrollable Content Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 bg-white">
+        <div className="p-3 sm:p-5 space-y-5 bg-white">
           {/* ========================================================= */}
           {/* TAB 1: BARCHA KIRIMLAR (UNIFIED VIEW)                     */}
           {/* ========================================================= */}
           {activeTab === 'all' && (
             <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
-              <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
+              <StickyTableWrapper maxHeightClassName="max-h-[68dvh] sm:max-h-[60vh]">
                 <table className="w-full min-w-[900px] text-left text-xs border-collapse">
-                  <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
+                  <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-20">
                     <tr>
-                      <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
-                      <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Sana</th>
-                      <th className="py-3 px-3 w-44 border-b-2 border-r border-black">Kirim turi</th>
-                      <th className="py-3 px-3 border-b-2 border-r border-black">Mahsulot nomi</th>
+                      <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black bg-rose-50">№</th>
+                      <th className="py-3 px-3 w-28 border-b-2 border-r border-black bg-rose-50">Sana</th>
+                      <th className="py-3 px-3 w-44 border-b-2 border-r border-black bg-rose-50">Kirim turi</th>
+                      <th className="sticky left-0 z-30 bg-rose-50 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)] py-3 px-3 min-w-[170px] border-b-2 border-r border-black">Mahsulot nomi</th>
                       <th className="py-3 px-3 text-right border-b-2 border-r border-black">Miqdor (dona)</th>
                       <th className="py-3 px-3 border-b-2 border-r border-black">Mijoz / Yetkazib beruvchi</th>
                       <th className="py-3 px-3 border-b-2 border-black">Izoh</th>
@@ -1433,7 +1445,11 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                             {item.dateStr || '-'}
                           </td>
                           <td className="py-2.5 px-3 border-b border-r border-black">{renderCategoryBadge(item.category)}</td>
-                          <td className="py-2.5 px-3 border-b border-r border-black">
+                          <td
+                            className={`sticky left-0 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] py-2.5 px-3 border-b border-r border-black ${
+                              idx % 2 === 1 ? 'bg-neutral-50' : 'bg-white'
+                            }`}
+                          >
                             <div className="font-bold text-neutral-900">
                               {item.brand && item.brand !== 'Umumiy' && item.brand !== "Omborda yo'q"
                                 ? `${item.brand} — `
@@ -1526,13 +1542,13 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </div>
 
               <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
-                <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
+                <StickyTableWrapper maxHeightClassName="max-h-[68dvh] sm:max-h-[60vh]">
                   <table className="w-full min-w-[780px] text-left text-xs border-collapse">
-                    <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
+                    <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-20">
                       <tr>
-                        <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
-                        <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Kiritilgan sana</th>
-                        <th className="py-3 px-3 border-b-2 border-r border-black">Brend / Mahsulot nomi</th>
+                        <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black bg-rose-50">№</th>
+                        <th className="py-3 px-3 w-28 border-b-2 border-r border-black bg-rose-50">Kiritilgan sana</th>
+                        <th className="sticky left-0 z-30 bg-rose-50 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)] py-3 px-3 min-w-[170px] border-b-2 border-r border-black">Brend / Mahsulot nomi</th>
                         <th className="py-3 px-3 text-right border-b-2 border-r border-black">Dastlabki soni (dona)</th>
                         <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qadoq / Birlik</th>
                         <th className="py-3 px-3 border-b-2 border-black">Kiritdi</th>
@@ -1562,7 +1578,11 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                             <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                               {item.dateStr || '-'}
                             </td>
-                            <td className="py-2.5 px-3 border-b border-r border-black">
+                            <td
+                              className={`sticky left-0 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] py-2.5 px-3 border-b border-r border-black ${
+                                idx % 2 === 1 ? 'bg-neutral-50' : 'bg-white'
+                              }`}
+                            >
                               <div className="font-bold text-neutral-900">
                                 <span className="text-indigo-800">{item.brand}</span> — {item.productName}
                               </div>
@@ -1617,13 +1637,13 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </div>
 
               <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
-                <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
+                <StickyTableWrapper maxHeightClassName="max-h-[68dvh] sm:max-h-[60vh]">
                   <table className="w-full min-w-[900px] text-left text-xs border-collapse">
-                    <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
+                    <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-20">
                       <tr>
-                        <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
-                        <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Kirim sanasi</th>
-                        <th className="py-3 px-3 border-b-2 border-r border-black">Brend / Mahsulot nomi</th>
+                        <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black bg-rose-50">№</th>
+                        <th className="py-3 px-3 w-28 border-b-2 border-r border-black bg-rose-50">Kirim sanasi</th>
+                        <th className="sticky left-0 z-30 bg-rose-50 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)] py-3 px-3 min-w-[170px] border-b-2 border-r border-black">Brend / Mahsulot nomi</th>
                         <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qo&apos;shilgan soni</th>
                         <th className="py-3 px-3 text-right border-b-2 border-r border-black">Oldin → Keyin</th>
                         <th className="py-3 px-3 border-b-2 border-r border-black">Yetkazib beruvchi</th>
@@ -1655,7 +1675,11 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                             <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                               {item.dateStr || '-'}
                             </td>
-                            <td className="py-2.5 px-3 border-b border-r border-black">
+                            <td
+                              className={`sticky left-0 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] py-2.5 px-3 border-b border-r border-black ${
+                                idx % 2 === 1 ? 'bg-neutral-50' : 'bg-white'
+                              }`}
+                            >
                               <div className="font-bold text-neutral-900">
                                 <span className="text-emerald-800">{item.brand}</span> — {item.productName}
                               </div>
@@ -1774,13 +1798,13 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                   </div>
 
                   <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
-                    <StickyTableWrapper maxHeightClassName="max-h-[50vh]">
+                    <StickyTableWrapper maxHeightClassName="max-h-[62dvh] sm:max-h-[50vh]">
                       <table className="w-full min-w-[780px] text-left text-xs border-collapse">
-                        <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
+                        <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-20">
                           <tr>
-                            <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
-                            <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Sana</th>
-                            <th className="py-3 px-3 border-b-2 border-r border-black">Ombordagi mahsulot</th>
+                            <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black bg-rose-50">№</th>
+                            <th className="py-3 px-3 w-28 border-b-2 border-r border-black bg-rose-50">Sana</th>
+                            <th className="sticky left-0 z-30 bg-rose-50 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)] py-3 px-3 min-w-[170px] border-b-2 border-r border-black">Ombordagi mahsulot</th>
                             <th className="py-3 px-3 border-b-2 border-r border-black">Qaytargan mijoz</th>
                             <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qaytgan miqdor</th>
                             <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qiymati</th>
@@ -1811,7 +1835,11 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                 <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                                   {item.dateStr}
                                 </td>
-                                <td className="py-2.5 px-3 border-b border-r border-black">
+                                <td
+                                  className={`sticky left-0 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] py-2.5 px-3 border-b border-r border-black ${
+                                    idx % 2 === 1 ? 'bg-neutral-50' : 'bg-white'
+                                  }`}
+                                >
                                   <div className="font-bold text-neutral-900">
                                     <span className="text-teal-800">{item.brand}</span> — {item.productName}
                                   </div>
@@ -1880,13 +1908,13 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                   </div>
 
                   <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
-                    <StickyTableWrapper maxHeightClassName="max-h-[50vh]">
+                    <StickyTableWrapper maxHeightClassName="max-h-[62dvh] sm:max-h-[50vh]">
                       <table className="w-full min-w-[780px] text-left text-xs border-collapse">
-                        <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
+                        <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-20">
                           <tr>
-                            <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
-                            <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Sana</th>
-                            <th className="py-3 px-3 border-b-2 border-r border-black">Qaytgan mahsulot nomi</th>
+                            <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black bg-rose-50">№</th>
+                            <th className="py-3 px-3 w-28 border-b-2 border-r border-black bg-rose-50">Sana</th>
+                            <th className="sticky left-0 z-30 bg-rose-50 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)] py-3 px-3 min-w-[170px] border-b-2 border-r border-black">Qaytgan mahsulot nomi</th>
                             <th className="py-3 px-3 border-b-2 border-r border-black">Qaytargan mijoz</th>
                             <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qaytgan miqdor</th>
                             <th className="py-3 px-3 text-right border-b-2 border-r border-black">Qiymati</th>
@@ -1909,7 +1937,11 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                 <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                                   {item.dateStr}
                                 </td>
-                                <td className="py-2.5 px-3 border-b border-r border-black">
+                                <td
+                                  className={`sticky left-0 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] py-2.5 px-3 border-b border-r border-black ${
+                                    idx % 2 === 1 ? 'bg-neutral-50' : 'bg-white'
+                                  }`}
+                                >
                                   <div className="font-bold text-neutral-900">{item.productName}</div>
                                   <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
                                     Omborda mavjud emas
@@ -1965,13 +1997,13 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </div>
 
               <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
-                <StickyTableWrapper maxHeightClassName="max-h-[60vh]">
+                <StickyTableWrapper maxHeightClassName="max-h-[68dvh] sm:max-h-[60vh]">
                   <table className="w-full min-w-[960px] text-left text-xs border-collapse">
-                    <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-10">
+                    <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-20">
                       <tr>
-                        <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black">№</th>
-                        <th className="py-3 px-3 w-28 border-b-2 border-r border-black">Kirim sanasi</th>
-                        <th className="py-3 px-3 border-b-2 border-r border-black">Brend / Mahsulot nomi</th>
+                        <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black bg-rose-50">№</th>
+                        <th className="py-3 px-3 w-28 border-b-2 border-r border-black bg-rose-50">Kirim sanasi</th>
+                        <th className="sticky left-0 z-30 bg-rose-50 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)] py-3 px-3 min-w-[170px] border-b-2 border-r border-black">Brend / Mahsulot nomi</th>
                         <th className="py-3 px-3 text-right border-b-2 border-r border-black">Miqdor</th>
                         <th className="py-3 px-3 text-right border-b-2 border-r border-black">Kirim narxi</th>
                         <th className="py-3 px-3 border-b-2 border-r border-black">Yetkazib beruvchi</th>
@@ -2015,7 +2047,11 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                               <td className="py-2.5 px-3 font-mono font-semibold text-neutral-800 whitespace-nowrap border-b border-r border-black">
                                 {z.intakeDate || '-'}
                               </td>
-                              <td className="py-2.5 px-3 border-b border-r border-black">
+                              <td
+                                className={`sticky left-0 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.16)] py-2.5 px-3 border-b border-r border-black ${
+                                  idx % 2 === 1 ? 'bg-neutral-50' : 'bg-white'
+                                }`}
+                              >
                                 <div className="font-bold text-neutral-900">
                                   {z.brand && z.brand !== 'Umumiy' ? (
                                     <span className="text-violet-800">{z.brand} — </span>
@@ -2141,6 +2177,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </div>
             </div>
           )}
+        </div>
         </div>
       </div>
 
