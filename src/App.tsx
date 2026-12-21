@@ -2668,6 +2668,10 @@ export default function App() {
   // Reopen closed plan item(s) with mandatory reason (reason visible only to Admin)
   const handleReopenPlanItems = async (planItemIds: string[], reopenReason: string) => {
     if (guardOfflineMutation('Rejani qayta ochish')) return;
+    if (user?.role !== 'agent') {
+      showToast('Yopilgan rejani faqat agentlar qayta ocha oladi!');
+      return;
+    }
     const currentUsername = user?.username || 'agentc1';
     const deviceMeta = getClientDeviceMetaSync();
     const reopenedItems = storageService.reopenDailyPlanItems(
@@ -4696,7 +4700,6 @@ export default function App() {
                     plans={dailyPlans}
                     clients={clients}
                     onRemovePlanItems={handleRemoveDailyPlanItems}
-                    onReopenPlanItems={handleReopenPlanItems}
                     navigationTarget={planNavigationTarget}
                     onOpenExecuteModal={(item, editSold, editFinancial) => {
                       if (guardOfflineMutation('Rejani bajarish / tahrirlash')) return;
@@ -4913,10 +4916,8 @@ export default function App() {
           setWarehouseDebtClient(client);
           setIsAddWarehouseDebtOpen(true);
         }}
+        onReopenPlanItems={user.role === 'agent' ? handleReopenPlanItems : undefined}
         onNavigateToPlanDate={(target) => {
-          setIsDetailModalOpen(false);
-          setSelectedClient(null);
-
           const allPlans = storageService.getDailyPlans();
           let resolvedPlan =
             (target.planId ? allPlans.find((p) => p.id === target.planId) : undefined) ||
@@ -4928,6 +4929,20 @@ export default function App() {
                 getPlanDateKey(p);
               return effDate === target.planDate || getPlanDateKey(p) === target.planDate;
             });
+
+          const resolvedIsClosed =
+            Boolean(resolvedPlan) &&
+            !(resolvedPlan!.reopenedAt && !resolvedPlan!.closedAt) &&
+            Boolean(resolvedPlan!.isClosed || resolvedPlan!.status === 'yopildi');
+          if (resolvedIsClosed) {
+            showToast(
+              "Bu reja yopilgan! Rejaga o'tish va o'zgartirish uchun avval agent rejani qayta ochishi kerak."
+            );
+            return;
+          }
+
+          setIsDetailModalOpen(false);
+          setSelectedClient(null);
 
           // Agar ushbu sanada reja hali yo'q bo'lsa (masalan dastlabki kiritilgan mahsulot bo'lsa), shu sanaga reja yaratib beramiz
           if (!resolvedPlan && !isOfflineNow()) {
@@ -5122,13 +5137,17 @@ export default function App() {
           onUpdateFinancialAction={handleUpdateFinancialAction}
           onCloseWithoutAction={(planId, reason, closeDate) => handleClosePlanItem(planId, reason, true, closeDate)}
           onSaveReminder={handleSaveReminder}
-          onQuickReopen={async (planId) => {
-            await handleReopenPlanItems([planId], "Hisob-kitobga tuzatish kiritish uchun");
-            const fresh = storageService.getActive24hPlans().find((p) => p.id === planId);
-            if (fresh) {
-              setExecutingPlanItem({ ...fresh, isClosed: false, status: 'rejalashtirilgan' });
-            }
-          }}
+          onQuickReopen={
+            user?.role === 'agent'
+              ? async (planId) => {
+                  await handleReopenPlanItems([planId], "Hisob-kitobga tuzatish kiritish uchun");
+                  const fresh = storageService.getActive24hPlans().find((p) => p.id === planId);
+                  if (fresh) {
+                    setExecutingPlanItem({ ...fresh, isClosed: false, status: 'rejalashtirilgan' });
+                  }
+                }
+              : undefined
+          }
           client={executingPlanItem ? clients.find((c) => c.id === executingPlanItem.clientId) : null}
           warehouseProducts={warehouseProducts}
           userRole={user?.role === 'admin' ? 'admin' : 'agent'}

@@ -982,6 +982,39 @@ class StorageService {
       if (typeof c.initialDebt !== 'number' || isNaN(c.initialDebt)) continue;
       if (!hasClientCreationLog(c)) continue;
 
+      // Safety guard: never auto-overwrite balance if duplicate same-date _prod/_fin logs exist across conflicting planIds
+      const seenLogPlanByTypeDate = new Map<string, Set<string>>();
+      let hasConflictingDuplicateLogs = false;
+      for (const l of c.logs || []) {
+        if (!l) continue;
+        const lid = String(l.id || '');
+        const isProd = l.type === 'product_added' && (lid.endsWith('_prod') || l.purpose === 'product');
+        const isFin =
+          l.type === 'payment' &&
+          (lid.endsWith('_fin') || l.purpose === 'payment') &&
+          !lid.endsWith('_prod_overpay');
+        if (!isProd && !isFin) continue;
+        const dKey = String(l.timestamp || '').slice(0, 10);
+        if (!dKey) continue;
+        const bucketKey = `${isProd ? 'PROD' : 'FIN'}__${dKey}`;
+        const set = seenLogPlanByTypeDate.get(bucketKey) || new Set<string>();
+        set.add(String((l as any).planId || 'NONE'));
+        seenLogPlanByTypeDate.set(bucketKey, set);
+        if (set.size > 1) {
+          const vals = Array.from(set);
+          if (vals.some((v) => v.startsWith('plan_rec_'))) {
+            hasConflictingDuplicateLogs = true;
+            break;
+          }
+        }
+      }
+      if (hasConflictingDuplicateLogs) {
+        console.warn(
+          `[reconcile] Skipped auto-reconcile for ${c.name} (${c.id}) due to duplicate same-date plan_rec_ logs.`
+        );
+        continue;
+      }
+
       const expected = computeExpectedBalanceFromInitial(c, c.initialDebt);
       const actualNet = Math.round(((Number(c.currentDebt) || 0) - (Number(c.currentAdvance) || 0)) * 100) / 100;
 
@@ -990,11 +1023,11 @@ class StorageService {
         nextLogs.unshift({
           id: `log_${Date.now()}_${i}_reconcile`,
           clientId: c.id,
-          author: 'adminc',
+          author: 'system',
           timestamp: nowStr,
           type: 'updated',
-          title: "Joriy balans dastlabki qarzga moslandi",
-          details: `Dastlabki qarz (${expected.initDebt} USD) va keyingi amaliyotlar (${expected.subsequentDelta >= 0 ? '+' : ''}${expected.subsequentDelta} USD) asosida joriy balans ${c.currentDebt || 0} USD dan ${expected.currentDebt} USD ga qayta hisoblandi.`,
+          title: "Joriy balans dastlabki qarzga moslandi (avto)",
+          details: `Avtomatik tekshiruv: dastlabki qarz (${expected.initDebt} USD) va keyingi amaliyotlar (${expected.subsequentDelta >= 0 ? '+' : ''}${expected.subsequentDelta} USD) asosida joriy balans ${c.currentDebt || 0} USD dan ${expected.currentDebt} USD ga qayta hisoblandi.`,
         });
 
         const updatedClient: Client = {
@@ -2739,16 +2772,29 @@ class StorageService {
       const finDebtDelta = Math.round((oldFinAmount - newFinAmt) * 100) / 100;
       currentNetDebt = Math.round((currentNetDebt + finDebtDelta) * 100) / 100;
 
+      const isSiblingPlanId = (logPid?: string) => {
+        if (!logPid) return true;
+        if (logPid === plan.id) return true;
+        return logPid.startsWith('plan_rec_') || plan.id.startsWith('plan_rec_');
+      };
+
       let paymentLogIdx = clientLogs.findIndex(
         (l) =>
           l.type === 'payment' &&
           (l.id.endsWith('_fin') || l.purpose === 'payment') &&
+          !l.id.endsWith('_prod_overpay') &&
           (l as any).planId === plan.id
       );
       if (paymentLogIdx === -1) {
         paymentLogIdx = clientLogs.findIndex((l) => {
-          if (l.type !== 'payment' || (!l.id.endsWith('_fin') && l.purpose !== 'payment')) return false;
-          if ((l as any).planId && (l as any).planId !== plan.id) return false;
+          if (
+            l.type !== 'payment' ||
+            (!l.id.endsWith('_fin') && l.purpose !== 'payment') ||
+            l.id.endsWith('_prod_overpay')
+          ) {
+            return false;
+          }
+          if (!isSiblingPlanId((l as any).planId)) return false;
           const lDate = toLocalDateKey(l.timestamp);
           return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
         });
@@ -2758,7 +2804,8 @@ class StorageService {
           (l) =>
             l.type === 'payment' &&
             (l.id.endsWith('_fin') || l.purpose === 'payment') &&
-            !(l as any).planId &&
+            !l.id.endsWith('_prod_overpay') &&
+            isSiblingPlanId((l as any).planId) &&
             Math.abs((Number(l.amountChanged) || 0) - oldFinAmount) < 0.05
         );
       }
@@ -2906,6 +2953,12 @@ class StorageService {
       const prodDebtDelta = Math.round((newNetDebtEffect - oldNetDebtEffect) * 100) / 100;
       currentNetDebt = Math.round((currentNetDebt + prodDebtDelta) * 100) / 100;
 
+      const isSiblingProdPlanId = (logPid?: string) => {
+        if (!logPid) return true;
+        if (logPid === plan.id) return true;
+        return logPid.startsWith('plan_rec_') || plan.id.startsWith('plan_rec_');
+      };
+
       let prodLogIdx = clientLogs.findIndex(
         (l) =>
           l.type === 'product_added' &&
@@ -2920,7 +2973,7 @@ class StorageService {
           ) {
             return false;
           }
-          if ((l as any).planId && (l as any).planId !== plan.id) return false;
+          if (!isSiblingProdPlanId((l as any).planId)) return false;
           const lDate = toLocalDateKey(l.timestamp);
           return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
         });
@@ -2931,7 +2984,7 @@ class StorageService {
           (l) =>
             l.type === 'product_added' &&
             (l.id.endsWith('_prod') || l.id.endsWith('_prod_edit') || l.purpose === 'product') &&
-            !(l as any).planId &&
+            isSiblingProdPlanId((l as any).planId) &&
             Math.abs((Number(l.amountChanged) || 0) - oldExpectedDebtAdded) < 0.05
         );
       }

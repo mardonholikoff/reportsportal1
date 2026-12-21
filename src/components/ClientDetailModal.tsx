@@ -38,6 +38,8 @@ import {
   AlertTriangle,
   FileSpreadsheet,
   Banknote,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { SpecialClientAnalysisModal } from './SpecialClientAnalysisModal';
@@ -95,6 +97,7 @@ interface Props {
     planDate: string;
     openEditModal?: boolean;
   }) => void;
+  onReopenPlanItems?: (planItemIds: string[], reopenReason: string) => void | Promise<void>;
   userRole?: 'admin' | 'agent';
   currentUsername?: string;
 }
@@ -144,6 +147,7 @@ export const ClientDetailModal: React.FC<Props> = ({
   onDeleteReminder,
   onSaveClientMonthlyDetails,
   onNavigateToPlanDate,
+  onReopenPlanItems,
   userRole = 'admin',
   currentUsername,
 }) => {
@@ -156,6 +160,13 @@ export const ClientDetailModal: React.FC<Props> = ({
     date: string;
     note: string;
   } | null>(null);
+  const [reopenTarget, setReopenTarget] = useState<{
+    planId: string;
+    planDate: string;
+    productName: string;
+  } | null>(null);
+  const [reopenReason, setReopenReason] = useState('');
+  const [reopenError, setReopenError] = useState('');
 
   // Always resolve the latest client state from storage so the modal is never stale
   const client = useMemo(() => {
@@ -840,7 +851,9 @@ export const ClientDetailModal: React.FC<Props> = ({
             id: `${plan.id}_del_${pIdx}_${p.id || p.name}`,
             planId: plan.id,
             planDate: planDateKey,
-            isPlanClosed: Boolean(plan.isClosed || plan.status === 'yopildi'),
+            isPlanClosed:
+              !(plan.reopenedAt && !plan.closedAt) &&
+              Boolean(plan.isClosed || plan.status === 'yopildi'),
             date: itemDate,
             timestamp: displayTimestamp,
             author,
@@ -891,7 +904,9 @@ export const ClientDetailModal: React.FC<Props> = ({
               id: `${plan.id}_canc_${cIdx}_${cp.id || cp.name}`,
               planId: plan.id,
               planDate: planDateKey,
-              isPlanClosed: Boolean(plan.isClosed || plan.status === 'yopildi'),
+              isPlanClosed:
+                !(plan.reopenedAt && !plan.closedAt) &&
+                Boolean(plan.isClosed || plan.status === 'yopildi'),
               date: planDateKey,
               timestamp: displayTimestamp,
               author: cp.cancelledBy || author,
@@ -1726,7 +1741,7 @@ export const ClientDetailModal: React.FC<Props> = ({
                 </h3>
                 {onNavigateToPlanDate && filteredDeliveredProducts.length > 0 && (
                   <span className="text-[11px] font-semibold text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded-lg border border-indigo-200">
-                    Mahsulot ustiga bossangiz o&apos;sha kungi rejaga olib boradi
+                    Ochiq rejadagi mahsulot ustiga bossangiz rejaga olib boradi (yopilganini avval agent ochishi kerak)
                   </span>
                 )}
               </div>
@@ -1988,11 +2003,14 @@ export const ClientDetailModal: React.FC<Props> = ({
                             ? p.returnDates.map(formatDateDMY).join(', ')
                             : '';
 
+                        const isRowPlanClosed = Boolean(p.isPlanClosed);
+                        const canNavigateRow = Boolean(onNavigateToPlanDate && p.planDate && !isRowPlanClosed);
+
                         return (
                           <tr
                             key={p.id || idx}
                             onClick={() => {
-                              if (onNavigateToPlanDate && p.planDate) {
+                              if (canNavigateRow && onNavigateToPlanDate && p.planDate) {
                                 onNavigateToPlanDate({
                                   clientId: client.id,
                                   clientName: client.name,
@@ -2004,11 +2022,13 @@ export const ClientDetailModal: React.FC<Props> = ({
                             }}
                             title={
                               onNavigateToPlanDate
-                                ? `${formatDateDMY(p.planDate)} kungi rejaga o'tish uchun bosing`
+                                ? isRowPlanClosed
+                                  ? "Bu reja yopilgan! Rejaga o'tish va o'zgartirish uchun avval agent rejani qayta ochishi kerak."
+                                  : `${formatDateDMY(p.planDate)} kungi rejaga o'tish uchun bosing`
                                 : undefined
                             }
                             className={`transition-colors ${
-                              onNavigateToPlanDate ? 'cursor-pointer' : ''
+                              canNavigateRow ? 'cursor-pointer' : ''
                             } ${
                               isFullyReturned
                                 ? 'bg-rose-50/40 hover:bg-rose-50/80'
@@ -2139,28 +2159,73 @@ export const ClientDetailModal: React.FC<Props> = ({
                                 className="py-2.5 px-3 text-center"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                <div className="inline-flex items-center gap-1">
+                                <div className="inline-flex items-center gap-1 flex-wrap justify-center">
+                                  {isRowPlanClosed && isAgent && p.planId && onReopenPlanItems && (
+                                    <button
+                                      type="button"
+                                      disabled={!isOnline}
+                                      onClick={() => {
+                                        if (guardOfflineMutation('Rejani qayta ochish')) return;
+                                        setReopenReason('');
+                                        setReopenError('');
+                                        setReopenTarget({
+                                          planId: p.planId!,
+                                          planDate: p.planDate,
+                                          productName: p.productName,
+                                        });
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10.5px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                                      title={
+                                        !isOnline
+                                          ? OFFLINE_READ_ONLY_MESSAGE
+                                          : 'Yopilgan rejani qayta ochish (shundan keyin rejaga o‘tish va o‘zgartirish mumkin)'
+                                      }
+                                    >
+                                      <Unlock className="w-3 h-3" />
+                                      <span>Qayta ochish</span>
+                                    </button>
+                                  )}
+                                  {isRowPlanClosed && !isAgent && (
+                                    <span
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-neutral-100 text-neutral-600 border border-neutral-300 text-[10px] font-bold"
+                                      title="Yopilgan rejani faqat agent qayta ocha oladi"
+                                    >
+                                      <Lock className="w-3 h-3 shrink-0" />
+                                      <span>Agent ochishi kerak</span>
+                                    </span>
+                                  )}
                                   <button
                                     type="button"
-                                    onClick={() =>
+                                    disabled={isRowPlanClosed}
+                                    onClick={() => {
+                                      if (isRowPlanClosed) return;
                                       onNavigateToPlanDate({
                                         clientId: client.id,
                                         clientName: client.name,
                                         planId: p.planId,
                                         planDate: p.planDate,
                                         openEditModal: false,
-                                      })
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10.5px] font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-indigo-50"
+                                    title={
+                                      isRowPlanClosed
+                                        ? "Avval rejani agent qayta ochishi kerak"
+                                        : `${formatDateDMY(p.planDate)} kungi rejaga o'tish`
                                     }
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10.5px] font-bold transition cursor-pointer"
-                                    title={`${formatDateDMY(p.planDate)} kungi rejaga o'tish`}
                                   >
-                                    <ExternalLink className="w-3 h-3" />
+                                    {isRowPlanClosed ? (
+                                      <Lock className="w-3 h-3" />
+                                    ) : (
+                                      <ExternalLink className="w-3 h-3" />
+                                    )}
                                     <span>Rejaga o&apos;tish</span>
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={!isOnline}
+                                    disabled={!isOnline || isRowPlanClosed}
                                     onClick={() => {
+                                      if (isRowPlanClosed) return;
                                       if (guardOfflineMutation('Rejani tahrirlash')) return;
                                       onNavigateToPlanDate({
                                         clientId: client.id,
@@ -2170,14 +2235,20 @@ export const ClientDetailModal: React.FC<Props> = ({
                                         openEditModal: true,
                                       });
                                     }}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-amber-600"
                                     title={
                                       !isOnline
                                         ? OFFLINE_READ_ONLY_MESSAGE
+                                        : isRowPlanClosed
+                                        ? "Avval rejani agent qayta ochishi kerak"
                                         : `${formatDateDMY(p.planDate)} kungi rejani ochib o'zgartirish`
                                     }
                                   >
-                                    <Edit className="w-3 h-3" />
+                                    {isRowPlanClosed ? (
+                                      <Lock className="w-3 h-3" />
+                                    ) : (
+                                      <Edit className="w-3 h-3" />
+                                    )}
                                     <span>O&apos;zgartirish</span>
                                   </button>
                                 </div>
@@ -2533,6 +2604,90 @@ export const ClientDetailModal: React.FC<Props> = ({
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Ha, o&apos;chirish</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Faqat agentlar uchun yopilgan rejani qayta ochish modali */}
+      {isAgent && reopenTarget && onReopenPlanItems && isOnline && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setReopenTarget(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-emerald-100 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 text-emerald-800">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-50 flex items-center justify-center border border-emerald-200 shrink-0">
+                <Unlock className="w-5 h-5 text-emerald-700" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold font-display text-neutral-900">
+                  Yopilgan rejani qayta ochish
+                </h3>
+                <p className="text-xs text-neutral-500">
+                  Rejaga o&apos;tish va o&apos;zgartirishdan oldin izoh bilan qayta oching
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-neutral-50 border border-neutral-200 text-xs space-y-1">
+              <div className="font-bold text-neutral-900">Mijoz: {client.name}</div>
+              <div className="font-mono text-[11px] text-neutral-600">
+                Sana: {formatDateDMY(reopenTarget.planDate)}
+              </div>
+              <div className="text-neutral-700">Mahsulot: {reopenTarget.productName}</div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-neutral-800">
+                Qayta ochish izohi (majburiy): <span className="text-rose-600">*</span>
+              </label>
+              <textarea
+                rows={3}
+                value={reopenReason}
+                onChange={(e) => {
+                  setReopenReason(e.target.value);
+                  if (reopenError) setReopenError('');
+                }}
+                placeholder="Masalan: Mahsulot soni yoki narxiga tuzatish kiritish uchun..."
+                className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-xs text-neutral-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+              {reopenError && (
+                <p className="text-[11px] font-semibold text-rose-600">{reopenError}</p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setReopenTarget(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 min-h-[40px] cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (guardOfflineMutation('Rejani qayta ochish')) return;
+                  const trimmed = reopenReason.trim();
+                  if (!trimmed) {
+                    setReopenError('Iltimos, qayta ochish sababini kiriting!');
+                    return;
+                  }
+                  const targetPlanId = reopenTarget.planId;
+                  setReopenTarget(null);
+                  setReopenReason('');
+                  await onReopenPlanItems([targetPlanId], trimmed);
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs min-h-[40px] flex items-center gap-1.5 cursor-pointer"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                <span>Qayta ochish</span>
               </button>
             </div>
           </div>
