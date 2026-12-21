@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { guardOfflineMutation } from '../utils/offlineGuard';
 import {
   WarehouseProduct,
   MonthlyPlanTarget,
@@ -831,6 +832,7 @@ export const CreateMonthlyPlanModal: React.FC<Props> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardOfflineMutation('1 oylik qarz rejasini saqlash')) return;
     setErrorMsg(null);
 
     if (!startDate || !endDate) {

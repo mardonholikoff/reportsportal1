@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { storageService } from '../services/storage';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { formatDate } from '../utils/format';
+import { guardOfflineMutation } from '../utils/offlineGuard';
 import {
   X,
   Cloud,
@@ -52,6 +53,7 @@ export const FirebaseSyncModal: React.FC<Props> = ({
 
   const handleSaveConfig = (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardOfflineMutation('Firebase sozlamalarini saqlash')) return;
     storageService.saveFirebaseConfig({
       projectId: projectId.trim(),
       collectionName: collectionName.trim(),
@@ -61,6 +63,7 @@ export const FirebaseSyncModal: React.FC<Props> = ({
   };
 
   const handleManualSync = async () => {
+    if (guardOfflineMutation('Bulut sinxronizatsiyasi')) return;
     setIsSyncing(true);
     setSyncMessage(null);
     const res = await storageService.syncWithCloud();
@@ -72,11 +75,16 @@ export const FirebaseSyncModal: React.FC<Props> = ({
   };
 
   const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (guardOfflineMutation('Zaxira faylni tiklash')) {
+      e.target.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
     reader.onload = (event) => {
+      if (guardOfflineMutation('Zaxira faylni tiklash')) return;
       const content = event.target?.result as string;
       const res = storageService.importFromJSON(content);
       if (res.success) {

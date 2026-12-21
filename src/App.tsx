@@ -56,6 +56,7 @@ import { ClientDetailModal } from './components/ClientDetailModal';
 import { QuickPaymentModal } from './components/QuickPaymentModal';
 import { FirebaseSyncModal } from './components/FirebaseSyncModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { guardOfflineMutation, isOfflineNow } from './utils/offlineGuard';
 import { CreateDailyPlanModal, PlanSelectionItem } from './components/CreateDailyPlanModal';
 import { ExecutePlanModal } from './components/ExecutePlanModal';
 import { AgentDailyPlanTable } from './components/AgentDailyPlanTable';
@@ -274,6 +275,7 @@ export default function App() {
   // Admin toggle: Agentlarga 1 oylik qarz undirish va mahsulot berish rejasini tuzish ruxsatini ochish / o'chirish
   const handleToggleAgentMonthlyPlanPermission = () => {
     if (!isAdmin) return;
+    if (guardOfflineMutation("Agent ruxsatini o'zgartirish")) return;
     const currentUsername = user?.username || 'adminc';
     const nextEnabled = !agentMonthlyPlanPermission.enabled;
     const nextPerm: AgentMonthlyPlanPermission = {
@@ -334,6 +336,7 @@ export default function App() {
     currency: string,
     note?: string
   ) => {
+    if (guardOfflineMutation("Ombor qarzdorligi qo'shish")) return;
     const currentUsername = user?.username || 'adminc';
     const client = clients.find((c) => c.id === clientId);
     if (!client) return;
@@ -398,6 +401,7 @@ export default function App() {
     editReason?: string
   ) => {
     if (!canManageMonthlyPlans) return;
+    if (guardOfflineMutation('1 oylik qarz rejasini saqlash')) return;
     const currentUsername = user?.username || 'adminc';
     const isEditingActive = Boolean(
       !isCreateNewMonthlyDebtMode &&
@@ -490,6 +494,7 @@ export default function App() {
     editReason?: string
   ) => {
     if (!canManageMonthlyPlans) return;
+    if (guardOfflineMutation('1 oylik mahsulot rejasini saqlash')) return;
     const currentUsername = user?.username || 'adminc';
     const isEditingActive = Boolean(
       !isCreateNewMonthlyProductMode &&
@@ -579,6 +584,7 @@ export default function App() {
   // Admin: Permanently delete a 1-month debt collection or product delivery plan (indicator-only; never touches clients/payments/warehouse)
   const handleConfirmDeleteMonthlyPlan = async () => {
     if (!monthlyPlanToDelete) return;
+    if (guardOfflineMutation("1 oylik rejani o'chirish")) return;
     const currentUsername = user?.username || 'adminc';
     const canDeleteMonthly =
       user?.role === 'admin' || currentUsername === 'adminc' || currentUsername === 'adminc1';
@@ -627,6 +633,7 @@ export default function App() {
   const handleSaveWarehouseProduct = (
     data: Omit<WarehouseProduct, 'id' | 'createdAt'>
   ) => {
+    if (guardOfflineMutation("Omborga mahsulot qo'shish")) return;
     const currentUsername = user?.username || 'adminc';
     const saved = storageService.addWarehouseProduct(data);
     setWarehouseProducts(storageService.getWarehouseProducts());
@@ -647,6 +654,7 @@ export default function App() {
   const handleBulkImportWarehouseProducts = async (
     productsData: ImportedWarehouseProductPayload[]
   ) => {
+    if (guardOfflineMutation('Ombor mahsulotlarini Excel import qilish')) return;
     const currentUsername = user?.username || 'adminc';
     if (user?.role !== 'admin' && currentUsername !== 'adminc' && currentUsername !== 'adminc1') {
       showToast("Faqat adminlar omborga Excel (.xlsx) orqali mahsulot yuklash huquqiga ega!");
@@ -688,6 +696,7 @@ export default function App() {
     id: string,
     data: Omit<WarehouseProduct, 'id' | 'createdAt'>
   ) => {
+    if (guardOfflineMutation('Ombor mahsulotini tahrirlash')) return;
     const currentUsername = user?.username || 'adminc';
     if (user?.role !== 'admin' && currentUsername !== 'adminc' && currentUsername !== 'adminc1') {
       showToast("Faqat adminlar ombordagi mahsulotlarni tahrirlash huquqiga ega!");
@@ -719,6 +728,7 @@ export default function App() {
 
   // Delete Warehouse Product
   const handleDeleteWarehouseProduct = async (id: string) => {
+    if (guardOfflineMutation("Ombor mahsulotini o'chirish")) return;
     const currentUsername = user?.username || 'adminc';
     const target = warehouseProducts.find((w) => w.id === id);
 
@@ -753,6 +763,7 @@ export default function App() {
 
   // Delete Zakup Intake (alohida zakup bazasidan)
   const handleDeleteZakupIntake = async (id: string) => {
+    if (guardOfflineMutation("Zakup yozuvini o'chirish")) return;
     const currentUsername = user?.username || 'adminc';
     const target = zakupIntakes.find((z) => z.id === id);
 
@@ -793,6 +804,7 @@ export default function App() {
       note?: string;
     }
   ) => {
+    if (guardOfflineMutation('Zakup yozuvini tahrirlash')) return;
     const currentUsername = user?.username || 'adminc';
     const res = storageService.updateZakupIntake(id, params, currentUsername);
     if (!res) return;
@@ -825,6 +837,7 @@ export default function App() {
     logIds: string[],
     archiveRecord: SystemLogPeriodArchive | SystemLogMonthlyArchiveRecord
   ) => {
+    if (guardOfflineMutation('Tizim loglarini arxivga o‘tkazish')) return;
     try {
       // 1. Delete from Firestore systemLogs collection
       await deleteSystemLogsFromFirestore(logIds);
@@ -1459,8 +1472,10 @@ export default function App() {
           if (queuedClients.length > 0) {
             await syncClientsBulkToFirestore(queuedClients);
           }
-          storageService.clearSyncQueue();
-          setPendingSyncCount(0);
+          if (!isOfflineNow()) {
+            storageService.clearSyncQueue();
+            setPendingSyncCount(0);
+          }
         }
         // Pull latest state directly from Firestore server
         await pullAllFromFirestoreServer(firestoreCallbacks);
@@ -1586,6 +1601,7 @@ export default function App() {
 
     // Finalize expired 12-hour profile deletions & heartbeat sync
     const profileExpiryTimer = setInterval(() => {
+      if (isOfflineNow()) return;
       const res = storageService.finalizeExpiredManagedProfiles();
       if (res.finalized.length > 0) {
         setManagedProfiles([...res.profiles]);
@@ -1721,6 +1737,7 @@ export default function App() {
   const handleSaveClient = (
     data: Omit<Client, 'id' | 'createdAt' | 'updatedAt' | 'syncStatus'>
   ) => {
+    if (guardOfflineMutation(editingClient ? 'Mijozni tahrirlash' : "Yangi mijoz qo'shish")) return;
     const currentUsername = user?.username || 'adminc';
     if (editingClient) {
       if (user?.role === 'agent' || currentUsername === 'agentp1' || currentUsername === 'agentc1') {
@@ -1768,6 +1785,7 @@ export default function App() {
 
   // Handle Bulk Import Clients from Excel (.xlsx) — Faqat Adminlar (adminc va adminc1) uchun
   const handleBulkImportClients = async (clientsData: ImportedClientPayload[]) => {
+    if (guardOfflineMutation('Mijozlarni Excel import qilish')) return;
     const currentUsername = user?.username || 'adminc';
     if (user?.role !== 'admin' && currentUsername !== 'adminc' && currentUsername !== 'adminc1') {
       showToast("Faqat adminlar Excel (.xlsx) fayldan mijozlarni yuklash huquqiga ega!");
@@ -1811,6 +1829,7 @@ export default function App() {
 
   // Handle Delete Client (Faqat admin vakolatiga ega foydalanuvchilar)
   const handleDeleteClient = async (clientId: string) => {
+    if (guardOfflineMutation("Mijozni o'chirish")) return;
     if (user?.role !== 'admin') {
       showToast("Faqat admin vakolatiga ega foydalanuvchi mijozni o'chirish huquqiga ega!");
       return;
@@ -1900,6 +1919,7 @@ export default function App() {
       usdAmount?: number;
     }
   ) => {
+    if (guardOfflineMutation("To'lov / qarzni saqlash")) return;
     const currentUsername = user?.username || 'adminc';
     const updated = storageService.updateDebtOrAdvance(
       clientId,
@@ -1928,6 +1948,7 @@ export default function App() {
 
   // Handle Create Daily Plan (Agent selects clients with notes and optional custom date - works offline & online)
   const handleConfirmPlan = (selections: PlanSelectionItem[], planDate?: string) => {
+    if (guardOfflineMutation('Kunlik reja tuzish')) return;
     const currentUsername = user?.username || 'agentp1';
     const deviceMeta = getClientDeviceMetaSync();
     const newItems = storageService.createDailyPlan(currentUsername, selections, planDate, deviceMeta);
@@ -1957,6 +1978,7 @@ export default function App() {
 
   // Handle Update Plan Note
   const handleUpdatePlanNote = (planItemId: string, note: string) => {
+    if (guardOfflineMutation('Reja izohini tahrirlash')) return;
     const currentUsername = user?.username || 'adminc';
     const deviceMeta = getClientDeviceMetaSync();
     const prevPlan =
@@ -2016,6 +2038,7 @@ export default function App() {
   // Handle Save Reminder from ExecutePlanModal
   const handleSaveReminder = useCallback(
     (data: { clientId: string; planId?: string; reminderDate: string; note: string }) => {
+      if (guardOfflineMutation("Eslatma qo'shish")) return;
       const currentUsername = user?.username || 'agentp1';
       const res = storageService.addReminder({
         clientId: data.clientId,
@@ -2045,6 +2068,7 @@ export default function App() {
   // Handle Toggle Reminder Status (Kutilmoqda <-> Bajarildi)
   const handleToggleReminderStatus = useCallback(
     (reminderId: string, clientId: string) => {
+      if (guardOfflineMutation("Eslatma holatini o'zgartirish")) return;
       const currentUsername = user?.username || 'agentp1';
       const updatedClient = storageService.toggleReminderStatus(
         reminderId,
@@ -2080,6 +2104,7 @@ export default function App() {
 
   // Handle Delete Reminder
   const handleDeleteReminder = useCallback((reminderId: string, clientId: string) => {
+    if (guardOfflineMutation("Eslatmani o'chirish")) return;
     const updatedClient = storageService.deleteReminder(reminderId, clientId);
     if (updatedClient) {
       setClients([...storageService.getClients()]);
@@ -2102,6 +2127,7 @@ export default function App() {
         setExecutingPlanItem(openPlan);
         return;
       }
+      if (guardOfflineMutation('Eslatmadan kunlik reja yaratish')) return;
       const currentUsername = user?.username || 'agentp1';
       const created = storageService.createDailyPlan(currentUsername, [
         {
@@ -2149,6 +2175,7 @@ export default function App() {
     closeAfterSave?: boolean,
     closeDate?: string
   ) => {
+    if (guardOfflineMutation('Hisobot topshirish')) return;
     const currentUsername = user?.username || 'agentp1';
     const deviceMeta = getClientDeviceMetaSync();
     const targetPlan =
@@ -2279,6 +2306,7 @@ export default function App() {
     closeAfterSave?: boolean,
     closeDate?: string
   ) => {
+    if (guardOfflineMutation('Sotilgan mahsulotlarni tahrirlash')) return;
     const currentUsername = user?.username || 'agentp1';
     const deviceMeta = getClientDeviceMetaSync();
     const prevPlanForProd =
@@ -2414,6 +2442,7 @@ export default function App() {
     closeAfterSave?: boolean,
     closeDate?: string
   ) => {
+    if (guardOfflineMutation("Moliyaviy amaliyotni tahrirlash")) return;
     const currentUsername = user?.username || 'agentp1';
     const deviceMeta = getClientDeviceMetaSync();
     const prevPlanForFin =
@@ -2513,6 +2542,7 @@ export default function App() {
 
   // Trigger Cloud Sync
   const handleTriggerSync = async () => {
+    if (guardOfflineMutation('Bulut sinxronizatsiyasi')) return;
     setIsSyncing(true);
     const res = await storageService.syncWithCloud();
     storageService.invalidateAllCaches();
@@ -2534,6 +2564,7 @@ export default function App() {
     closedWithoutActionOverride?: boolean,
     closeDate?: string
   ) => {
+    if (guardOfflineMutation('Rejani yopish')) return;
     const currentUsername = user?.username || 'agentp1';
     const deviceMeta = getClientDeviceMetaSync();
     const prevPlanForClose =
@@ -2612,6 +2643,7 @@ export default function App() {
 
   // Reopen closed plan item(s) with mandatory reason (reason visible only to Admin)
   const handleReopenPlanItems = async (planItemIds: string[], reopenReason: string) => {
+    if (guardOfflineMutation('Rejani qayta ochish')) return;
     const currentUsername = user?.username || 'agentc1';
     const deviceMeta = getClientDeviceMetaSync();
     const reopenedItems = storageService.reopenDailyPlanItems(
@@ -2672,6 +2704,7 @@ export default function App() {
 
   // Handle Remove Daily Plan Items (Single or Bulk) with mandatory reason
   const handleRemoveDailyPlanItems = (planItemIds: string[], reason: string) => {
+    if (guardOfflineMutation("Rejadan olib tashlash")) return;
     const currentUsername = user?.username || 'agentp1';
     const result = storageService.removeDailyPlanItems(planItemIds, currentUsername, reason);
     if (result.success && result.removedPlans.length > 0) {
@@ -2746,6 +2779,7 @@ export default function App() {
     toastText: string
   ) => {
     if (user?.username !== 'adminc1') return;
+    if (guardOfflineMutation('Profil sozlamalarini saqlash')) return;
     const saved = storageService.saveManagedProfiles(nextProfiles);
     setManagedProfiles([...saved]);
     addSystemLog({
@@ -2762,6 +2796,7 @@ export default function App() {
   };
 
   const handleFinalizeExpiredProfilesNow = () => {
+    if (isOfflineNow()) return;
     const res = storageService.finalizeExpiredManagedProfiles();
     if (res.finalized.length > 0) {
       setManagedProfiles([...res.profiles]);
@@ -4811,7 +4846,7 @@ export default function App() {
             });
 
           // Agar ushbu sanada reja hali yo'q bo'lsa (masalan dastlabki kiritilgan mahsulot bo'lsa), shu sanaga reja yaratib beramiz
-          if (!resolvedPlan) {
+          if (!resolvedPlan && !isOfflineNow()) {
             const clientObj = storageService.getClientById(target.clientId);
             if (clientObj) {
               const createdItems = storageService.createDailyPlan(
@@ -4902,6 +4937,7 @@ export default function App() {
         onDeleteReminder={handleDeleteReminder}
         warehouseProducts={warehouseProducts}
         onSaveClientMonthlyDetails={(clientId, monthlyDetails) => {
+          if (guardOfflineMutation("Mijoz oylik ma'lumotlarini saqlash")) return;
           const updated = storageService.updateClient(clientId, { monthlyDetails });
           setClients(storageService.getClients());
           if (updated) {
@@ -5161,6 +5197,7 @@ export default function App() {
           deviceSessions={deviceSessions}
           systemLogs={systemLogs}
           onRefreshDevices={async () => {
+            if (guardOfflineMutation("Qurilmalar ro'yxatini yangilash")) return;
             await touchDeviceHeartbeatSession(user, true).catch(() => {});
             await forceCloudSyncNow({
               onDeviceSessionsChange: (remoteSessions) => {
@@ -5175,11 +5212,13 @@ export default function App() {
             setDeviceSessions([...storageService.getDeviceSessions()]);
           }}
           onTerminateSession={async (sessionId) => {
+            if (guardOfflineMutation('Qurilma seansini tugatish')) return;
             const updated = await revokeRemoteDeviceSession(sessionId, user.username);
             setDeviceSessions([...updated]);
             showToast('Qurilma seansi tugatildi.');
           }}
           onTerminateOtherSessions={async (sessionIds) => {
+            if (guardOfflineMutation('Boshqa qurilma seanslarini tugatish')) return;
             if (!sessionIds.length) return;
             const idSet = new Set(sessionIds);
             const nowIso = new Date().toISOString();

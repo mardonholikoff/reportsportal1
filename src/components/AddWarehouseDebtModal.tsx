@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Client, WarehouseProduct } from '../types';
 import { formatMoney } from '../utils/format';
+import { guardOfflineMutation } from '../utils/offlineGuard';
 import { sanitizeNonNegativeNumber, sanitizeTextSafe } from '../utils/inputSanitizers';
 import { UsdConverterPanel } from './UsdConverterPanel';
 import { X, Warehouse, CheckCircle2, UserCheck } from 'lucide-react';
@@ -61,6 +62,7 @@ export const AddWarehouseDebtModal: React.FC<Props> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardOfflineMutation("Ombor qarzdorligi qo'shish")) return;
     if (!selectedClientId) return;
     if (numAmount <= 0) return;
 

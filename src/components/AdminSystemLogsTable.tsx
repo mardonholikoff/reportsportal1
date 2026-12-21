@@ -33,6 +33,7 @@ import { requestExportVariant } from '../utils/exportVariantPrompt';
 import { getPeriodArchives } from '../services/firebase';
 import { formatDate, getAgentDisplayName } from '../utils/format';
 import { StickyTableWrapper } from './StickyTableWrapper';
+import { guardOfflineMutation, isOfflineNow } from '../utils/offlineGuard';
 
 interface Props {
   logs: SystemLog[];
@@ -242,6 +243,7 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
   // =========================================================================
   useEffect(() => {
     if (autoPurgeExecutedRef.current || !onPurgeLogs) return;
+    if (isOfflineNow()) return;
 
     const completed = periodGroups.filter((g) => g.isCompleted && g.count > 0);
     if (completed.length === 0) return;
@@ -250,6 +252,7 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
 
     // Process all completed 15-day periods (never purging logs newer than 5 days)
     const runAutoArchive = async () => {
+      if (isOfflineNow()) return;
       const minRetain5DaysCutoff = Date.now() - 5 * 24 * 60 * 60 * 1000;
       for (const group of completed) {
         const purgeableLogs = group.logs.filter((l) => {
@@ -414,8 +417,10 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
 
   // Manual transition of a period to Excel & purge from DB
   const handleExecuteManualTransition = async (group: PeriodGroup) => {
+    if (guardOfflineMutation('Tizim loglarini arxivga o‘tkazish')) return;
     const variant = await requestExportVariant({ actionLabel: 'Tizim loglarini arxivga o‘tkazish (Excel)' });
     if (!variant) return;
+    if (guardOfflineMutation('Tizim loglarini arxivga o‘tkazish')) return;
     setIsProcessing(true);
     try {
       const fileName = `Tizim_Audit_15kunlik_${group.periodKey}_Arxiv.xlsx`;

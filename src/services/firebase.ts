@@ -49,6 +49,7 @@ import {
   isClosedPlanExpired7Days,
   isLegacyWipedRecord,
 } from './storage';
+import { isOfflineNow } from '../utils/offlineGuard';
 
 // Initialize Firebase App singleton
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -354,6 +355,7 @@ export function getLocalSystemLogs(): SystemLog[] {
 }
 
 export function saveLocalSystemLogs(logs: SystemLog[]): void {
+  if (isOfflineNow()) return;
   try {
     const sliced = logs.slice(0, 2500);
     localSystemLogsCache = sliced;
@@ -374,6 +376,7 @@ export function saveLocalSystemLogs(logs: SystemLog[]): void {
 }
 
 export function deleteLocalSystemLogs(logIds: string[]): void {
+  if (isOfflineNow()) return;
   try {
     const current = getLocalSystemLogs();
     const idSet = new Set(logIds);
@@ -536,7 +539,7 @@ export function isFirestoreQuotaLimited(): boolean {
 }
 
 export async function pushToServerRelay(payload: Record<string, any>): Promise<any | null> {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || isOfflineNow()) return null;
   try {
     const res = await fetchWithTimeout(
       '/api/sync-state',
@@ -601,6 +604,7 @@ async function patchFirestoreDocJson(
   monthKey = '__sync_snapshot__',
   skipIfSameJson = false
 ): Promise<'ok' | 'quota' | 'error'> {
+  if (isOfflineNow()) return 'error';
   if (skipIfSameJson && lastKnownDocJsonById.get(docId) === jsonStr) {
     return 'ok';
   }
@@ -667,6 +671,7 @@ async function patchDocsWithConcurrency(
 }
 
 async function deleteFirestoreDoc(docId: string): Promise<void> {
+  if (isOfflineNow()) return;
   if (Date.now() < firestoreCooldownUntil) return;
   try {
     const url = `${FIRESTORE_REST_BASE}/monthlyPlans/${docId}?key=${firebaseConfig.apiKey}`;
@@ -2017,10 +2022,17 @@ function buildLocalCloudStatePayload(): CloudStatePayload {
 let pushDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function scheduleCloudStatePush(delayMs = 150): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || isOfflineNow()) {
+    if (pushDebounceTimer) {
+      clearTimeout(pushDebounceTimer);
+      pushDebounceTimer = null;
+    }
+    return;
+  }
   if (pushDebounceTimer) clearTimeout(pushDebounceTimer);
   pushDebounceTimer = setTimeout(() => {
     pushDebounceTimer = null;
+    if (isOfflineNow()) return;
     const payload = buildLocalCloudStatePayload();
     pushToServerRelay(payload);
     // Never push an un-hydrated device snapshot over cloud state before initial merge finishes
@@ -2038,6 +2050,7 @@ export function scheduleCloudStatePush(delayMs = 150): void {
 }
 
 export async function deleteSystemLogsFromFirestore(logIds: string[]): Promise<void> {
+  if (isOfflineNow()) return;
   pushToServerRelay({ deletedLogIds: logIds });
   scheduleCloudStatePush(100);
   if (isFirestoreSdkQuotaExhausted) return;
@@ -2069,6 +2082,7 @@ export function getPeriodArchives(): import('../types').SystemLogPeriodArchive[]
 }
 
 export function savePeriodArchive(archive: import('../types').SystemLogPeriodArchive): void {
+  if (isOfflineNow()) return;
   try {
     const current = getPeriodArchives();
     const existingIdx = current.findIndex((a) => a.periodKey === archive.periodKey);
@@ -2084,6 +2098,7 @@ export function savePeriodArchive(archive: import('../types').SystemLogPeriodArc
 }
 
 export function deletePeriodArchive(id: string): void {
+  if (isOfflineNow()) return;
   try {
     const current = getPeriodArchives();
     const updated = current.filter((a) => a.id !== id);
@@ -2104,6 +2119,7 @@ export function getArchiveRecords(): import('../types').SystemLogMonthlyArchiveR
 }
 
 export function saveArchiveRecord(record: import('../types').SystemLogMonthlyArchiveRecord): void {
+  if (isOfflineNow()) return;
   try {
     const current = getArchiveRecords();
     current.unshift(record);
@@ -2121,6 +2137,23 @@ export async function addSystemLog(entry: {
   details: string;
   metadata?: Record<string, any>;
 }): Promise<SystemLog> {
+  if (isOfflineNow()) {
+    const now = new Date().toISOString();
+    return {
+      id: 'offline_noop',
+      timestamp: now,
+      userId: entry.userId,
+      userRole: entry.userRole,
+      actionType: entry.actionType,
+      actionTitle: entry.actionTitle,
+      details: entry.details,
+      ipAddress: getCachedClientIpAddress(),
+      macAddress: '',
+      deviceInfo: '',
+      metadata: entry.metadata || {},
+      createdAt: now,
+    };
+  }
   const ip = await getClientIpAddress();
   const { macAddress, deviceInfo } = getClientDeviceMacAndInfo();
   const now = new Date();
@@ -2157,12 +2190,13 @@ export async function addSystemLog(entry: {
 
 // Sync Clients (Single & Batched Bulk)
 export async function syncClientToFirestore(client: Client): Promise<void> {
+  if (isOfflineNow()) return;
   await pushToServerRelay({ clients: [client] });
   scheduleCloudStatePush(100);
 }
 
 export async function syncClientsBulkToFirestore(clients: Client[]): Promise<void> {
-  if (!clients || clients.length === 0) return;
+  if (isOfflineNow() || !clients || clients.length === 0) return;
   await pushToServerRelay({ clients });
   const payload = buildLocalCloudStatePayload();
   await writeFirestoreCloudSnapshot(payload);
@@ -2172,6 +2206,7 @@ export async function deleteClientFromFirestore(
   clientId: string,
   knownPlanIds: string[] = []
 ): Promise<boolean> {
+  if (isOfflineNow()) return false;
   markClientAsDeleted(clientId);
   knownPlanIds.forEach((pid) => markPlanAsDeleted(pid));
   pushToServerRelay({
@@ -2331,19 +2366,21 @@ function shouldIncomingPlanReplace(existing: any, incoming: any): boolean {
 
 // Sync Daily Plans (Single & Batched Bulk)
 export async function syncPlanToFirestore(plan: DailyPlanItem): Promise<void> {
+  if (isOfflineNow()) return;
   const payload = preparePlanPayloadForFirestore(plan);
   pushToServerRelay({ dailyPlans: [payload] });
   scheduleCloudStatePush(100);
 }
 
 export async function syncPlansBulkToFirestore(plans: DailyPlanItem[]): Promise<void> {
-  if (!plans || plans.length === 0) return;
+  if (isOfflineNow() || !plans || plans.length === 0) return;
   const prepared = plans.map((p) => preparePlanPayloadForFirestore(p));
   pushToServerRelay({ dailyPlans: prepared });
   scheduleCloudStatePush(100);
 }
 
 export async function deletePlanFromFirestore(planId: string): Promise<void> {
+  if (isOfflineNow()) return;
   markPlanAsDeleted(planId);
   pushToServerRelay({ deletedPlanIds: [planId] });
   scheduleCloudStatePush(50);
@@ -2351,6 +2388,7 @@ export async function deletePlanFromFirestore(planId: string): Promise<void> {
 
 // Sync Warehouse Products
 export async function syncWarehouseProductToFirestore(product: WarehouseProduct): Promise<void> {
+  if (isOfflineNow()) return;
   await pushToServerRelay({ warehouseProducts: [product] });
   scheduleCloudStatePush(100);
 }
@@ -2358,13 +2396,14 @@ export async function syncWarehouseProductToFirestore(product: WarehouseProduct)
 export async function syncWarehouseProductsBulkToFirestore(
   products: WarehouseProduct[]
 ): Promise<void> {
-  if (!products || products.length === 0) return;
+  if (isOfflineNow() || !products || products.length === 0) return;
   await pushToServerRelay({ warehouseProducts: products });
   const payload = buildLocalCloudStatePayload();
   await writeFirestoreCloudSnapshot(payload);
 }
 
 export async function deleteWarehouseProductFromFirestore(productId: string): Promise<void> {
+  if (isOfflineNow()) return;
   markWarehouseProductAsDeleted(productId);
   pushToServerRelay({ deletedWarehouseIds: [productId] });
   scheduleCloudStatePush(50);
@@ -2372,6 +2411,7 @@ export async function deleteWarehouseProductFromFirestore(productId: string): Pr
 
 // Sync Separate Zakup Intakes (Alohida Zakup bazasi)
 export async function syncZakupIntakeToFirestore(intake: WarehouseZakupIntake): Promise<void> {
+  if (isOfflineNow()) return;
   const cleanIntake = cleanFirestoreData(intake);
   await pushToServerRelay({ zakupIntakes: [cleanIntake] });
   const deletedZakupIds = Array.from(getDeletedZakupIds());
@@ -2390,7 +2430,7 @@ export async function syncZakupIntakeToFirestore(intake: WarehouseZakupIntake): 
 }
 
 export async function deleteZakupIntakeFromFirestore(zakupId: string): Promise<void> {
-  if (!zakupId) return;
+  if (isOfflineNow() || !zakupId) return;
   markZakupIntakeAsDeleted(zakupId);
   await pushToServerRelay({ deletedZakupIds: [zakupId] });
   const deletedZakupIds = Array.from(getDeletedZakupIds());
@@ -2466,7 +2506,7 @@ async function syncMonthlyPlansIndexDoc(extraPlanId?: string, extraDeletedId?: s
 }
 
 export async function syncMonthlyPlanToFirestore(plan: MonthlyPlan): Promise<void> {
-  if (!plan || !plan.id) return;
+  if (isOfflineNow() || !plan || !plan.id) return;
   const cleanPlan = cleanFirestoreData(plan);
   const planSig = computeMonthlyPlansSliceSig([cleanPlan]);
   const prevPush = recentMonthlyPlanPushCache.get(plan.id);
@@ -2491,7 +2531,7 @@ export async function syncMonthlyPlanToFirestore(plan: MonthlyPlan): Promise<voi
 }
 
 export async function deleteMonthlyPlanFromFirestore(planId: string): Promise<void> {
-  if (!planId) return;
+  if (isOfflineNow() || !planId) return;
   markPlanAsDeleted(planId);
   recentMonthlyPlanPushCache.delete(planId);
   await Promise.allSettled([
@@ -2508,6 +2548,7 @@ export async function deleteMonthlyPlanFromFirestore(planId: string): Promise<vo
 export async function syncAgentMonthlyPlanPermissionToFirestore(
   permission: AgentMonthlyPlanPermission
 ): Promise<void> {
+  if (isOfflineNow()) return;
   const cleanPerm = cleanFirestoreData(permission);
   pushToServerRelay({ agentMonthlyPlanPermission: cleanPerm });
   patchFirestoreDocJson(AGENT_MONTHLY_PLAN_PERM_DOC_ID, JSON.stringify(cleanPerm));
@@ -2519,6 +2560,7 @@ export async function syncAgentMonthlyPlanPermissionToFirestore(
 export async function syncManagedProfilesToFirestore(
   profiles: ManagedUserProfile[]
 ): Promise<void> {
+  if (isOfflineNow()) return;
   const cleanProfiles = cleanFirestoreData(finalizeExpiredProfileDeletions(profiles).profiles);
   const updatedAt = new Date().toISOString();
   lastReadManagedProfilesUpdatedAt = updatedAt;
@@ -2534,6 +2576,7 @@ export async function syncManagedProfilesToFirestore(
 export async function syncDeviceSessionsToFirestore(
   sessions: UserDeviceSession[]
 ): Promise<void> {
+  if (isOfflineNow()) return;
   const cleanSessions = cleanFirestoreData(mergeDeviceSessionsLists([sessions]));
   const updatedAt = new Date().toISOString();
   lastReadDeviceSessionsUpdatedAt = updatedAt;
@@ -2555,11 +2598,26 @@ let lastDeviceHeartbeatSentAt = 0;
 export async function recordDeviceLoginSession(
   user: AuthUser
 ): Promise<UserDeviceSession> {
+  const nowIso = user.sessionStartedAt || new Date().toISOString();
+  const cleanUsername = normalizeDeviceSessionUsername(user.username);
+  if (isOfflineNow()) {
+    const { macAddress, deviceInfo } = getClientDeviceMacAndInfo();
+    return {
+      id: buildDeviceSessionId(cleanUsername, macAddress),
+      username: cleanUsername,
+      userName: user.name || cleanUsername,
+      userRole: user.role,
+      deviceInfo,
+      ipAddress: getCachedClientIpAddress(),
+      macAddress,
+      loginAt: nowIso,
+      lastActiveAt: nowIso,
+      isLoggedIn: true,
+    };
+  }
   const ipAddress = await getClientIpAddress();
   const { macAddress, deviceInfo } = getClientDeviceMacAndInfo();
-  const cleanUsername = normalizeDeviceSessionUsername(user.username);
   const sessionId = buildDeviceSessionId(cleanUsername, macAddress);
-  const nowIso = user.sessionStartedAt || new Date().toISOString();
 
   const session: UserDeviceSession = {
     id: sessionId,
@@ -2584,7 +2642,7 @@ export async function touchDeviceHeartbeatSession(
   user: AuthUser,
   force = false
 ): Promise<UserDeviceSession | null> {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || isOfflineNow()) return null;
   const nowMs = Date.now();
   if (!force && nowMs - lastDeviceHeartbeatSentAt < 45_000) {
     return null;
@@ -2630,6 +2688,7 @@ export async function touchDeviceHeartbeatSession(
 }
 
 export async function recordDeviceLogoutSession(username: string): Promise<void> {
+  if (isOfflineNow()) return;
   const ipAddress = await getClientIpAddress().catch(() => getCachedClientIpAddress());
   const { macAddress, deviceInfo } = getClientDeviceMacAndInfo();
   const cleanUsername = normalizeDeviceSessionUsername(username);
@@ -2661,6 +2720,7 @@ export async function revokeRemoteDeviceSession(
   revokedBy: string
 ): Promise<UserDeviceSession[]> {
   const current = storageService.getDeviceSessions();
+  if (isOfflineNow()) return current;
   const target = current.find((s) => s.id === sessionId);
   if (!target) return current;
   const nowIso = new Date().toISOString();
@@ -2950,7 +3010,7 @@ function applyIncomingStateToCallbacks(
 }
 
 function recordSuccessfulSyncTimestamp() {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || isOfflineNow()) return;
   try {
     const nowIso = new Date().toISOString();
     localStorage.setItem('savdo_last_synced_at', nowIso);

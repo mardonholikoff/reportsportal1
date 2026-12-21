@@ -5,6 +5,7 @@ import { WarehouseProduct } from '../types';
 import { storageService } from '../services/storage';
 import { addSystemLog, syncWarehouseProductsBulkToFirestore } from '../services/firebase';
 import { matchesWarehouseProductSearch } from '../utils/searchMatch';
+import { guardOfflineMutation } from '../utils/offlineGuard';
 
 interface Props {
   isOpen: boolean;
@@ -63,6 +64,7 @@ export const WarehouseSecondaryNamesModal: React.FC<Props> = ({
 
   const handleSave = async () => {
     if (isSaving) return;
+    if (guardOfflineMutation('Ikkilamchi nomlarni saqlash')) return;
     setIsSaving(true);
     setSaveMessage(null);
     try {

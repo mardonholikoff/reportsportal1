@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { guardOfflineMutation } from '../utils/offlineGuard';
 import {
   UserPlus,
   Pencil,
@@ -158,6 +159,7 @@ export const AdminProfilesSection: React.FC<Props> = ({
 
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardOfflineMutation('Profil sozlamalarini saqlash')) return;
     setFormError(null);
 
     const trimmedName = formName.trim();
@@ -313,6 +315,7 @@ export const AdminProfilesSection: React.FC<Props> = ({
 
   const handleConfirmScheduleDelete = () => {
     if (!deleteConfirmTarget) return;
+    if (guardOfflineMutation("Profilni o'chirish")) return;
     const target = deleteConfirmTarget;
     if (target.isProtected || target.username === 'adminc1') {
       setDeleteConfirmTarget(null);

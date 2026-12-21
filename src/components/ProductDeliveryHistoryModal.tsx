@@ -48,6 +48,7 @@ import {
 } from '../utils/warehouseChronology';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { useAuth } from '../hooks/useAuth';
+import { guardOfflineMutation } from '../utils/offlineGuard';
 
 export interface ProductDeliveryRecord {
   id: string;
@@ -463,6 +464,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
 
   const handleSaveEditedRestock = () => {
     if (!isAdmin || !activeProduct || !chronology || !editingRestockLog) return;
+    if (guardOfflineMutation('Kirim yozuvini tahrirlash')) return;
     if (!hasValidEditRestockQty) {
       setEditRestockError("Miqdorni 0 yoki undan katta son qilib kiriting.");
       return;
@@ -618,6 +620,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
 
   const handleSaveRestock = () => {
     if (!isAdmin || !activeProduct || !chronology) return;
+    if (guardOfflineMutation(restockMode === 'zakup' ? 'Zakup kirim qo‘shish' : 'Omborga kirim qo‘shish')) return;
     const effRestockDate = restockDate || todayYmd;
     if (effRestockDate > todayYmd) {
       setRestockErrorMsg(`Kelajakdagi sanaga (${effRestockDate}) kirim qo'shib bo'lmaydi.`);
@@ -805,6 +808,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
 
   const handleSaveInitialStockChange = () => {
     if (!isAdmin || !activeProduct || !chronology) return;
+    if (guardOfflineMutation('Bosh qoldiqni tahrirlash')) return;
     if (previewNewInitialPieces + totalRestockedPieces - netSoldUpToTodayPieces < -0.01) {
       setEditInitError(
         `Bosh qoldiq (${previewNewInitialPieces} dona) + yangi kelganlar (${totalRestockedPieces} dona) amaldagi sof sotuvdan (${netSoldUpToTodayPieces} dona) kam bo'lishi mumkin emas!`

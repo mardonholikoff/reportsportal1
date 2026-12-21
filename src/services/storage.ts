@@ -59,6 +59,7 @@ import {
   sanitizeDailyPlanRecord,
   sanitizeMonthlyPlanRecord,
 } from '../utils/inputSanitizers';
+import { guardOfflineMutation, isOfflineNow } from '../utils/offlineGuard';
 export { getPlanDateKey, getClosedDateKey };
 
 const STORAGE_EN_US_MAX2_FMT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
@@ -250,7 +251,7 @@ export function getDeletedClientIds(): Set<string> {
 }
 
 export function markClientAsDeleted(clientId: string): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || isOfflineNow()) return;
   try {
     const ids = getDeletedClientIds();
     if (ids.has(clientId)) return;
@@ -275,7 +276,7 @@ export function getDeletedWarehouseIds(): Set<string> {
 }
 
 export function markWarehouseProductAsDeleted(productId: string): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || isOfflineNow()) return;
   try {
     const ids = getDeletedWarehouseIds();
     if (ids.has(productId)) return;
@@ -303,7 +304,7 @@ export function getDeletedZakupIds(): Set<string> {
 }
 
 export function markZakupIntakeAsDeleted(zakupId: string): void {
-  if (typeof window === 'undefined' || !zakupId) return;
+  if (typeof window === 'undefined' || !zakupId || isOfflineNow()) return;
   try {
     const ids = getDeletedZakupIds();
     if (ids.has(zakupId)) return;
@@ -328,7 +329,7 @@ export function getDeletedPlanIds(): Set<string> {
 }
 
 export function markPlanAsDeleted(planId: string): void {
-  if (typeof window === 'undefined' || !planId) return;
+  if (typeof window === 'undefined' || !planId || isOfflineNow()) return;
   try {
     const ids = getDeletedPlanIds();
     if (ids.has(planId)) return;
@@ -340,7 +341,7 @@ export function markPlanAsDeleted(planId: string): void {
 }
 
 export function unmarkPlanAsDeleted(planId: string): void {
-  if (typeof window === 'undefined' || !planId) return;
+  if (typeof window === 'undefined' || !planId || isOfflineNow()) return;
   try {
     const ids = getDeletedPlanIds();
     if (!ids.has(planId)) return;
@@ -370,7 +371,7 @@ class StorageService {
   private notifyPending: boolean = false;
 
   private safeSetLocalStorageItem(key: string, serialized: string): boolean {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined' || isOfflineNow()) return false;
     try {
       localStorage.setItem(key, serialized);
       return true;
@@ -403,7 +404,7 @@ class StorageService {
   constructor() {
     if (typeof window !== 'undefined') {
       const FULL_DB_RESET_FLAG = 'savdo_full_db_reset_v20261114_clean_v2';
-      if (!localStorage.getItem(FULL_DB_RESET_FLAG)) {
+      if (!isOfflineNow() && !localStorage.getItem(FULL_DB_RESET_FLAG)) {
         localStorage.setItem(FULL_DB_RESET_FLAG, 'true');
         localStorage.removeItem(SYNC_QUEUE_KEY);
         localStorage.setItem(STORAGE_KEY, '[]');
@@ -421,8 +422,10 @@ class StorageService {
       }
       const isInit = localStorage.getItem(APP_INITIALIZED_KEY);
       if (!isInit) {
-        localStorage.setItem(APP_INITIALIZED_KEY, 'true');
-      } else {
+        if (!isOfflineNow()) {
+          localStorage.setItem(APP_INITIALIZED_KEY, 'true');
+        }
+      } else if (!isOfflineNow()) {
         // Upgrade existing records if createdBy or logs missing
         try {
           const existing = localStorage.getItem(STORAGE_KEY);
@@ -568,7 +571,7 @@ class StorageService {
   }
 
   public saveClients(clients: Client[]): void {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isOfflineNow()) return;
     const deletedIds = getDeletedClientIds();
     const clean = clients
       .filter((c) => c && c.id && !deletedIds.has(c.id) && !isLegacyWipedRecord(c.id))
@@ -608,7 +611,9 @@ class StorageService {
    * assigns the 55 specified K-codes to Mirsaid ('agentp1') and all remaining clients to Eldorbek ('agentc1').
    */
   public ensureDefaultClientAgentAssignments(): { clients: Client[]; changedClients: Client[] } {
-    if (typeof window === 'undefined') return { clients: [], changedClients: [] };
+    if (typeof window === 'undefined' || isOfflineNow()) {
+      return { clients: typeof window === 'undefined' ? [] : this.getClients(), changedClients: [] };
+    }
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return { clients: this.getClients(), changedClients: [] };
@@ -662,6 +667,10 @@ class StorageService {
     clientData: Omit<Client, 'id' | 'createdAt' | 'updatedAt' | 'syncStatus' | 'logs'>,
     author: string = 'adminc'
   ): Client {
+    if (guardOfflineMutation("Yangi mijoz qo'shish")) {
+      const nowStr = new Date().toISOString();
+      return { ...clientData, id: '', createdAt: nowStr, updatedAt: nowStr, syncStatus: 'pending', logs: [] };
+    }
     const clients = [...this.getClients()];
     const clientId = 'cli_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
     const nowStr = new Date().toISOString();
@@ -711,6 +720,7 @@ class StorageService {
     clientsData: Array<Omit<Client, 'id' | 'createdAt' | 'updatedAt' | 'syncStatus' | 'logs'>>,
     author: string = 'adminc'
   ): Client[] {
+    if (guardOfflineMutation('Mijozlarni import qilish')) return [];
     const existingClients = this.getClients();
     const nowStr = new Date().toISOString();
     const createdClients: Client[] = [];
@@ -778,6 +788,7 @@ class StorageService {
   }
 
   public updateClient(id: string, updates: Partial<Omit<Client, 'id'>>): Client | null {
+    if (guardOfflineMutation('Mijozni tahrirlash')) return null;
     const clients = [...this.getClients()];
     const index = clients.findIndex((c) => c.id === id);
     if (index === -1) return null;
@@ -957,6 +968,7 @@ class StorageService {
    * Returns the array of clients that were updated so the caller can sync them to server/cloud.
    */
   public reconcileClientsWithInitialDebt(): Client[] {
+    if (isOfflineNow()) return [];
     const clients = [...this.getClients()];
     if (clients.length === 0) return [];
 
@@ -1007,6 +1019,7 @@ class StorageService {
   }
 
   public addClientAuditLog(clientId: string, logItem: Omit<ClientAuditLog, 'id' | 'clientId' | 'timestamp'>): void {
+    if (isOfflineNow()) return;
     const clients = this.getClients();
     const client = clients.find((c) => c.id === clientId);
     if (!client) return;
@@ -1028,6 +1041,7 @@ class StorageService {
   }
 
   public deleteClient(id: string): boolean {
+    if (guardOfflineMutation("Mijozni o'chirish")) return false;
     // 1. Mark client ID as permanently deleted
     markClientAsDeleted(id);
     const deletedIds = getDeletedClientIds();
@@ -1130,6 +1144,7 @@ class StorageService {
       usdAmount?: number;
     }
   ): Client | null {
+    if (guardOfflineMutation("Qarz / avansni o'zgartirish")) return null;
     const client = this.getClients().find((c) => c.id === id);
     if (!client) return null;
 
@@ -1867,7 +1882,7 @@ class StorageService {
   }
 
   public saveDailyPlans(plans: DailyPlanItem[]): void {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isOfflineNow()) return;
     const deletedIds = getDeletedClientIds();
     const deletedPlanIds = getDeletedPlanIds();
     const activeWithin7Days = plans
@@ -1910,6 +1925,7 @@ class StorageService {
     customDate?: string, // YYYY-MM-DD yoki ISO string
     deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): DailyPlanItem[] {
+    if (guardOfflineMutation('Kunlik reja tuzish')) return [];
     const allClients = this.getClients();
     const existingPlans = this.getDailyPlans();
     const now = new Date();
@@ -2078,6 +2094,7 @@ class StorageService {
     author = 'adminc',
     deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): boolean {
+    if (guardOfflineMutation('Reja izohini tahrirlash')) return false;
     const plans = this.getDailyPlans();
     const index = plans.findIndex((p) => p.id === planItemId);
     if (index === -1) return false;
@@ -2270,6 +2287,9 @@ class StorageService {
     targetDate?: string,
     deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): { success: boolean; error?: string; client?: Client } {
+    if (guardOfflineMutation('Rejani bajarish')) {
+      return { success: false, error: "Oflayn rejim: hozir faqat ko'rish mumkin." };
+    }
     const plans = this.getDailyPlans();
     const planIndex = plans.findIndex((p) => p.id === planItemId);
     if (planIndex === -1) return { success: false, error: 'Reja topilmadi!' };
@@ -3147,6 +3167,9 @@ class StorageService {
     targetDate?: string,
     deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): { success: boolean; error?: string; plan?: DailyPlanItem; client?: Client } {
+    if (guardOfflineMutation('Sotilgan mahsulotlarni tahrirlash')) {
+      return { success: false, error: "Oflayn rejim: hozir faqat ko'rish mumkin." };
+    }
     const plans = this.getDailyPlans();
     const planIndex = plans.findIndex((p) => p.id === planItemId);
     if (planIndex === -1) return { success: false, error: 'Reja topilmadi!' };
@@ -3653,6 +3676,9 @@ class StorageService {
     targetDate?: string,
     deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): { success: boolean; error?: string; plan?: DailyPlanItem; client?: Client } {
+    if (guardOfflineMutation("To'lov amalini tahrirlash")) {
+      return { success: false, error: "Oflayn rejim: hozir faqat ko'rish mumkin." };
+    }
     const plans = this.getDailyPlans();
     const planIndex = plans.findIndex((p) => p.id === planItemId);
     if (planIndex === -1) return { success: false, error: 'Reja topilmadi!' };
@@ -3973,6 +3999,7 @@ class StorageService {
     customCloseDate?: string,
     deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): boolean {
+    if (guardOfflineMutation('Rejani yopish')) return false;
     const plans = this.getDailyPlans();
     const planIndex = plans.findIndex((p) => p.id === planItemId);
     if (planIndex === -1) return false;
@@ -4255,6 +4282,7 @@ class StorageService {
     reopenReason: string,
     deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
   ): DailyPlanItem[] {
+    if (guardOfflineMutation('Rejani qayta ochish')) return [];
     if (!Array.isArray(planItemIds) || planItemIds.length === 0) return [];
     const finalReason = reopenReason.trim();
     if (!finalReason) return [];
@@ -4434,6 +4462,9 @@ class StorageService {
     author: string,
     reason: string
   ): { success: boolean; removedPlans: DailyPlanItem[] } {
+    if (guardOfflineMutation("Rejadan o'chirish")) {
+      return { success: false, removedPlans: [] };
+    }
     if (!Array.isArray(planItemIds) || planItemIds.length === 0) {
       return { success: false, removedPlans: [] };
     }
@@ -4503,7 +4534,7 @@ class StorageService {
   }
 
   private addToSyncQueue(item: { action: string; client?: Client; clientId?: string }) {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isOfflineNow()) return;
     const queue = this.getSyncQueue();
     queue.push({
       ...item,
@@ -4513,7 +4544,7 @@ class StorageService {
   }
 
   public clearSyncQueue() {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isOfflineNow()) return;
     localStorage.removeItem(SYNC_QUEUE_KEY);
     localStorage.setItem(SYNC_TIMESTAMP_KEY, new Date().toISOString());
     const clients = this.getClients().map((c) => ({ ...c, syncStatus: 'synced' as const }));
@@ -4533,6 +4564,7 @@ class StorageService {
 
   public saveFirebaseConfig(config: { projectId: string; collectionName: string; autoSync: boolean }) {
     if (typeof window === 'undefined') return;
+    if (guardOfflineMutation('Firebase sozlamalarini saqlash')) return;
     localStorage.setItem(FIREBASE_CONFIG_KEY, JSON.stringify(config));
     this.notify();
   }
@@ -4626,6 +4658,9 @@ class StorageService {
   }
 
   public importFromJSON(jsonString: string): { success: boolean; count: number; error?: string } {
+    if (guardOfflineMutation('JSON zaxirani tiklash')) {
+      return { success: false, count: 0, error: "Oflayn rejim: hozir faqat ko'rish mumkin." };
+    }
     try {
       const parsed = JSON.parse(jsonString);
       if (!Array.isArray(parsed)) {
@@ -4723,7 +4758,9 @@ class StorageService {
         const initialFiltered = INITIAL_WAREHOUSE_PRODUCTS.filter(
           (p) => !deletedIds.has(p.id)
         ).map(ensureInitialMetadata);
-        localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(initialFiltered));
+        if (!isOfflineNow()) {
+          localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(initialFiltered));
+        }
         this.warehouseCache = initialFiltered;
         return initialFiltered;
       }
@@ -4732,7 +4769,7 @@ class StorageService {
       const cleanedBase = parsed
         .filter((p) => p && p.id && !deletedIds.has(p.id) && !isLegacyWipedRecord(p.id))
         .map(ensureInitialMetadata);
-      if (cleanedBase.length !== parsed.length || hadLegacyYukXati) {
+      if (!isOfflineNow() && (cleanedBase.length !== parsed.length || hadLegacyYukXati)) {
         localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(cleanedBase));
       }
       this.warehouseCache = cleanedBase;
@@ -4748,6 +4785,7 @@ class StorageService {
   }
 
   public saveWarehouseProducts(items: WarehouseProduct[]): void {
+    if (isOfflineNow()) return;
     try {
       const deletedIds = getDeletedWarehouseIds();
       const cleanItems = items
@@ -4764,6 +4802,9 @@ class StorageService {
   public addWarehouseProduct(
     productData: Omit<WarehouseProduct, 'id' | 'createdAt'>
   ): WarehouseProduct {
+    if (guardOfflineMutation("Omborga mahsulot qo'shish")) {
+      return { ...productData, id: '', createdAt: new Date().toISOString() };
+    }
     const products = [...this.getWarehouseProducts()];
     const nowIso = new Date().toISOString();
     const id = `wh_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
@@ -4808,6 +4849,7 @@ class StorageService {
   public addWarehouseProductsBulk(
     productsData: Array<Omit<WarehouseProduct, 'id' | 'createdAt'>>
   ): WarehouseProduct[] {
+    if (guardOfflineMutation('Ombor mahsulotlarini import qilish')) return [];
     if (!productsData || productsData.length === 0) return [];
     const existing = [...this.getWarehouseProducts()];
     const nowMs = Date.now();
@@ -4861,6 +4903,7 @@ class StorageService {
     productData: Omit<WarehouseProduct, 'id' | 'createdAt'>,
     author: string = 'adminc'
   ): WarehouseProduct | null {
+    if (guardOfflineMutation('Ombor mahsulotini tahrirlash')) return null;
     const products = [...this.getWarehouseProducts()];
     const index = products.findIndex((p) => p.id === id);
     if (index === -1) return null;
@@ -4964,6 +5007,7 @@ class StorageService {
   public updateWarehouseSecondaryNames(
     updates: Array<{ id: string; secondaryName: string }>
   ): WarehouseProduct[] {
+    if (guardOfflineMutation('Ikkilamchi nomlarni saqlash')) return [];
     if (!Array.isArray(updates) || updates.length === 0) return [];
     const products = [...this.getWarehouseProducts()];
     const updateMap = new Map<string, string>();
@@ -5007,6 +5051,7 @@ class StorageService {
     },
     author: string = 'adminc'
   ): WarehouseProduct | null {
+    if (guardOfflineMutation('Bosh qoldiqni tahrirlash')) return null;
     const products = [...this.getWarehouseProducts()];
     const index = products.findIndex((p) => p.id === id);
     if (index === -1) return null;
@@ -5144,6 +5189,7 @@ class StorageService {
     },
     author: string = 'adminc'
   ): WarehouseProduct | null {
+    if (guardOfflineMutation("Omborga kirim qo'shish")) return null;
     const products = [...this.getWarehouseProducts()];
     const index = products.findIndex((p) => p.id === id);
     if (index === -1) return null;
@@ -5273,6 +5319,7 @@ class StorageService {
     oldDate: string;
     newDate: string;
   } | null {
+    if (guardOfflineMutation('Kirim yozuvini tahrirlash')) return null;
     const products = [...this.getWarehouseProducts()];
     const index = products.findIndex((p) => p.id === id);
     if (index === -1) return null;
@@ -5421,6 +5468,7 @@ class StorageService {
   }
 
   public deleteWarehouseProduct(id: string): void {
+    if (guardOfflineMutation("Ombor mahsulotini o'chirish")) return;
     markWarehouseProductAsDeleted(id);
     try {
       const raw = localStorage.getItem(WAREHOUSE_KEY);
@@ -5490,6 +5538,7 @@ class StorageService {
   }
 
   public saveZakupIntakes(items: WarehouseZakupIntake[]): void {
+    if (isOfflineNow()) return;
     const deletedIds = getDeletedZakupIds();
     const cleaned = Array.isArray(items)
       ? items
@@ -5521,6 +5570,28 @@ class StorageService {
     author: string
   ): WarehouseZakupIntake {
     const nowIso = new Date().toISOString();
+    if (guardOfflineMutation("Zakup kirim qo'shish")) {
+      return {
+        id: '',
+        warehouseProductId: data.product.id,
+        brand: data.product.brand || 'Umumiy',
+        productName: data.product.name,
+        mark1: data.product.mark1 || '',
+        unitType: data.unitType,
+        unitLabel: data.product.pieceUnitName || 'dona',
+        pieceUnitName: data.product.pieceUnitName || 'dona',
+        piecesPerPackage: data.product.piecesPerPackage || 1,
+        quantity: 0,
+        totalPieces: 0,
+        currency: data.product.currency || 'USD',
+        purchasePrice: 0,
+        totalSum: 0,
+        intakeDate: data.intakeDate,
+        createdBy: author || 'adminc',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+    }
     const hasPkg = Boolean(
       data.product.packageUnitName &&
         data.product.packageUnitName.trim() &&
@@ -5588,6 +5659,7 @@ class StorageService {
     updatedZakup: WarehouseZakupIntake;
     updatedProduct: WarehouseProduct | null;
   } | null {
+    if (guardOfflineMutation('Zakup kirimini tahrirlash')) return null;
     if (!id) return null;
     const allZakup = [...this.getZakupIntakes()];
     const idx = allZakup.findIndex((z) => z.id === id);
@@ -5708,6 +5780,7 @@ class StorageService {
   }
 
   public deleteZakupIntake(id: string): void {
+    if (guardOfflineMutation("Zakup kirimini o'chirish")) return;
     if (!id) return;
     markZakupIntakeAsDeleted(id);
     try {
@@ -5727,6 +5800,7 @@ class StorageService {
     quantity: number,
     unit: string
   ): void {
+    if (guardOfflineMutation('Ombordan mahsulot chiqimi')) return;
     const warehouse = this.getWarehouseProducts();
     const found = warehouse.find((w) => w.id === warehouseId);
     if (!found) return;
@@ -5746,6 +5820,7 @@ class StorageService {
     unit: string,
     productName?: string
   ): void {
+    if (guardOfflineMutation('Omborga mahsulot qaytarish')) return;
     const warehouse = this.getWarehouseProducts();
     let found = warehouseId ? warehouse.find((w) => w.id === warehouseId) : undefined;
     if (!found && productName) {
@@ -5779,6 +5854,7 @@ class StorageService {
     },
     author: string
   ): void {
+    if (guardOfflineMutation('Omborga mahsulot qaytarish')) return;
     const warehouse = this.getWarehouseProducts();
 
     // Try finding warehouse product by warehouseId or strict product matcher
@@ -5991,6 +6067,7 @@ class StorageService {
   }
 
   public saveMonthlyPlans(plans: MonthlyPlan[]): void {
+    if (isOfflineNow()) return;
     const deletedIds = getDeletedPlanIds();
     const sanitized = Array.isArray(plans)
       ? plans
@@ -6006,6 +6083,7 @@ class StorageService {
   // Permanently delete a 1-month debt collection or product delivery plan.
   // Monthly plans are pure indicators — deleting one NEVER affects clients, debts, payments, or warehouse data.
   public deleteMonthlyPlan(planId: string): MonthlyPlan | null {
+    if (guardOfflineMutation("Oylik rejani o'chirish")) return null;
     if (!planId) return null;
     const current = this.getMonthlyPlans();
     const target = current.find((p) => p.id === planId) || null;
@@ -6038,6 +6116,7 @@ class StorageService {
   }
 
   public saveAgentMonthlyPlanPermission(permission: AgentMonthlyPlanPermission): void {
+    if (isOfflineNow()) return;
     try {
       const normalized: AgentMonthlyPlanPermission = {
         enabled: Boolean(permission?.enabled),
@@ -6076,7 +6155,7 @@ class StorageService {
       );
       const { profiles: finalizedList, finalized } = finalizeExpiredProfileDeletions(seeded);
       this.managedProfilesCache = finalizedList;
-      if (typeof window !== 'undefined' && (!raw || finalized.length > 0)) {
+      if (typeof window !== 'undefined' && !isOfflineNow() && (!raw || finalized.length > 0)) {
         try {
           localStorage.setItem(MANAGED_PROFILES_KEY, JSON.stringify(finalizedList));
         } catch {
@@ -6092,6 +6171,7 @@ class StorageService {
   }
 
   public saveManagedProfiles(profiles: ManagedUserProfile[]): ManagedUserProfile[] {
+    if (isOfflineNow()) return this.managedProfilesCache || this.getManagedProfiles();
     try {
       const normalized = Array.isArray(profiles)
         ? profiles
@@ -6128,6 +6208,9 @@ class StorageService {
     finalized: ManagedUserProfile[];
   } {
     const current = this.getManagedProfiles();
+    if (isOfflineNow()) {
+      return { profiles: current, finalized: [] };
+    }
     const res = finalizeExpiredProfileDeletions(current);
     if (res.finalized.length > 0) {
       this.saveManagedProfiles(res.profiles);
@@ -6157,6 +6240,7 @@ class StorageService {
   }
 
   public saveDeviceSessions(sessions: UserDeviceSession[]): UserDeviceSession[] {
+    if (isOfflineNow()) return this.deviceSessionsCache || this.getDeviceSessions();
     try {
       const merged = mergeDeviceSessionsLists([sessions]);
       this.deviceSessionsCache = merged;
@@ -6173,6 +6257,7 @@ class StorageService {
   }
 
   public upsertDeviceSession(session: UserDeviceSession): UserDeviceSession[] {
+    if (isOfflineNow()) return this.getDeviceSessions();
     const normalized = normalizeDeviceSessionRecord(session);
     if (!normalized) return this.getDeviceSessions();
     const current = this.getDeviceSessions();
@@ -6188,6 +6273,9 @@ class StorageService {
     planData: Omit<MonthlyPlan, 'id' | 'createdAt'>
   ): MonthlyPlan {
     const nowIso = new Date().toISOString();
+    if (guardOfflineMutation('Oylik reja tuzish')) {
+      return { ...planData, id: '', createdAt: nowIso };
+    }
     const plans = this.getMonthlyPlans();
     const updatedPlans = plans.map((p) => {
       if (p.status === 'active' && p.planType !== 'product_delivery') {
@@ -6260,6 +6348,7 @@ class StorageService {
       editReason: string;
     }
   ): MonthlyPlan | null {
+    if (guardOfflineMutation('Oylik rejani tahrirlash')) return null;
     const plans = [...this.getMonthlyPlans()];
     const idx = plans.findIndex((p) => p.id === planId);
     if (idx === -1) return null;
@@ -6358,6 +6447,22 @@ class StorageService {
     notes?: string;
   }): MonthlyPlan {
     const nowIso = new Date().toISOString();
+    if (guardOfflineMutation('Oylik mahsulot rejasini tuzish')) {
+      return {
+        id: '',
+        planType: 'product_delivery',
+        status: 'active',
+        agentUsername: planData.agentUsername,
+        targets: planData.targets,
+        decadeTargets: planData.decadeTargets || { decade1: 0, decade2: 0, decade3: 0 },
+        productClientPlans: planData.productClientPlans,
+        startDate: planData.startDate,
+        endDate: planData.endDate,
+        createdBy: planData.createdBy,
+        createdAt: nowIso,
+        notes: planData.notes,
+      };
+    }
     const plans = this.getMonthlyPlans();
     const updatedPlans = plans.map((p) => {
       if (p.status === 'active' && p.planType === 'product_delivery') {
@@ -6416,6 +6521,7 @@ class StorageService {
       editReason: string;
     }
   ): MonthlyPlan | null {
+    if (guardOfflineMutation('Oylik mahsulot rejasini tahrirlash')) return null;
     const plans = [...this.getMonthlyPlans()];
     const idx = plans.findIndex((p) => p.id === planId);
     if (idx === -1) return null;
@@ -7785,6 +7891,7 @@ class StorageService {
     note: string;
     createdBy: string;
   }): { reminder: ClientReminder; updatedClient: Client | null } | null {
+    if (guardOfflineMutation("Eslatma qo'shish")) return null;
     const client = this.getClientById(data.clientId);
     if (!client) return null;
 
@@ -7830,6 +7937,7 @@ class StorageService {
     clientId: string,
     author: string
   ): Client | null {
+    if (guardOfflineMutation("Eslatma holatini o'zgartirish")) return null;
     const client = this.getClientById(clientId);
     if (!client || !Array.isArray(client.reminders)) return null;
 
@@ -7876,6 +7984,7 @@ class StorageService {
   }
 
   public deleteReminder(reminderId: string, clientId: string): Client | null {
+    if (guardOfflineMutation("Eslatmani o'chirish")) return null;
     const client = this.getClientById(clientId);
     if (!client || !Array.isArray(client.reminders)) return null;
 

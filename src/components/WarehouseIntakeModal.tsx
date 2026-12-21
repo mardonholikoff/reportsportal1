@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { guardOfflineMutation } from '../utils/offlineGuard';
 import {
   X,
   PackagePlus,
@@ -399,6 +400,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
   // Submit Handler
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardOfflineMutation('Ombor mahsulotini saqlash')) return;
     setFormError(null);
 
     if (!brand.trim()) {

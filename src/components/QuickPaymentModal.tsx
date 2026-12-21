@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Client, FinancialMethodType } from '../types';
 import { formatMoney } from '../utils/format';
+import { guardOfflineMutation } from '../utils/offlineGuard';
 import { sanitizeDecimalInputStr, sanitizeNonNegativeNumber, sanitizeTextSafe } from '../utils/inputSanitizers';
 import { X, Calculator } from 'lucide-react';
 
@@ -88,6 +89,7 @@ export const QuickPaymentModal: React.FC<Props> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardOfflineMutation("To'lov / qarzni saqlash")) return;
     if (!Number.isFinite(numAmount) || numAmount <= 0) return;
 
     const effectiveUzs =

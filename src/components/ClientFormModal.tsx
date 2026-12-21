@@ -20,6 +20,7 @@ import {
   sanitizeTextSafe,
 } from '../utils/inputSanitizers';
 import { storageService } from '../services/storage';
+import { guardOfflineMutation } from '../utils/offlineGuard';
 import {
   convertQuantityToPieces,
   buildWarehouseChronologyMap,
@@ -832,6 +833,7 @@ export const ClientFormModal: React.FC<Props> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardOfflineMutation(editingClient ? 'Mijozni tahrirlash' : 'Yangi mijoz qo‘shish')) return;
     const resolvedName = name.trim() || contactName.trim() || clientCode.trim();
     if (!resolvedName) {
       setValidationError("Kamida Mijoz ismi/Tashkilot nomi, Ismi yoki Klient kodini kiriting!");

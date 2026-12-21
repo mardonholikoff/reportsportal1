@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { guardOfflineMutation } from '../utils/offlineGuard';
 import {
   DailyPlanItem,
   PlanActionType,
@@ -2578,6 +2579,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   const executeSaveReport = (closeAfterSave: boolean) => {
     if (!planItem) return;
+    if (guardOfflineMutation('Hisobot topshirish')) return;
     if (deliveryValidation.errors.length > 0) {
       setSubmitError(deliveryValidation.errors[0]);
       return;
@@ -2723,6 +2725,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   const handleSaveReminderOnly = () => {
     if (!planItem) return;
+    if (guardOfflineMutation("Eslatma qo'shish")) return;
     const effectiveRemNote = reminderNote.trim() || reportNote.trim();
     if (!reminderDate) {
       setReminderError('Eslatma uchun sanani tanlang!');

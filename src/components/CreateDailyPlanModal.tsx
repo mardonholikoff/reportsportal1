@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Client, DailyPlanItem, PlanActionType } from '../types';
 import { formatMoney, formatDateDMY } from '../utils/format';
+import { guardOfflineMutation } from '../utils/offlineGuard';
 import { parseLegacyAddress } from '../utils/location';
 import { sanitizeNonNegativeNumber, sanitizeTextSafe } from '../utils/inputSanitizers';
 import {
@@ -367,6 +368,7 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
   };
 
   const handleConfirm = () => {
+    if (guardOfflineMutation('Kunlik reja tuzish')) return;
     const entries = Object.entries(selectedClientsMap);
     if (entries.length === 0) return;
 
