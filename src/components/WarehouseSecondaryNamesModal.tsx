@@ -5,7 +5,8 @@ import { WarehouseProduct } from '../types';
 import { storageService } from '../services/storage';
 import { addSystemLog, syncWarehouseProductsBulkToFirestore } from '../services/firebase';
 import { matchesWarehouseProductSearch } from '../utils/searchMatch';
-import { guardOfflineMutation } from '../utils/offlineGuard';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 
 interface Props {
   isOpen: boolean;
@@ -20,6 +21,7 @@ export const WarehouseSecondaryNamesModal: React.FC<Props> = ({
   products,
   currentUsername,
 }) => {
+  const isOnline = useOnlineStatus();
   const [searchQuery, setSearchQuery] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState(false);
@@ -126,8 +128,9 @@ export const WarehouseSecondaryNamesModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={handleSave}
-              disabled={isSaving || dirtyCount === 0}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer shadow-xs"
+              disabled={!isOnline || isSaving || dirtyCount === 0}
+              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition cursor-pointer shadow-xs"
             >
               <Save className="w-3.5 h-3.5" />
               <span>
@@ -222,6 +225,8 @@ export const WarehouseSecondaryNamesModal: React.FC<Props> = ({
                           <input
                             type="text"
                             maxLength={250}
+                            disabled={!isOnline}
+                            title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                             value={currentVal}
                             onChange={(e) => {
                               const val = e.target.value;
@@ -232,7 +237,7 @@ export const WarehouseSecondaryNamesModal: React.FC<Props> = ({
                               }));
                             }}
                             placeholder="Ikkilamchi nomini kiriting..."
-                            className={`w-full px-3 py-2 rounded-lg border text-xs font-medium text-neutral-950 focus:outline-none focus:ring-2 ${
+                            className={`w-full px-3 py-2 rounded-lg border text-xs font-medium text-neutral-950 focus:outline-none focus:ring-2 disabled:bg-neutral-100 disabled:cursor-not-allowed ${
                               isModified
                                 ? 'border-amber-500 bg-white focus:ring-amber-500/30'
                                 : 'border-neutral-300 bg-white focus:border-neutral-900 focus:ring-neutral-900/15'
@@ -273,8 +278,9 @@ export const WarehouseSecondaryNamesModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={handleSave}
-              disabled={isSaving || dirtyCount === 0}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer shadow-xs"
+              disabled={!isOnline || isSaving || dirtyCount === 0}
+              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition cursor-pointer shadow-xs"
             >
               <Save className="w-3.5 h-3.5" />
               <span>

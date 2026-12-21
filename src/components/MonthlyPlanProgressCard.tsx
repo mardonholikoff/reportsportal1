@@ -5,6 +5,8 @@ import { formatMoney, formatDate, getAgentDisplayName } from '../utils/format';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { exportMonthlyDebtPlanToExcel } from '../utils/exportMonthlyPlanExcel';
 import { requestExportVariant } from '../utils/exportVariantPrompt';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 import {
   Target,
   Calendar,
@@ -49,6 +51,7 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
   dailyPlans,
   precomputedProgress,
 }) => {
+  const isOnline = useOnlineStatus();
   // 1 oylik qarz undirish rejasining foizi va tafsilotlari faqat ko'z ("Ochish") bosilsa ko'rinadi
   const [isDetailsOpen, setIsDetailsOpen] = useState<boolean>(false);
   const [isTableFullscreen, setIsTableFullscreen] = useState<boolean>(false);
@@ -213,8 +216,13 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
         {onOpenCreatePlan && (
           <button
             type="button"
-            onClick={onOpenCreatePlan}
-            className="flex items-center gap-2 bg-rose-700 hover:bg-rose-800 text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer min-h-[42px] shrink-0"
+            disabled={!isOnline}
+            title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : '1 oylik reja tuzish'}
+            onClick={() => {
+              if (guardOfflineMutation('1 oylik qarz rejasini tuzish')) return;
+              onOpenCreatePlan();
+            }}
+            className="flex items-center gap-2 bg-rose-700 hover:bg-rose-800 text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer min-h-[42px] shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
             <span>1 oylik reja tuzish</span>
@@ -333,8 +341,13 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
           {onOpenCreatePlan && (
             <button
               type="button"
-              onClick={onOpenCreatePlan}
-              className="flex items-center gap-1.5 bg-white text-rose-900 hover:bg-rose-50 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer min-h-[42px]"
+              disabled={!isOnline}
+              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Mavjud rejani tahrirlash'}
+              onClick={() => {
+                if (guardOfflineMutation('1 oylik qarz rejasini tahrirlash')) return;
+                onOpenCreatePlan();
+              }}
+              className="flex items-center gap-1.5 bg-white text-rose-900 hover:bg-rose-50 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer min-h-[42px] disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <Edit3 className="w-4 h-4 text-rose-700" />
               <span>Mavjud rejani tahrirlash</span>
@@ -344,9 +357,17 @@ export const MonthlyPlanProgressCard: React.FC<Props> = ({
           {userRole === 'admin' && onDeletePlan && (
             <button
               type="button"
-              onClick={onDeletePlan}
-              className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white border border-rose-300/40 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer min-h-[42px]"
-              title="1 oylik qarz undirish rejasini bazadan butunlay o'chirib yuborish"
+              disabled={!isOnline}
+              onClick={() => {
+                if (guardOfflineMutation("1 oylik qarz rejasini o'chirish")) return;
+                onDeletePlan();
+              }}
+              className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white border border-rose-300/40 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer min-h-[42px] disabled:opacity-45 disabled:cursor-not-allowed"
+              title={
+                !isOnline
+                  ? OFFLINE_READ_ONLY_MESSAGE
+                  : "1 oylik qarz undirish rejasini bazadan butunlay o'chirib yuborish"
+              }
             >
               <Trash2 className="w-4 h-4" />
               <span>O&apos;chirish</span>

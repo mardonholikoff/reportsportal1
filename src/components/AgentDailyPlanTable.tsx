@@ -44,6 +44,8 @@ import {
   exportAgentActivePlanToExcel,
 } from '../utils/exportPlansDetailedExcel';
 import { requestExportVariant } from '../utils/exportVariantPrompt';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 
 interface Props {
   plans: DailyPlanItem[];
@@ -153,6 +155,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
   onRemovePlanItems,
   navigationTarget,
 }) => {
+  const isOnline = useOnlineStatus();
   // State for editing plan note inline
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [tempNote, setTempNote] = useState('');
@@ -426,11 +429,13 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
   // Reopen single / bulk handlers
   const handleOpenReopenSingle = (item: DailyPlanItem, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (guardOfflineMutation('Rejani qayta ochish')) return;
     setReopenModalTargetIds([item.id]);
     setReopenReason('');
   };
 
   const handleOpenReopenBulk = () => {
+    if (guardOfflineMutation('Rejani qayta ochish')) return;
     const validClosedSelected = selectedPlanIds.filter((id) =>
       closedPlans.some((p) => p.id === id)
     );
@@ -440,6 +445,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
   };
 
   const handleExecuteReopen = () => {
+    if (guardOfflineMutation('Rejani qayta ochish')) return;
     if (!reopenModalTargetIds || reopenModalTargetIds.length === 0) return;
     const trimmed = reopenReason.trim();
     if (!trimmed) return;
@@ -473,12 +479,14 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
   // Remove plan items single / bulk handlers (mandatory reason)
   const handleOpenRemoveSingle = (item: DailyPlanItem, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (guardOfflineMutation('Rejadan olib tashlash')) return;
     setRemoveModalTargetIds([item.id]);
     setRemoveReason('');
     setSelectedRemovePreset('');
   };
 
   const handleOpenRemoveBulk = () => {
+    if (guardOfflineMutation('Rejadan olib tashlash')) return;
     const validSelected = selectedPlanIds.filter((id) =>
       displayedPlans.some((p) => p.id === id)
     );
@@ -489,6 +497,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
   };
 
   const handleExecuteRemove = () => {
+    if (guardOfflineMutation('Rejadan olib tashlash')) return;
     if (!removeModalTargetIds || removeModalTargetIds.length === 0) return;
     const finalReason = (removeReason.trim() || selectedRemovePreset).trim();
     if (!finalReason) return;
@@ -503,12 +512,14 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
 
   const handleStartEditNote = (item: DailyPlanItem, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (guardOfflineMutation('Izohni tahrirlash')) return;
     setEditingNoteId(item.id);
     setTempNote(item.planNote || '');
   };
 
   const handleSaveNote = (itemId: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (guardOfflineMutation('Izohni saqlash')) return;
     if (onUpdatePlanNote) {
       onUpdatePlanNote(itemId, tempNote);
     }
@@ -522,6 +533,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
   };
 
   const handleOpenConfirmClose = (item: DailyPlanItem) => {
+    if (guardOfflineMutation('Rejani yopish')) return;
     setConfirmCloseItem(item);
     setConfirmCloseDate(
       getClosedDateKey(item) ||
@@ -540,6 +552,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
   };
 
   const handleExecuteClose = () => {
+    if (guardOfflineMutation('Rejani yopish')) return;
     if (confirmCloseItem && onClosePlanItem) {
       const finalReason =
         closeReason.trim() ||
@@ -657,8 +670,13 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
           )}
 
           <button
-            onClick={onOpenCreatePlan}
-            className={`flex items-center justify-center gap-1.5 bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white px-3 py-1.5 rounded-xl text-[11.5px] sm:text-sm font-bold shadow-xs transition min-h-[36px] sm:min-h-[38px] cursor-pointer whitespace-nowrap ${
+            onClick={() => {
+              if (guardOfflineMutation('Kunlik reja tuzish')) return;
+              onOpenCreatePlan();
+            }}
+            disabled={!isOnline}
+            title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Reja tuzish'}
+            className={`flex items-center justify-center gap-1.5 bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white px-3 py-1.5 rounded-xl text-[11.5px] sm:text-sm font-bold shadow-xs transition min-h-[36px] sm:min-h-[38px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
               displayedPlans.length === 0 && validPlans.length === 0 ? 'col-span-2 sm:col-span-1' : ''
             }`}
           >
@@ -814,7 +832,9 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={handleOpenReopenBulk}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                disabled={!isOnline}
+                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Unlock className="w-3.5 h-3.5" />
                 <span>
@@ -828,7 +848,9 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={handleOpenRemoveBulk}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                disabled={!isOnline}
+                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>
@@ -869,8 +891,13 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
               )}
               <button
                 type="button"
-                onClick={onOpenCreatePlan}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition shadow-xs cursor-pointer"
+                onClick={() => {
+                  if (guardOfflineMutation('Kunlik reja tuzish')) return;
+                  onOpenCreatePlan();
+                }}
+                disabled={!isOnline}
+                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Mijozlarni tanlash'}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Plus className="w-4 h-4" />
                 <span>Mijozlarni tanlash</span>
@@ -1100,7 +1127,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                           className="py-2.5 px-2 border-b border-black"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {isEditingThisNote && !isClosed ? (
+                          {isEditingThisNote && !isClosed && isOnline ? (
                             <div className="flex items-center gap-1">
                               <input
                                 type="text"
@@ -1112,8 +1139,9 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                               />
                               <button
                                 onClick={(e) => handleSaveNote(item.id, e)}
-                                className="p-1 rounded bg-rose-700 text-white hover:bg-rose-800 shrink-0"
-                                title="Saqlash"
+                                disabled={!isOnline}
+                                className="p-1 rounded bg-rose-700 text-white hover:bg-rose-800 shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Saqlash'}
                               >
                                 <Check className="w-3 h-3" />
                               </button>
@@ -1140,8 +1168,9 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                               {!isClosed && (
                                 <button
                                   onClick={(e) => handleStartEditNote(item, e)}
-                                  className="opacity-50 hover:opacity-100 p-1 rounded hover:bg-rose-50 text-rose-700 transition shrink-0"
-                                  title="Izohni tahrirlash"
+                                  disabled={!isOnline}
+                                  className="opacity-50 hover:opacity-100 p-1 rounded hover:bg-rose-50 text-rose-700 transition shrink-0 disabled:opacity-30 disabled:cursor-not-allowed"
+                                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Izohni tahrirlash'}
                                 >
                                   <Edit3 className="w-3 h-3" />
                                 </button>
@@ -1269,12 +1298,18 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                       {!isClosed && (
                                         <button
                                           type="button"
+                                          disabled={!isOnline}
                                           onClick={(e) => {
                                             e.stopPropagation();
+                                            if (guardOfflineMutation('Sotilgan mahsulotlarni tahrirlash')) return;
                                             onOpenExecuteModal(item, true);
                                           }}
-                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs"
-                                          title="Sotilgan mahsulotlarga va to'lov turiga o'zgartirish kiritish yoki bekor qilish"
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                                          title={
+                                            !isOnline
+                                              ? OFFLINE_READ_ONLY_MESSAGE
+                                              : "Sotilgan mahsulotlarga va to'lov turiga o'zgartirish kiritish yoki bekor qilish"
+                                          }
                                         >
                                           <Edit3 className="w-2.5 h-2.5" />
                                           <span>Mahsulotga o'zgartirish kiritish</span>
@@ -1380,12 +1415,18 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                 paidAmount > 0) && (
                                 <button
                                   type="button"
+                                  disabled={!isOnline}
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    if (guardOfflineMutation("To'lovni o'zgartirish")) return;
                                     onOpenExecuteModal(item, false, true);
                                   }}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs"
-                                  title="Moliyaviy amaliyotga (to'lovga) o'zgartirish kiritish yoki bekor qilish"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                                  title={
+                                    !isOnline
+                                      ? OFFLINE_READ_ONLY_MESSAGE
+                                      : "Moliyaviy amaliyotga (to'lovga) o'zgartirish kiritish yoki bekor qilish"
+                                  }
                                 >
                                   <Edit3 className="w-2.5 h-2.5" />
                                   <span>To&apos;lovni o&apos;zgartirish</span>
@@ -1418,18 +1459,24 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={!isOnline}
                                       onClick={(e) => handleOpenReopenSingle(item, e)}
-                                      className="px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold transition flex items-center gap-1 cursor-pointer shadow-2xs"
-                                      title="Yopilgan mijozni izoh bilan qayta ochish"
+                                      className="px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold transition flex items-center gap-1 cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                                      title={
+                                        !isOnline
+                                          ? OFFLINE_READ_ONLY_MESSAGE
+                                          : 'Yopilgan mijozni izoh bilan qayta ochish'
+                                      }
                                     >
                                       <Unlock className="w-3 h-3" />
                                       <span>Qayta ochish</span>
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={!isOnline}
                                       onClick={(e) => handleOpenRemoveSingle(item, e)}
-                                      className="px-1.5 py-1 rounded-lg border border-neutral-300 hover:border-rose-300 hover:bg-rose-50 text-neutral-600 hover:text-rose-700 text-[10px] font-bold transition flex items-center gap-0.5 cursor-pointer shadow-2xs"
-                                      title="Rejadan olib tashlash"
+                                      className="px-1.5 py-1 rounded-lg border border-neutral-300 hover:border-rose-300 hover:bg-rose-50 text-neutral-600 hover:text-rose-700 text-[10px] font-bold transition flex items-center gap-0.5 cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                                      title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Rejadan olib tashlash'}
                                     >
                                       <Trash2 className="w-3 h-3 text-rose-600" />
                                       <span>Olib tashlash</span>
@@ -1443,9 +1490,10 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                               <div className="flex items-center justify-center gap-1 flex-wrap">
                                 <button
                                   type="button"
+                                  disabled={!isOnline}
                                   onClick={() => handleOpenConfirmClose(item)}
-                                  className="px-2.5 py-1 rounded-lg border border-rose-300 hover:bg-rose-50 text-rose-800 text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer shadow-2xs"
-                                  title="Oxirgi marta yopish"
+                                  className="px-2.5 py-1 rounded-lg border border-rose-300 hover:bg-rose-50 text-rose-800 text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Oxirgi marta yopish'}
                                 >
                                   <Lock className="w-3 h-3 text-rose-700" />
                                   <span>Yopish</span>
@@ -1518,8 +1566,10 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                         {!isClosed ? (
                           <button
                             type="button"
+                            disabled={!isOnline}
+                            title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Yopish'}
                             onClick={() => handleOpenConfirmClose(item)}
-                            className="px-2.5 py-1 rounded-lg border border-rose-300 text-rose-800 text-[11px] font-bold cursor-pointer hover:bg-rose-50 flex items-center gap-1 shadow-2xs"
+                            className="px-2.5 py-1 rounded-lg border border-rose-300 text-rose-800 text-[11px] font-bold cursor-pointer hover:bg-rose-50 flex items-center gap-1 shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
                           >
                             <Lock className="w-3 h-3 text-rose-700" />
                             <span>Yopish</span>
@@ -1539,17 +1589,19 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                             </button>
                             <button
                               type="button"
+                              disabled={!isOnline}
                               onClick={(e) => handleOpenReopenSingle(item, e)}
-                              className="px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold cursor-pointer flex items-center gap-1"
-                              title="Qayta ochish"
+                              className="px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold cursor-pointer flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed"
+                              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Qayta ochish'}
                             >
                               <Unlock className="w-3 h-3" />
                             </button>
                             <button
                               type="button"
+                              disabled={!isOnline}
                               onClick={(e) => handleOpenRemoveSingle(item, e)}
-                              className="px-2 py-1 rounded-lg border border-neutral-300 hover:border-rose-300 text-neutral-600 hover:text-rose-700 hover:bg-rose-50 text-[10px] font-bold cursor-pointer flex items-center gap-1"
-                              title="Rejadan olib tashlash"
+                              className="px-2 py-1 rounded-lg border border-neutral-300 hover:border-rose-300 text-neutral-600 hover:text-rose-700 hover:bg-rose-50 text-[10px] font-bold cursor-pointer flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed"
+                              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Rejadan olib tashlash'}
                             >
                               <Trash2 className="w-3 h-3 text-rose-600" />
                             </button>
@@ -1586,11 +1638,14 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                             {!isClosed && (
                               <button
                                 type="button"
+                                disabled={!isOnline}
+                                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "O'zgartirish"}
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  if (guardOfflineMutation('Sotilgan mahsulotlarni tahrirlash')) return;
                                   onOpenExecuteModal(item, true);
                                 }}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-700 hover:bg-rose-800 text-white text-[9.5px] font-bold cursor-pointer shrink-0"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-700 hover:bg-rose-800 text-white text-[9.5px] font-bold cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
                               >
                                 <Edit3 className="w-2.5 h-2.5" />
                                 <span>O&apos;zgartirish</span>
@@ -1646,7 +1701,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
       </div>
 
       {/* Reopen Modal: Yopilgan rejadagi mijozlarni qayta ochish (Bittalab yoki Ko'plab) */}
-      {reopenModalTargetIds && reopenModalTargetIds.length > 0 && (
+      {reopenModalTargetIds && reopenModalTargetIds.length > 0 && isOnline && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1752,7 +1807,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
       )}
 
       {/* Remove Confirmation Modal: Rejadagi mijozlarni olib tashlash (Aniqmi + Izoh majburiy) */}
-      {removeModalTargetIds && removeModalTargetIds.length > 0 && (
+      {removeModalTargetIds && removeModalTargetIds.length > 0 && isOnline && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1872,7 +1927,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
       )}
 
       {/* Confirmation Modal: Oxirgi marta yopish & Sabab kiritish (Compact, mobile-safe with sticky footer) */}
-      {confirmCloseItem && (
+      {confirmCloseItem && isOnline && (
         <div
           role="dialog"
           aria-modal="true"

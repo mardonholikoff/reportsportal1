@@ -93,6 +93,13 @@ body.modal-scroll-locked {
   display: none;
 }
 
+/* Visual feedback for controls disabled while offline */
+.app-offline-readonly button:disabled,
+.app-offline-readonly input[type="checkbox"]:disabled,
+.app-offline-readonly input[type="file"]:disabled {
+  cursor: not-allowed !important;
+}
+
 /* Print styles for receipts/invoices and Reja PDF sheets */
 @media print {
   @page {

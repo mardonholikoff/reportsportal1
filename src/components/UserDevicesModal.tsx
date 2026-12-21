@@ -24,6 +24,8 @@ import {
   normalizeDeviceSessionUsername,
   normalizeMacKey,
 } from '../utils/deviceSessions';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 
 interface Props {
   isOpen: boolean;
@@ -229,7 +231,10 @@ export const UserDevicesModal: React.FC<Props> = ({
     }
   };
 
+  const isOnline = useOnlineStatus();
+
   const handleRefresh = async () => {
+    if (guardOfflineMutation('Qurilmalarni yangilash')) return;
     setIsRefreshing(true);
     try {
       await onRefreshDevices();
@@ -240,6 +245,7 @@ export const UserDevicesModal: React.FC<Props> = ({
   };
 
   const handleTerminateSingle = async (sessionId: string) => {
+    if (guardOfflineMutation('Seansni tugatish')) return;
     setTerminatingId(sessionId);
     try {
       await onTerminateSession(sessionId);
@@ -249,6 +255,7 @@ export const UserDevicesModal: React.FC<Props> = ({
   };
 
   const handleTerminateAllOthers = async () => {
+    if (guardOfflineMutation('Seanslarni tugatish')) return;
     if (otherActiveDevices.length === 0) return;
     setTerminatingId('__ALL__');
     try {
@@ -394,10 +401,10 @@ export const UserDevicesModal: React.FC<Props> = ({
           {options.allowTerminate && session.isLoggedIn && (
             <button
               type="button"
-              disabled={terminatingId !== null}
+              disabled={!isOnline || terminatingId !== null}
               onClick={() => handleTerminateSingle(session.id)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition shrink-0 cursor-pointer disabled:opacity-50"
-              title="Ushbu qurilmadagi seansni tugatish"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Ushbu qurilmadagi seansni tugatish'}
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>{terminatingId === session.id ? 'Tugatilmoqda...' : 'Tugatish'}</span>
@@ -440,9 +447,9 @@ export const UserDevicesModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={handleRefresh}
-              disabled={isRefreshing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-100 text-xs font-semibold border border-neutral-700 transition cursor-pointer disabled:opacity-50"
-              title="Qurilmalar ro'yxatini yangilash"
+              disabled={!isOnline || isRefreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-100 text-xs font-semibold border border-neutral-700 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "Qurilmalar ro'yxatini yangilash"}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Yangilash</span>
@@ -477,9 +484,10 @@ export const UserDevicesModal: React.FC<Props> = ({
               {otherActiveDevices.length > 0 && (
                 <button
                   type="button"
-                  disabled={terminatingId !== null}
+                  disabled={!isOnline || terminatingId !== null}
+                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                   onClick={handleTerminateAllOthers}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>

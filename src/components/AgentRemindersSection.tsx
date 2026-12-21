@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Client, ClientReminder, DailyPlanItem } from '../types';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { formatDate, getAgentDisplayName } from '../utils/format';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 import {
   BellRing,
   Calendar as CalendarIcon,
@@ -65,6 +67,7 @@ export const AgentRemindersSection: React.FC<AgentRemindersSectionProps> = ({
   onDeleteReminder,
   onViewClientHistory,
 }) => {
+  const isOnline = useOnlineStatus();
   const todayYMD = useMemo(() => getLocalTodayYMD(), []);
   const [currentMonthDate, setCurrentMonthDate] = useState<Date>(() => {
     const now = new Date();
@@ -542,11 +545,20 @@ export const AgentRemindersSection: React.FC<AgentRemindersSectionProps> = ({
                     {/* 5. Yangi Tick (Bajarildi deb belgilash va kim tick qilgani ko'rinishi) */}
                     <td className="py-3 px-3.5 text-center">
                       <div className="inline-flex flex-col items-center justify-center gap-1">
-                        <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                        <label
+                          className={`inline-flex items-center gap-2 select-none ${
+                            isOnline ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'
+                          }`}
+                          title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+                        >
                           <input
                             type="checkbox"
                             checked={isDone}
-                            onChange={() => onToggleReminderStatus(rem.id, rem.clientId)}
+                            disabled={!isOnline}
+                            onChange={() => {
+                              if (guardOfflineMutation('Eslatma holatini yangilash')) return;
+                              onToggleReminderStatus(rem.id, rem.clientId);
+                            }}
                             className="sr-only"
                           />
                           <span
@@ -580,17 +592,19 @@ export const AgentRemindersSection: React.FC<AgentRemindersSectionProps> = ({
                     <td className="py-3 px-3.5 text-center">
                       <button
                         type="button"
-                        onClick={() =>
+                        disabled={!isOnline}
+                        onClick={() => {
+                          if (guardOfflineMutation("Eslatmani o'chirish")) return;
                           setConfirmDeleteReminder({
                             id: rem.id,
                             clientId: rem.clientId,
                             clientName: client?.name || rem.clientName || 'Mijoz',
                             date: formatYMDToUz(rem.reminderDate),
                             note: rem.note || '',
-                          })
-                        }
-                        className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition-colors cursor-pointer inline-flex items-center justify-center"
-                        title="Eslatmani o'chirish"
+                          });
+                        }}
+                        className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition-colors cursor-pointer inline-flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"
+                        title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "Eslatmani o'chirish"}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -604,7 +618,7 @@ export const AgentRemindersSection: React.FC<AgentRemindersSectionProps> = ({
       )}
 
       {/* Eslatmani o'chirish tasdiqlash modali */}
-      {confirmDeleteReminder && (
+      {confirmDeleteReminder && isOnline && (
         <div
           role="dialog"
           aria-modal="true"

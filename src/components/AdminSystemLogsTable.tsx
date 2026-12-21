@@ -33,7 +33,8 @@ import { requestExportVariant } from '../utils/exportVariantPrompt';
 import { getPeriodArchives } from '../services/firebase';
 import { formatDate, getAgentDisplayName } from '../utils/format';
 import { StickyTableWrapper } from './StickyTableWrapper';
-import { guardOfflineMutation, isOfflineNow } from '../utils/offlineGuard';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation, isOfflineNow } from '../utils/offlineGuard';
 
 interface Props {
   logs: SystemLog[];
@@ -97,6 +98,7 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
   currentUsername,
   onPurgeLogs,
 }) => {
+  const isOnline = useOnlineStatus();
   const [selectedUser, setSelectedUser] = useState<string>('all');
   const [selectedActionType, setSelectedActionType] = useState<string>('all');
   const [selectedIp, setSelectedIp] = useState<string>('all');
@@ -745,8 +747,13 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
 
                     <button
                       type="button"
-                      onClick={() => setManualTargetPeriod(activeGroup)}
-                      className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold transition cursor-pointer shadow-xs"
+                      disabled={!isOnline}
+                      title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+                      onClick={() => {
+                        if (guardOfflineMutation('Tizim loglarini arxivga o‘tkazish')) return;
+                        setManualTargetPeriod(activeGroup);
+                      }}
+                      className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold transition cursor-pointer shadow-xs disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <Archive className="w-3.5 h-3.5 text-amber-400" />
                       <span>Hozir Excelga o'tkazish & Tozalash</span>
@@ -1125,8 +1132,9 @@ export const AdminSystemLogsTable: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => handleExecuteManualTransition(manualTargetPeriod)}
-                disabled={isProcessing}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white text-xs font-bold transition shadow-md cursor-pointer disabled:opacity-50 min-h-[40px]"
+                disabled={!isOnline || isProcessing}
+                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white text-xs font-bold transition shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-h-[40px]"
               >
                 {isProcessing ? (
                   <>

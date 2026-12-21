@@ -26,6 +26,8 @@ import { WarehouseSecondaryNamesModal } from './WarehouseSecondaryNamesModal';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { matchesWarehouseProductSearch } from '../utils/searchMatch';
 import { requestExportVariant } from '../utils/exportVariantPrompt';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 
 interface Props {
   isOpen: boolean;
@@ -46,6 +48,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
   onOpenIntakeModal,
   onOpenInflowsModal,
 }) => {
+  const isOnline = useOnlineStatus();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBrand, setSelectedBrand] = useState('all');
   const [snapshotDate, setSnapshotDate] = useState<string>('');
@@ -187,9 +190,17 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-start sm:justify-end">
             <button
               type="button"
-              onClick={() => setIsSecondaryNamesOpen(true)}
-              className="flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition border border-white/20 cursor-pointer"
-              title="Barcha ombor mahsulotlari uchun 2-variant ikkilamchi nomlarni tahrirlash va saqlash"
+              disabled={!isOnline}
+              onClick={() => {
+                if (guardOfflineMutation('Ikkilamchi nomlarni tahrirlash')) return;
+                setIsSecondaryNamesOpen(true);
+              }}
+              className="flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition border border-white/20 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              title={
+                !isOnline
+                  ? OFFLINE_READ_ONLY_MESSAGE
+                  : 'Barcha ombor mahsulotlari uchun 2-variant ikkilamchi nomlarni tahrirlash va saqlash'
+              }
             >
               <Languages className="w-3.5 h-3.5 text-amber-300" />
               <span>Ikkilamchi nomlar</span>
@@ -219,11 +230,14 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
               <span>{isExportingExcel ? 'Yuklanmoqda...' : 'Excel (.xlsx)'}</span>
             </button>
             <button
+              disabled={!isOnline}
+              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Yangi kirim'}
               onClick={() => {
+                if (guardOfflineMutation('Omborga yangi mahsulot kiritish')) return;
                 onClose();
                 onOpenIntakeModal();
               }}
-              className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition shadow-xs cursor-pointer"
+              className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <PackagePlus className="w-3.5 h-3.5" />
               <span>Yangi kirim</span>
@@ -633,9 +647,13 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => onEditProduct(p)}
-                                className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition cursor-pointer"
-                                title="Mahsulotni tahrirlash"
+                                disabled={!isOnline}
+                                onClick={() => {
+                                  if (guardOfflineMutation('Mahsulotni tahrirlash')) return;
+                                  onEditProduct(p);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Mahsulotni tahrirlash'}
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                                 <span>Tahrir</span>
@@ -650,9 +668,13 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                           >
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteProduct(p)}
-                              className="p-1.5 text-neutral-500 hover:text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200 rounded-lg transition cursor-pointer"
-                              title="Ombordan o'chirish"
+                              disabled={!isOnline}
+                              onClick={() => {
+                                if (guardOfflineMutation("Mahsulotni o'chirish")) return;
+                                setConfirmDeleteProduct(p);
+                              }}
+                              className="p-1.5 text-neutral-500 hover:text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200 rounded-lg transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "Ombordan o'chirish"}
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -699,7 +721,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
         </div>
 
         {/* Tasdiqlash modali: Mahsulotni ombordan o'chirish */}
-        {confirmDeleteProduct && (
+        {confirmDeleteProduct && isOnline && (
           <div
             role="dialog"
             aria-modal="true"
@@ -781,7 +803,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
 
         {/* Ikkilamchi nomlar modali */}
         <WarehouseSecondaryNamesModal
-          isOpen={isSecondaryNamesOpen}
+          isOpen={isSecondaryNamesOpen && isOnline}
           onClose={() => setIsSecondaryNamesOpen(false)}
           products={products}
         />

@@ -31,6 +31,8 @@ import { formatDate, getAgentDisplayName } from '../utils/format';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { exportMonthlyProductPlanToExcel } from '../utils/exportMonthlyPlanExcel';
 import { requestExportVariant } from '../utils/exportVariantPrompt';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 
 interface MonthlyProductPlanProgressCardProps {
   plan: MonthlyPlan | null;
@@ -74,6 +76,7 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
   dailyPlans,
   precomputedProgress,
 }) => {
+  const isOnline = useOnlineStatus();
   const handleOpen = onOpenCreatePlan || onOpenModal || (() => {});
   const [isCardExpanded, setIsCardExpanded] = useState(false);
   const [isMatrixFullscreen, setIsMatrixFullscreen] = useState(false);
@@ -294,8 +297,13 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
         </div>
         {canEdit && (
           <button
-            onClick={handleOpen}
-            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold flex items-center gap-2 shadow-sm transition-all shrink-0 cursor-pointer"
+            disabled={!isOnline}
+            title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : '1 oylik mahsulot rejasi tuzish'}
+            onClick={() => {
+              if (guardOfflineMutation('1 oylik mahsulot rejasini tuzish')) return;
+              handleOpen();
+            }}
+            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold flex items-center gap-2 shadow-sm transition-all shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Package className="w-4 h-4" />1 Oylik Mahsulot Rejasi Tuzish
           </button>
@@ -709,8 +717,13 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
 
           {canEdit && (
             <button
-              onClick={handleOpen}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+              disabled={!isOnline}
+              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Rejani tahrirlash'}
+              onClick={() => {
+                if (guardOfflineMutation('1 oylik mahsulot rejasini tahrirlash')) return;
+                handleOpen();
+              }}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <Edit3 className="w-3.5 h-3.5" />
               Rejani Tahrirlash
@@ -720,9 +733,17 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
           {userRole === 'admin' && onDeletePlan && (
             <button
               type="button"
-              onClick={onDeletePlan}
-              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-              title="1 oylik mahsulot berish rejasini bazadan butunlay o'chirib yuborish"
+              disabled={!isOnline}
+              onClick={() => {
+                if (guardOfflineMutation("1 oylik mahsulot rejasini o'chirish")) return;
+                onDeletePlan();
+              }}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              title={
+                !isOnline
+                  ? OFFLINE_READ_ONLY_MESSAGE
+                  : "1 oylik mahsulot berish rejasini bazadan butunlay o'chirib yuborish"
+              }
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>O&apos;chirish</span>
@@ -1276,11 +1297,14 @@ export const MonthlyProductPlanProgressCard: React.FC<MonthlyProductPlanProgress
                 {canEdit && (
                   <button
                     type="button"
+                    disabled={!isOnline}
+                    title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Rejani tahrirlash'}
                     onClick={() => {
+                      if (guardOfflineMutation('1 oylik mahsulot rejasini tahrirlash')) return;
                       setIsMatrixFullscreen(false);
                       handleOpen();
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold border border-white/25 transition cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold border border-white/25 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     Rejani tahrirlash
                   </button>

@@ -3,6 +3,7 @@ import { AuthUser } from '../types';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { storageService } from '../services/storage';
 import { getAgentDisplayName } from '../utils/format';
+import { OFFLINE_READ_ONLY_MESSAGE } from '../utils/offlineGuard';
 import {
   LogOut,
   Plus,
@@ -150,9 +151,9 @@ export const Navbar: React.FC<Props> = ({
           {/* Sync trigger button */}
           <button
             onClick={onTriggerSync}
-            disabled={isSyncing}
-            className="flex items-center gap-1 p-1.5 sm:px-2 sm:py-1.5 lg:px-2.5 rounded-lg text-xs font-medium text-neutral-700 hover:text-neutral-900 hover:bg-neutral-100 transition-colors border border-transparent hover:border-neutral-200 min-h-[34px] sm:min-h-[36px] cursor-pointer shrink-0"
-            title="Bulut bilan sinxronlash"
+            disabled={isSyncing || !isOnline}
+            className="flex items-center gap-1 p-1.5 sm:px-2 sm:py-1.5 lg:px-2.5 rounded-lg text-xs font-medium text-neutral-700 hover:text-neutral-900 hover:bg-neutral-100 disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none transition-colors border border-transparent hover:border-neutral-200 min-h-[34px] sm:min-h-[36px] cursor-pointer shrink-0"
+            title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "Bulut bilan sinxronlash"}
           >
             <RefreshCw
               className={`w-3.5 h-3.5 text-neutral-600 shrink-0 ${isSyncing ? 'animate-spin text-rose-600' : ''}`}
@@ -167,8 +168,9 @@ export const Navbar: React.FC<Props> = ({
           {user.role === 'admin' && onOpenWarehouseModal && (
             <button
               onClick={onOpenWarehouseModal}
-              className="hidden sm:flex items-center gap-1.5 bg-neutral-900 hover:bg-neutral-800 active:bg-black text-white px-2.5 sm:px-3 lg:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all min-h-[38px] sm:min-h-[42px] lg:min-h-[44px] justify-center cursor-pointer border border-neutral-800 shrink-0"
-              title="Omborga mahsulotlar kiritish"
+              disabled={!isOnline}
+              className="hidden sm:flex items-center gap-1.5 bg-neutral-900 hover:bg-neutral-800 active:bg-black disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none text-white px-2.5 sm:px-3 lg:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all min-h-[38px] sm:min-h-[42px] lg:min-h-[44px] justify-center cursor-pointer border border-neutral-800 shrink-0"
+              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "Omborga mahsulotlar kiritish"}
             >
               <PackagePlus className="w-4 h-4 stroke-[2.2] text-rose-400 shrink-0" />
               <span className="whitespace-nowrap hidden lg:inline">Omborga mahsulotlar kiritish</span>
@@ -180,8 +182,9 @@ export const Navbar: React.FC<Props> = ({
           {user.role === 'admin' && (
             <button
               onClick={onOpenAddModal}
-              className="flex items-center gap-1 bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white px-2.5 sm:px-3 lg:px-4 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all min-h-[38px] sm:min-h-[42px] lg:min-h-[44px] justify-center cursor-pointer shrink-0"
-              title="Yangi mijoz qo'shish"
+              disabled={!isOnline}
+              className="flex items-center gap-1 bg-rose-700 hover:bg-rose-800 active:bg-rose-900 disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none text-white px-2.5 sm:px-3 lg:px-4 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all min-h-[38px] sm:min-h-[42px] lg:min-h-[44px] justify-center cursor-pointer shrink-0"
+              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "Yangi mijoz qo'shish"}
             >
               <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] shrink-0" />
               <span className="whitespace-nowrap hidden sm:inline">Yangi mijoz</span>

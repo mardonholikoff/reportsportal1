@@ -56,7 +56,7 @@ import { ClientDetailModal } from './components/ClientDetailModal';
 import { QuickPaymentModal } from './components/QuickPaymentModal';
 import { FirebaseSyncModal } from './components/FirebaseSyncModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { guardOfflineMutation, isOfflineNow } from './utils/offlineGuard';
+import { guardOfflineMutation, isOfflineNow, OFFLINE_READ_ONLY_MESSAGE } from './utils/offlineGuard';
 import { CreateDailyPlanModal, PlanSelectionItem } from './components/CreateDailyPlanModal';
 import { ExecutePlanModal } from './components/ExecutePlanModal';
 import { AgentDailyPlanTable } from './components/AgentDailyPlanTable';
@@ -258,6 +258,30 @@ export default function App() {
 
   // Add warehouse debt modal state
   const [isAddWarehouseDebtOpen, setIsAddWarehouseDebtOpen] = useState(false);
+
+  // Immediately lock down edit/create modals whenever the app goes offline
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.body.classList.toggle('app-offline-readonly', !isOnline);
+    }
+    if (!isOnline) {
+      setIsFormModalOpen(false);
+      setEditingClient(null);
+      setIsPaymentModalOpen(false);
+      setPaymentClient(null);
+      setIsAddWarehouseDebtOpen(false);
+      setWarehouseDebtClient(null);
+      setIsCreateMonthlyPlanOpen(false);
+      setIsCreateMonthlyProductPlanOpen(false);
+      setIsCreatePlanOpen(false);
+      setExecutingPlanItem(null);
+      setExecutingPlanEditSoldMode(false);
+      setExecutingPlanEditFinancialMode(false);
+      setIsWarehouseModalOpen(false);
+      setEditingWarehouseProduct(null);
+      setMonthlyPlanToDelete(null);
+    }
+  }, [isOnline]);
   const [warehouseDebtClient, setWarehouseDebtClient] = useState<Client | null>(null);
 
   // Toast feedback
@@ -2875,6 +2899,7 @@ export default function App() {
             showToast("Yangi mijozni faqatgina admin kirita oladi!");
             return;
           }
+          if (guardOfflineMutation("Yangi mijoz qo'shish")) return;
           setEditingClient(null);
           setIsFormModalOpen(true);
         }}
@@ -2883,6 +2908,7 @@ export default function App() {
         isSyncing={isSyncing}
         pendingSyncCount={pendingSyncCount}
         onOpenWarehouseModal={() => {
+          if (guardOfflineMutation("Omborga mahsulot qo'shish")) return;
           setEditingWarehouseProduct(null);
           setIsWarehouseModalOpen(true);
         }}
@@ -3019,8 +3045,12 @@ export default function App() {
                   <AgentDailyPlanTable
                     plans={dailyPlans}
                     clients={clients}
-                    onOpenCreatePlan={() => setIsCreatePlanOpen(true)}
+                    onOpenCreatePlan={() => {
+                      if (guardOfflineMutation('Kunlik reja tuzish')) return;
+                      setIsCreatePlanOpen(true);
+                    }}
                     onOpenExecuteModal={(item, editSold, editFinancial) => {
+                      if (guardOfflineMutation('Rejani bajarish / tahrirlash')) return;
                       const latestPlans = storageService.getActive24hPlans();
                       const exact = latestPlans.find((p) => p.id === item.id);
                       const itemDateKey = getPlanDateKey(item);
@@ -3103,6 +3133,7 @@ export default function App() {
                       showToast("Yangi mijozni faqatgina admin kirita oladi!");
                       return;
                     }
+                    if (guardOfflineMutation("Yangi mijoz qo'shish")) return;
                     setEditingClient(null);
                     setIsFormModalOpen(true);
                   }}
@@ -3111,11 +3142,13 @@ export default function App() {
                     setIsDetailModalOpen(true);
                   }}
                   onEditClient={(client) => {
+                    if (guardOfflineMutation('Mijozni tahrirlash')) return;
                     setEditingClient(client);
                     setIsFormModalOpen(true);
                   }}
                   onDeleteClient={handleDeleteClient}
                   onQuickPayment={(client) => {
+                    if (guardOfflineMutation("To'lov / qarz kiritish")) return;
                     setPaymentClient(client);
                     setIsPaymentModalOpen(true);
                   }}
@@ -3240,11 +3273,14 @@ export default function App() {
                     <div className="pt-2.5 border-t border-emerald-100 flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
+                        disabled={!isOnline}
+                        title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                         onClick={() => {
+                          if (guardOfflineMutation('1 oylik qarz rejasini tuzish / tahrirlash')) return;
                           setIsCreateNewMonthlyDebtMode(!activeMonthlyPlan);
                           setIsCreateMonthlyPlanOpen(true);
                         }}
-                        className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
+                        className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
                       >
                         <Target className="w-4 h-4" />
                         <span>
@@ -3255,11 +3291,14 @@ export default function App() {
                       </button>
                       <button
                         type="button"
+                        disabled={!isOnline}
+                        title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                         onClick={() => {
+                          if (guardOfflineMutation('1 oylik mahsulot rejasini tuzish / tahrirlash')) return;
                           setIsCreateNewMonthlyProductMode(!activeMonthlyProductPlan);
                           setIsCreateMonthlyProductPlanOpen(true);
                         }}
-                        className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
+                        className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
                       >
                         <Plus className="w-4 h-4" />
                         <span>
@@ -3289,22 +3328,28 @@ export default function App() {
                       <div className="flex items-center justify-center gap-2 flex-wrap pt-1">
                         <button
                           type="button"
+                          disabled={!isOnline}
+                          title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                           onClick={() => {
+                            if (guardOfflineMutation('1 oylik qarz rejasi tuzish')) return;
                             setIsCreateNewMonthlyDebtMode(true);
                             setIsCreateMonthlyPlanOpen(true);
                           }}
-                          className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer"
+                          className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer"
                         >
                           <Target className="w-4 h-4" />
                           <span>1 oylik qarz rejasi tuzish</span>
                         </button>
                         <button
                           type="button"
+                          disabled={!isOnline}
+                          title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                           onClick={() => {
+                            if (guardOfflineMutation('1 oylik mahsulot rejasi tuzish')) return;
                             setIsCreateNewMonthlyProductMode(true);
                             setIsCreateMonthlyProductPlanOpen(true);
                           }}
-                          className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer"
+                          className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer"
                         >
                           <Plus className="w-4 h-4" />
                           <span>1 oylik mahsulot rejasi tuzish</span>
@@ -3647,6 +3692,7 @@ export default function App() {
                         onOpenCreatePlan={
                           agentMonthlyPlanPermission.enabled
                             ? () => {
+                                if (guardOfflineMutation('1 oylik qarz rejasini tahrirlash')) return;
                                 setIsCreateNewMonthlyDebtMode(false);
                                 setIsCreateMonthlyPlanOpen(true);
                               }
@@ -3667,6 +3713,7 @@ export default function App() {
                         onOpenCreatePlan={
                           agentMonthlyPlanPermission.enabled
                             ? () => {
+                                if (guardOfflineMutation('1 oylik mahsulot rejasini tahrirlash')) return;
                                 setIsCreateNewMonthlyProductMode(false);
                                 setIsCreateMonthlyProductPlanOpen(true);
                               }
@@ -3938,8 +3985,10 @@ export default function App() {
 
                           <button
                             type="button"
+                            disabled={!isOnline}
+                            title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                             onClick={handleToggleAgentMonthlyPlanPermission}
-                            className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[40px] shrink-0 cursor-pointer ${
+                            className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[40px] shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none ${
                               agentMonthlyPlanPermission.enabled
                                 ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white'
                                 : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white'
@@ -3967,9 +4016,13 @@ export default function App() {
                                 <span>Qarz rejasi faol ({activeMonthlyPlan.startDate} — {activeMonthlyPlan.endDate})</span>
                                 <button
                                   type="button"
-                                  onClick={() => setMonthlyPlanToDelete(activeMonthlyPlan)}
-                                  className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white text-[10.5px] font-bold transition cursor-pointer"
-                                  title="1 oylik qarz undirish rejasini bazadan butunlay o'chirish"
+                                  disabled={!isOnline}
+                                  onClick={() => {
+                                    if (guardOfflineMutation("1 oylik qarz rejasini o'chirish")) return;
+                                    setMonthlyPlanToDelete(activeMonthlyPlan);
+                                  }}
+                                  className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none text-[10.5px] font-bold transition cursor-pointer"
+                                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "1 oylik qarz undirish rejasini bazadan butunlay o'chirish"}
                                 >
                                   <Trash2 className="w-3 h-3" />
                                   <span>O&apos;chirish</span>
@@ -3982,9 +4035,13 @@ export default function App() {
                                 <span>Mahsulot rejasi faol ({activeMonthlyProductPlan.startDate} — {activeMonthlyProductPlan.endDate})</span>
                                 <button
                                   type="button"
-                                  onClick={() => setMonthlyPlanToDelete(activeMonthlyProductPlan)}
-                                  className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white text-[10.5px] font-bold transition cursor-pointer"
-                                  title="1 oylik mahsulot berish rejasini bazadan butunlay o'chirish"
+                                  disabled={!isOnline}
+                                  onClick={() => {
+                                    if (guardOfflineMutation("1 oylik mahsulot rejasini o'chirish")) return;
+                                    setMonthlyPlanToDelete(activeMonthlyProductPlan);
+                                  }}
+                                  className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none text-[10.5px] font-bold transition cursor-pointer"
+                                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "1 oylik mahsulot berish rejasini bazadan butunlay o'chirish"}
                                 >
                                   <Trash2 className="w-3 h-3" />
                                   <span>O&apos;chirish</span>
@@ -4001,22 +4058,28 @@ export default function App() {
                           <div className="flex items-center gap-2 flex-wrap">
                             <button
                               type="button"
+                              disabled={!isOnline}
+                              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                               onClick={() => {
+                                if (guardOfflineMutation('1 oylik qarz rejasi tuzish')) return;
                                 setIsCreateNewMonthlyDebtMode(true);
                                 setIsCreateMonthlyPlanOpen(true);
                               }}
-                              className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
+                              className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
                             >
                               <Target className="w-4 h-4" />
                               <span>1 oylik qarz rejasi tuzish</span>
                             </button>
                             <button
                               type="button"
+                              disabled={!isOnline}
+                              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                               onClick={() => {
+                                if (guardOfflineMutation('1 oylik mahsulot rejasi tuzish')) return;
                                 setIsCreateNewMonthlyProductMode(true);
                                 setIsCreateMonthlyProductPlanOpen(true);
                               }}
-                              className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
+                              className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[38px] cursor-pointer"
                             >
                               <Plus className="w-4 h-4" />
                               <span>1 oylik mahsulot rejasi tuzish</span>
@@ -4208,12 +4271,14 @@ export default function App() {
                                       </button>
                                       <button
                                         type="button"
+                                        disabled={!isOnline}
                                         onClick={(e) => {
                                           e.stopPropagation();
+                                          if (guardOfflineMutation("1 oylik qarz rejasini o'chirish")) return;
                                           setMonthlyPlanToDelete(activeMonthlyPlan);
                                         }}
-                                        className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white transition cursor-pointer"
-                                        title="1 oylik qarz undirish rejasini bazadan butunlay o'chirish"
+                                        className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none transition cursor-pointer"
+                                        title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "1 oylik qarz undirish rejasini bazadan butunlay o'chirish"}
                                       >
                                         <Trash2 className="w-4 h-4" />
                                       </button>
@@ -4346,12 +4411,14 @@ export default function App() {
                                       </button>
                                       <button
                                         type="button"
+                                        disabled={!isOnline}
                                         onClick={(e) => {
                                           e.stopPropagation();
+                                          if (guardOfflineMutation("1 oylik mahsulot rejasini o'chirish")) return;
                                           setMonthlyPlanToDelete(activeMonthlyProductPlan);
                                         }}
-                                        className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white transition cursor-pointer"
-                                        title="1 oylik mahsulot berish rejasini bazadan butunlay o'chirish"
+                                        className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none transition cursor-pointer"
+                                        title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "1 oylik mahsulot berish rejasini bazadan butunlay o'chirish"}
                                       >
                                         <Trash2 className="w-4 h-4" />
                                       </button>
@@ -4484,10 +4551,14 @@ export default function App() {
                               userRole={user.role}
                               currentUsername={user.username}
                               onOpenCreatePlan={() => {
+                                if (guardOfflineMutation('1 oylik qarz rejasini tahrirlash')) return;
                                 setIsCreateNewMonthlyDebtMode(false);
                                 setIsCreateMonthlyPlanOpen(true);
                               }}
-                              onDeletePlan={() => setMonthlyPlanToDelete(activeMonthlyPlan)}
+                              onDeletePlan={() => {
+                                if (guardOfflineMutation("1 oylik qarz rejasini o'chirish")) return;
+                                setMonthlyPlanToDelete(activeMonthlyPlan);
+                              }}
                             />
                           )}
 
@@ -4500,10 +4571,14 @@ export default function App() {
                               userRole={user.role}
                               currentUsername={user.username}
                               onOpenCreatePlan={() => {
+                                if (guardOfflineMutation('1 oylik mahsulot rejasini tahrirlash')) return;
                                 setIsCreateNewMonthlyProductMode(false);
                                 setIsCreateMonthlyProductPlanOpen(true);
                               }}
-                              onDeletePlan={() => setMonthlyPlanToDelete(activeMonthlyProductPlan)}
+                              onDeletePlan={() => {
+                                if (guardOfflineMutation("1 oylik mahsulot rejasini o'chirish")) return;
+                                setMonthlyPlanToDelete(activeMonthlyProductPlan);
+                              }}
                             />
                           )}
                         </div>
@@ -4538,6 +4613,7 @@ export default function App() {
                     clients={clients}
                     dailyPlans={dailyPlans}
                     onOpenAddModal={() => {
+                      if (guardOfflineMutation("Yangi mijoz qo'shish")) return;
                       setEditingClient(null);
                       setIsFormModalOpen(true);
                     }}
@@ -4546,15 +4622,18 @@ export default function App() {
                       setIsDetailModalOpen(true);
                     }}
                     onEditClient={(client) => {
+                      if (guardOfflineMutation('Mijozni tahrirlash')) return;
                       setEditingClient(client);
                       setIsFormModalOpen(true);
                     }}
                     onDeleteClient={handleDeleteClient}
                     onQuickPayment={(client) => {
+                      if (guardOfflineMutation("To'lov / qarz kiritish")) return;
                       setPaymentClient(client);
                       setIsPaymentModalOpen(true);
                     }}
                     onOpenWarehouseDebtModal={(client) => {
+                      if (guardOfflineMutation("Ombor qarzdorligi qo'shish")) return;
                       setWarehouseDebtClient(client || null);
                       setIsAddWarehouseDebtOpen(true);
                     }}
@@ -4620,6 +4699,7 @@ export default function App() {
                     onReopenPlanItems={handleReopenPlanItems}
                     navigationTarget={planNavigationTarget}
                     onOpenExecuteModal={(item, editSold, editFinancial) => {
+                      if (guardOfflineMutation('Rejani bajarish / tahrirlash')) return;
                       const latestPlans = storageService.getActive24hPlans();
                       const exact = latestPlans.find((p) => p.id === item.id);
                       const itemDateKey = getPlanDateKey(item);
@@ -4780,9 +4860,9 @@ export default function App() {
       )}
 
       {/* Add / Edit Client Modal */}
-      {isFormModalOpen && (
+      {isOnline && isFormModalOpen && (
         <ClientFormModal
-          isOpen={isFormModalOpen}
+          isOpen={isOnline && isFormModalOpen}
           onClose={() => {
             setIsFormModalOpen(false);
             setEditingClient(null);
@@ -4812,20 +4892,24 @@ export default function App() {
             showToast("Agentlar mijoz ma'lumotlarini tahrirlash huquqiga ega emas!");
             return;
           }
+          if (guardOfflineMutation('Mijozni tahrirlash')) return;
           setIsDetailModalOpen(false);
           setEditingClient(client);
           setIsFormModalOpen(true);
         }}
         onDelete={(clientId) => {
+          if (guardOfflineMutation("Mijozni o'chirish")) return;
           handleDeleteClient(clientId);
           setIsDetailModalOpen(false);
           setSelectedClient(null);
         }}
         onQuickPayment={(client) => {
+          if (guardOfflineMutation("To'lov / qarz kiritish")) return;
           setPaymentClient(client);
           setIsPaymentModalOpen(true);
         }}
         onOpenWarehouseDebtModal={(client) => {
+          if (guardOfflineMutation("Ombor qarzdorligi qo'shish")) return;
           setWarehouseDebtClient(client);
           setIsAddWarehouseDebtOpen(true);
         }}
@@ -4927,7 +5011,7 @@ export default function App() {
 
           showToast(`${target.clientName} — ${target.planDate} sanadagi kunlik rejaga o'tildi`);
 
-          if (target.openEditModal && resolvedPlan) {
+          if (target.openEditModal && resolvedPlan && !isOfflineNow()) {
             setExecutingPlanEditSoldMode(true);
             setExecutingPlanEditFinancialMode(false);
             setExecutingPlanItem(resolvedPlan);
@@ -4952,10 +5036,10 @@ export default function App() {
       )}
 
       {/* Quick Payment / Debt Update Modal */}
-      {isPaymentModalOpen && (
+      {isOnline && isPaymentModalOpen && (
         <QuickPaymentModal
           client={paymentClient}
-          isOpen={isPaymentModalOpen}
+          isOpen={isOnline && isPaymentModalOpen}
           onClose={() => {
             setIsPaymentModalOpen(false);
             setPaymentClient(null);
@@ -4965,9 +5049,9 @@ export default function App() {
       )}
 
       {/* Admin (adminc / adminc1): Add Warehouse Debt to Client Modal */}
-      {isAddWarehouseDebtOpen && (
+      {isOnline && isAddWarehouseDebtOpen && (
         <AddWarehouseDebtModal
-          isOpen={isAddWarehouseDebtOpen}
+          isOpen={isOnline && isAddWarehouseDebtOpen}
           onClose={() => {
             setIsAddWarehouseDebtOpen(false);
             setWarehouseDebtClient(null);
@@ -4981,9 +5065,9 @@ export default function App() {
       )}
 
       {/* Admin (or Agent when enabled by Admin): Create 1-Month Debt Recovery Plan Modal */}
-      {canManageMonthlyPlans && isCreateMonthlyPlanOpen && (
+      {isOnline && canManageMonthlyPlans && isCreateMonthlyPlanOpen && (
         <CreateMonthlyPlanModal
-          isOpen={isCreateMonthlyPlanOpen}
+          isOpen={isOnline && isCreateMonthlyPlanOpen}
           onClose={() => {
             setIsCreateMonthlyPlanOpen(false);
             setIsCreateNewMonthlyDebtMode(false);
@@ -4996,9 +5080,9 @@ export default function App() {
       )}
 
       {/* Admin (or Agent when enabled by Admin): Create 1-Month Product Delivery Plan Modal */}
-      {canManageMonthlyPlans && isCreateMonthlyProductPlanOpen && (
+      {isOnline && canManageMonthlyPlans && isCreateMonthlyProductPlanOpen && (
         <CreateMonthlyProductPlanModal
-          isOpen={isCreateMonthlyProductPlanOpen}
+          isOpen={isOnline && isCreateMonthlyProductPlanOpen}
           onClose={() => {
             setIsCreateMonthlyProductPlanOpen(false);
             setIsCreateNewMonthlyProductMode(false);
@@ -5011,9 +5095,9 @@ export default function App() {
       )}
 
       {/* Agent: Create Daily Plan Modal */}
-      {isCreatePlanOpen && (
+      {isOnline && isCreatePlanOpen && (
         <CreateDailyPlanModal
-          isOpen={isCreatePlanOpen}
+          isOpen={isOnline && isCreatePlanOpen}
           onClose={() => setIsCreatePlanOpen(false)}
           clients={clients}
           existingPlans={dailyPlans}
@@ -5022,10 +5106,10 @@ export default function App() {
       )}
 
       {/* Agent: Execute Daily Plan Report Modal */}
-      {Boolean(executingPlanItem) && (
+      {isOnline && Boolean(executingPlanItem) && (
         <ExecutePlanModal
           planItem={executingPlanItem}
-          isOpen={!!executingPlanItem}
+          isOpen={isOnline && !!executingPlanItem}
           initialEditSoldProducts={executingPlanEditSoldMode}
           initialEditFinancialAction={executingPlanEditFinancialMode}
           onClose={() => {
@@ -5071,9 +5155,9 @@ export default function App() {
       )}
 
       {/* Admin: Warehouse Intake / Edit Modal (Omborga mahsulotlar kiritish va tahrirlash) */}
-      {isWarehouseModalOpen && (
+      {isOnline && isWarehouseModalOpen && (
         <WarehouseIntakeModal
-          isOpen={isWarehouseModalOpen}
+          isOpen={isOnline && isWarehouseModalOpen}
           onClose={() => {
             setIsWarehouseModalOpen(false);
             setEditingWarehouseProduct(null);
@@ -5097,6 +5181,7 @@ export default function App() {
           onClose={() => setIsWarehouseInventoryModalOpen(false)}
           products={warehouseProducts}
           onEditProduct={(prod) => {
+            if (guardOfflineMutation('Ombor mahsulotini tahrirlash')) return;
             setReturnToWarehouseInventory(true);
             setIsWarehouseInventoryModalOpen(false);
             setEditingWarehouseProduct(prod);
@@ -5104,6 +5189,7 @@ export default function App() {
           }}
           onDeleteProduct={handleDeleteWarehouseProduct}
           onOpenIntakeModal={() => {
+            if (guardOfflineMutation("Omborga mahsulot qo'shish")) return;
             setReturnToWarehouseInventory(true);
             setIsWarehouseInventoryModalOpen(false);
             setEditingWarehouseProduct(null);
@@ -5126,13 +5212,14 @@ export default function App() {
           onDeleteZakupIntake={handleDeleteZakupIntake}
           onOpenWarehouseInventory={() => setIsWarehouseInventoryModalOpen(true)}
           onOpenIntakeModal={() => {
+            if (guardOfflineMutation("Omborga mahsulot qo'shish")) return;
             setEditingWarehouseProduct(null);
             setIsWarehouseModalOpen(true);
           }}
         />
       )}
       {/* Admin: Confirmation Modal for Permanently Deleting a 1-Month Debt or Product Plan */}
-      {isAdmin && monthlyPlanToDelete && (
+      {isAdmin && isOnline && monthlyPlanToDelete && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
           <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-rose-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="p-5 sm:p-6 space-y-4">

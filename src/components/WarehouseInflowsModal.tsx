@@ -43,6 +43,8 @@ import { exportWarehouseInflowsToExcel } from '../utils/exportWarehouseInflowsEx
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
 import { requestExportVariant } from '../utils/exportVariantPrompt';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 
 interface Props {
   isOpen: boolean;
@@ -125,6 +127,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
   onOpenWarehouseInventory,
   onOpenIntakeModal,
 }) => {
+  const isOnline = useOnlineStatus();
   const [activeTab, setActiveTab] = useState<ActiveTab>('all');
   const [returnSplitFilter, setReturnSplitFilter] = useState<ReturnSplitFilter>('both');
   const [searchQuery, setSearchQuery] = useState('');
@@ -688,6 +691,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
   }, [products, returnsNotInWarehouse, zakupIntakes]);
 
   const openZakupEditor = (z: WarehouseZakupIntake) => {
+    if (guardOfflineMutation('Zakup yozuvini tahrirlash')) return;
     setConfirmDeleteZakupId(null);
     setEditingZakup(z);
     setEditZakupUnitType(z.unitType === 'package' ? 'package' : 'piece');
@@ -797,6 +801,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
 
   const handleSaveZakupEdit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardOfflineMutation('Zakup yozuvini saqlash')) return;
     if (!editingZakup || !onUpdateZakupIntake || !editZakupContext) return;
     if (editZakupContext.validQty <= 0) {
       setEditZakupError("Kirim miqdori 0 dan katta bo'lishi kerak!");
@@ -1012,11 +1017,14 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
             {onOpenIntakeModal && (
               <button
                 type="button"
+                disabled={!isOnline}
+                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Yangi kirim'}
                 onClick={() => {
+                  if (guardOfflineMutation('Omborga yangi mahsulot kiritish')) return;
                   onClose();
                   onOpenIntakeModal();
                 }}
-                className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition shadow-xs cursor-pointer"
+                className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <PackagePlus className="w-3.5 h-3.5" />
                 <span>Yangi kirim</span>
@@ -2107,11 +2115,14 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                     <div className="inline-flex items-center gap-1">
                                       <button
                                         type="button"
+                                        disabled={!isOnline}
+                                        title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                                         onClick={() => {
+                                          if (guardOfflineMutation("Zakup yozuvini o'chirish")) return;
                                           onDeleteZakupIntake(z.id);
                                           setConfirmDeleteZakupId(null);
                                         }}
-                                        className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
+                                        className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                                       >
                                         O&apos;chirish
                                       </button>
@@ -2128,9 +2139,10 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                       {onUpdateZakupIntake && (
                                         <button
                                           type="button"
+                                          disabled={!isOnline}
                                           onClick={() => openZakupEditor(z)}
-                                          className="p-1.5 rounded-lg text-violet-600 hover:text-violet-800 hover:bg-violet-50 transition cursor-pointer"
-                                          title="Zakup yozuvini tahrirlash"
+                                          className="p-1.5 rounded-lg text-violet-600 hover:text-violet-800 hover:bg-violet-50 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                          title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Zakup yozuvini tahrirlash'}
                                         >
                                           <Edit3 className="w-3.5 h-3.5" />
                                         </button>
@@ -2138,9 +2150,13 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                                       {onDeleteZakupIntake && (
                                         <button
                                           type="button"
-                                          onClick={() => setConfirmDeleteZakupId(z.id)}
-                                          className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                          title="Zakup yozuvini o'chirish"
+                                          disabled={!isOnline}
+                                          onClick={() => {
+                                            if (guardOfflineMutation("Zakup yozuvini o'chirish")) return;
+                                            setConfirmDeleteZakupId(z.id);
+                                          }}
+                                          className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                          title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "Zakup yozuvini o'chirish"}
                                         >
                                           <Trash2 className="w-3.5 h-3.5" />
                                         </button>
@@ -2182,7 +2198,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
       </div>
 
       {/* Zakup yozuvini barcha maydonlari bilan tahrirlash modali */}
-      {editingZakup && editZakupContext && (
+      {editingZakup && editZakupContext && isOnline && (
         <div
           className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
           onMouseDown={(e) => {

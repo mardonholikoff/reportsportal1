@@ -48,7 +48,8 @@ import {
 } from '../utils/warehouseChronology';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { useAuth } from '../hooks/useAuth';
-import { guardOfflineMutation } from '../utils/offlineGuard';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 
 export interface ProductDeliveryRecord {
   id: string;
@@ -89,6 +90,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
   userRole,
 }) => {
   const { user } = useAuth();
+  const isOnline = useOnlineStatus();
   const effectiveUserRole = userRole || user?.role || 'agent';
   const isAdmin = effectiveUserRole === 'admin';
   const [searchQuery, setSearchQuery] = useState('');
@@ -357,6 +359,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
 
   const openRestockEditor = (restockLogId: string) => {
     if (!isAdmin || !activeProduct) return;
+    if (guardOfflineMutation('Kirim yozuvini tahrirlash')) return;
     const rawHist = Array.isArray(activeProduct.stockHistory) ? activeProduct.stockHistory : [];
     const found = rawHist.find(
       (h) => h && h.id === restockLogId && h.changeType === 'restock_intake'
@@ -1556,12 +1559,15 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
             {isAdmin && (
               <button
                 type="button"
+                disabled={!isOnline}
+                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Yangi keldi'}
                 onClick={() => {
+                  if (guardOfflineMutation("Omborga yangi keldi (kirim) qo'shish")) return;
                   setIsRestockPanelOpen((prev) => !prev);
                   setRestockErrorMsg(null);
                 }}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer ${
-                  isRestockPanelOpen
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  isRestockPanelOpen && isOnline
                     ? 'bg-emerald-500 text-white ring-2 ring-emerald-300/60'
                     : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                 }`}
@@ -1586,7 +1592,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
           {chronology && activeProduct && (
             <div className="p-3.5 sm:p-4 bg-gradient-to-r from-slate-50 via-neutral-50 to-rose-50/40 border-b border-neutral-200 space-y-2.5">
               {/* YANGI KELDI (OMBORGA KIRIM YOKI ALOHIDA ZAKUP) PANELI — FAQAT ADMINLAR UCHUN */}
-              {isAdmin && (isRestockPanelOpen || restockSuccessMsg) && (
+              {isAdmin && isOnline && (isRestockPanelOpen || restockSuccessMsg) && (
                 <div
                   className={`p-3 sm:p-3.5 rounded-2xl border shadow-2xs space-y-2.5 animate-in fade-in duration-150 ${
                     restockMode === 'zakup'
@@ -2104,8 +2110,10 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                         >
                           <button
                             type="button"
+                            disabled={!isOnline}
+                            title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                             onClick={handleSaveRestock}
-                            className={`w-full h-9 px-3 rounded-xl text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer ${
+                            className={`w-full h-9 px-3 rounded-xl text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                               restockMode === 'zakup'
                                 ? 'bg-violet-700 hover:bg-violet-800 active:bg-violet-900'
                                 : 'bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900'
@@ -2636,8 +2644,10 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                         <div className={hasPackageForInit ? 'lg:col-span-2' : 'lg:col-span-3'}>
                           <button
                             type="button"
+                            disabled={!isOnline}
+                            title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Bosh qoldiqni saqlash'}
                             onClick={handleSaveInitialStockChange}
-                            className="w-full h-8 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-950 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer"
+                            className="w-full h-8 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-950 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                           >
                             <Save className="w-3.5 h-3.5 shrink-0" />
                             <span>Saqlash</span>
@@ -2735,11 +2745,13 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                                 {canEditRestock && (
                                   <button
                                     type="button"
+                                    disabled={!isOnline}
+                                    title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Tahrirlash'}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       openRestockEditor(log.id);
                                     }}
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
                                   >
                                     <Edit3 className="w-2.5 h-2.5" />
                                     <span>Tahrirlash</span>
@@ -2842,11 +2854,13 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
                                 {isEditableRestock && (
                                   <button
                                     type="button"
+                                    disabled={!isOnline}
+                                    title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Tahrirlash'}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       openRestockEditor(ev.id);
                                     }}
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
                                   >
                                     <Edit3 className="w-2.5 h-2.5" />
                                     <span>Tahrirlash</span>
@@ -3150,7 +3164,7 @@ export const ProductDeliveryHistoryModal: React.FC<Props> = ({
       </div>
 
       {/* Yangi keldi (restock_intake / zakup) yozuvini tahrirlash modali (Admin) */}
-      {isAdmin && editingRestockLog && activeProduct && chronology && (
+      {isAdmin && isOnline && editingRestockLog && activeProduct && chronology && (
         <div
           className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-neutral-900/65 backdrop-blur-xs overflow-y-auto"
           onMouseDown={(e) => {

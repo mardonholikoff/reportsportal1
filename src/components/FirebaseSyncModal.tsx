@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { storageService } from '../services/storage';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { formatDate } from '../utils/format';
-import { guardOfflineMutation } from '../utils/offlineGuard';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 import {
   X,
   Cloud,
@@ -175,8 +175,9 @@ export const FirebaseSyncModal: React.FC<Props> = ({
 
             <button
               onClick={handleManualSync}
-              disabled={isSyncing}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition disabled:opacity-50 min-h-[44px]"
+              disabled={!isOnline || isSyncing}
+              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px]"
             >
               <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
               <span>{isSyncing ? "Sinxronlanmoqda..." : "Hozir sinxronlash (Sync Now)"}</span>
@@ -201,10 +202,11 @@ export const FirebaseSyncModal: React.FC<Props> = ({
               </label>
               <input
                 type="text"
+                disabled={!isOnline}
                 placeholder="Masalan: savdo-nazorat-app"
                 value={projectId}
                 onChange={(e) => setProjectId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-200 focus:border-rose-500 text-xs font-mono text-neutral-900 outline-none"
+                className="w-full px-3 py-2 rounded-xl border border-neutral-200 focus:border-rose-500 text-xs font-mono text-neutral-900 outline-none disabled:bg-neutral-100 disabled:cursor-not-allowed"
               />
             </div>
 
@@ -214,10 +216,11 @@ export const FirebaseSyncModal: React.FC<Props> = ({
               </label>
               <input
                 type="text"
+                disabled={!isOnline}
                 placeholder="clients_ledger"
                 value={collectionName}
                 onChange={(e) => setCollectionName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-200 focus:border-rose-500 text-xs font-mono text-neutral-900 outline-none"
+                className="w-full px-3 py-2 rounded-xl border border-neutral-200 focus:border-rose-500 text-xs font-mono text-neutral-900 outline-none disabled:bg-neutral-100 disabled:cursor-not-allowed"
               />
             </div>
 
@@ -225,9 +228,10 @@ export const FirebaseSyncModal: React.FC<Props> = ({
               <input
                 type="checkbox"
                 id="autoSyncCheck"
+                disabled={!isOnline}
                 checked={autoSync}
                 onChange={(e) => setAutoSync(e.target.checked)}
-                className="w-4 h-4 text-rose-600 rounded border-neutral-300 focus:ring-rose-500"
+                className="w-4 h-4 text-rose-600 rounded border-neutral-300 focus:ring-rose-500 disabled:opacity-50 disabled:cursor-not-allowed"
               />
               <label htmlFor="autoSyncCheck" className="text-xs font-medium text-neutral-800 cursor-pointer">
                 Internet paydo bo'lganda avtomatik sinxronlash
@@ -237,7 +241,9 @@ export const FirebaseSyncModal: React.FC<Props> = ({
             <div className="pt-2 flex justify-end">
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-neutral-900 hover:bg-black text-white text-xs font-semibold transition min-h-[40px]"
+                disabled={!isOnline}
+                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+                className="px-4 py-2 rounded-xl bg-neutral-900 hover:bg-black text-white text-xs font-semibold transition min-h-[40px] disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 Sozlamalarni saqlash
               </button>
@@ -259,12 +265,18 @@ export const FirebaseSyncModal: React.FC<Props> = ({
                 <span>Zaxira nusxa (JSON)</span>
               </button>
 
-              <label className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-800 transition min-h-[40px] cursor-pointer">
+              <label
+                className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-800 transition min-h-[40px] ${
+                  isOnline ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'
+                }`}
+                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+              >
                 <Upload className="w-3.5 h-3.5 text-neutral-600" />
                 <span>Nusxadan tiklash</span>
                 <input
                   type="file"
                   accept=".json"
+                  disabled={!isOnline}
                   className="hidden"
                   onChange={handleFileImport}
                 />

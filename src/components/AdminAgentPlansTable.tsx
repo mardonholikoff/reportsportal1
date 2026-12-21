@@ -46,6 +46,8 @@ import {
 } from 'lucide-react';
 import { exportPlansDetailedToExcel } from '../utils/exportPlansDetailedExcel';
 import { requestExportVariant } from '../utils/exportVariantPrompt';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 
 interface Props {
   plans: DailyPlanItem[];
@@ -82,6 +84,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
   onReopenPlanItems,
   navigationTarget,
 }) => {
+  const isOnline = useOnlineStatus();
   const [searchTerm, setSearchTerm] = useState('');
   const [highlightedPlanId, setHighlightedPlanId] = useState<string | null>(null);
   // Admin kirganda birinchi bo'lib hali bajarilib yopilmaganlar ('jarayonda') ko'rinadi, yopilganlar faqat 'bajarildi'da turadi
@@ -651,12 +654,14 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
 
   const handleOpenRemoveSingle = (item: DailyPlanItem, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (guardOfflineMutation('Rejadan olib tashlash')) return;
     setRemoveModalTargetIds([item.id]);
     setRemoveReason('');
     setSelectedRemovePreset('');
   };
 
   const handleOpenRemoveBulk = () => {
+    if (guardOfflineMutation('Rejadan olib tashlash')) return;
     const validSelected = selectedPlanIds.filter((id) =>
       filteredPlans.some((p) => p.id === id)
     );
@@ -667,6 +672,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
   };
 
   const handleExecuteRemove = () => {
+    if (guardOfflineMutation('Rejadan olib tashlash')) return;
     if (!removeModalTargetIds || removeModalTargetIds.length === 0) return;
     const finalReason = (removeReason.trim() || selectedRemovePreset).trim();
     if (!finalReason) return;
@@ -1275,7 +1281,9 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={handleOpenRemoveBulk}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                disabled={!isOnline}
+                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>
@@ -1561,14 +1569,16 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                       {isClosed && onReopenPlanItems && (
                         <button
                           type="button"
-                          onClick={() =>
+                          disabled={!isOnline}
+                          onClick={() => {
+                            if (guardOfflineMutation('Rejani qayta ochish')) return;
                             onReopenPlanItems(
                               [item.id],
                               'Mijoz xronologiyasi / admin orqali tahrirlash uchun qayta ochildi'
-                            )
-                          }
-                          className="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition flex items-center gap-1 cursor-pointer shadow-2xs"
-                          title="Yopilgan rejani qayta ochish"
+                            );
+                          }}
+                          className="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition flex items-center gap-1 cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                          title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Yopilgan rejani qayta ochish'}
                         >
                           <Unlock className="w-3.5 h-3.5" />
                           <span>Qayta ochish</span>
@@ -1579,9 +1589,17 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                         getPlanFinancialActionData(item).totalFinancialAmount > 0 && (
                           <button
                             type="button"
-                            onClick={() => onOpenExecuteModal(item, false, true)}
-                            className="px-2.5 py-1 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-1 cursor-pointer shadow-2xs"
-                            title="Moliyaviy amaliyotga (to'lovga) o'zgartirish kiritish"
+                            disabled={!isOnline}
+                            onClick={() => {
+                              if (guardOfflineMutation("To'lovni tahrirlash")) return;
+                              onOpenExecuteModal(item, false, true);
+                            }}
+                            className="px-2.5 py-1 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-1 cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                            title={
+                              !isOnline
+                                ? OFFLINE_READ_ONLY_MESSAGE
+                                : "Moliyaviy amaliyotga (to'lovga) o'zgartirish kiritish"
+                            }
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>To&apos;lovni tahrirlash</span>
@@ -1592,9 +1610,17 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                         getPlanSoldProductsData(item).productsDelivered.length > 0 && (
                           <button
                             type="button"
-                            onClick={() => onOpenExecuteModal(item, true, false)}
-                            className="px-2.5 py-1 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition flex items-center gap-1 cursor-pointer shadow-2xs"
-                            title="Sotilgan mahsulotlarga va to'lov turiga o'zgartirish kiritish"
+                            disabled={!isOnline}
+                            onClick={() => {
+                              if (guardOfflineMutation('Mahsulotni tahrirlash')) return;
+                              onOpenExecuteModal(item, true, false);
+                            }}
+                            className="px-2.5 py-1 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition flex items-center gap-1 cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                            title={
+                              !isOnline
+                                ? OFFLINE_READ_ONLY_MESSAGE
+                                : "Sotilgan mahsulotlarga va to'lov turiga o'zgartirish kiritish"
+                            }
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Mahsulotni tahrirlash</span>
@@ -1602,9 +1628,10 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                         )}
                       <button
                         type="button"
+                        disabled={!isOnline}
                         onClick={(e) => handleOpenRemoveSingle(item, e)}
-                        className="px-2.5 py-1 rounded-xl bg-neutral-100 hover:bg-rose-100 text-rose-700 font-bold text-xs transition flex items-center gap-1 cursor-pointer border border-neutral-200"
-                        title="Rejadan olib tashlash"
+                        className="px-2.5 py-1 rounded-xl bg-neutral-100 hover:bg-rose-100 text-rose-700 font-bold text-xs transition flex items-center gap-1 cursor-pointer border border-neutral-200 disabled:opacity-45 disabled:cursor-not-allowed"
+                        title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Rejadan olib tashlash'}
                       >
                         <Trash2 className="w-3.5 h-3.5 text-rose-600" />
                         <span>O'chirish</span>
@@ -2082,14 +2109,16 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                         {isClosed && onReopenPlanItems && (
                           <button
                             type="button"
-                            onClick={() =>
+                            disabled={!isOnline}
+                            onClick={() => {
+                              if (guardOfflineMutation('Rejani qayta ochish')) return;
                               onReopenPlanItems(
                                 [item.id],
                                 'Mijoz xronologiyasi / admin orqali tahrirlash uchun qayta ochildi'
-                              )
-                            }
-                            className="px-2 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs"
-                            title="Yopilgan rejani qayta ochish"
+                              );
+                            }}
+                            className="px-2 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                            title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Yopilgan rejani qayta ochish'}
                           >
                             <Unlock className="w-3.5 h-3.5" />
                             <span>Qayta ochish</span>
@@ -2099,9 +2128,17 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                           getPlanFinancialActionData(item).totalFinancialAmount > 0 && (
                             <button
                               type="button"
-                              onClick={() => onOpenExecuteModal(item, false, true)}
-                              className="px-2 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[10.5px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs"
-                              title="Moliyaviy amaliyotni tahrirlash yoki bekor qilish"
+                              disabled={!isOnline}
+                              onClick={() => {
+                                if (guardOfflineMutation("To'lovni o'zgartirish")) return;
+                                onOpenExecuteModal(item, false, true);
+                              }}
+                              className="px-2 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[10.5px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                              title={
+                                !isOnline
+                                  ? OFFLINE_READ_ONLY_MESSAGE
+                                  : 'Moliyaviy amaliyotni tahrirlash yoki bekor qilish'
+                              }
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                               <span>To&apos;lovni o&apos;zgartirish</span>
@@ -2111,9 +2148,17 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                           getPlanSoldProductsData(item).productsDelivered.length > 0 && (
                             <button
                               type="button"
-                              onClick={() => onOpenExecuteModal(item, true, false)}
-                              className="px-2 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs"
-                              title="Sotilgan mahsulotlarni tahrirlash yoki bekor qilish"
+                              disabled={!isOnline}
+                              onClick={() => {
+                                if (guardOfflineMutation("Mahsulotni o'zgartirish")) return;
+                                onOpenExecuteModal(item, true, false);
+                              }}
+                              className="px-2 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                              title={
+                                !isOnline
+                                  ? OFFLINE_READ_ONLY_MESSAGE
+                                  : 'Sotilgan mahsulotlarni tahrirlash yoki bekor qilish'
+                              }
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                               <span>Mahsulotni o&apos;zgartirish</span>
@@ -2122,9 +2167,17 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                         {onOpenExecuteModal && (
                           <button
                             type="button"
-                            onClick={() => onOpenExecuteModal(item)}
-                            className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 hover:text-rose-900 border border-rose-200 transition cursor-pointer"
-                            title="Rejani tahrirlash / amaliyot qo'shish yoki bekor qilish"
+                            disabled={!isOnline}
+                            onClick={() => {
+                              if (guardOfflineMutation('Rejani tahrirlash')) return;
+                              onOpenExecuteModal(item);
+                            }}
+                            className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 hover:text-rose-900 border border-rose-200 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={
+                              !isOnline
+                                ? OFFLINE_READ_ONLY_MESSAGE
+                                : "Rejani tahrirlash / amaliyot qo'shish yoki bekor qilish"
+                            }
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
@@ -2139,9 +2192,10 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                         </button>
                         <button
                           type="button"
+                          disabled={!isOnline}
                           onClick={() => handleOpenRemoveSingle(item)}
-                          className="p-1.5 rounded-xl bg-neutral-100 hover:bg-rose-100 text-neutral-600 hover:text-rose-700 transition cursor-pointer"
-                          title="Rejadan olib tashlash"
+                          className="p-1.5 rounded-xl bg-neutral-100 hover:bg-rose-100 text-neutral-600 hover:text-rose-700 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Rejadan olib tashlash'}
                         >
                           <Trash2 className="w-4 h-4 text-rose-600" />
                         </button>
@@ -2407,12 +2461,15 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                 {onOpenExecuteModal && (
                   <button
                     type="button"
+                    disabled={!isOnline}
+                    title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                     onClick={() => {
+                      if (guardOfflineMutation('Rejani tahrirlash')) return;
                       const target = inspectedPlan;
                       setInspectedPlan(null);
                       onOpenExecuteModal(target);
                     }}
-                    className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                     <span>Tahrirlash / Bekor qilish</span>
@@ -2422,12 +2479,15 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                   getPlanFinancialActionData(inspectedPlan).totalFinancialAmount > 0 && (
                     <button
                       type="button"
+                      disabled={!isOnline}
+                      title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                       onClick={() => {
+                        if (guardOfflineMutation("To'lovni tahrirlash")) return;
                         const target = inspectedPlan;
                         setInspectedPlan(null);
                         onOpenExecuteModal(target, false, true);
                       }}
-                      className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>Moliyaviy amaliyotga o&apos;zgartirish kiritish</span>
@@ -2437,12 +2497,15 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                   getPlanSoldProductsData(inspectedPlan).productsDelivered.length > 0 && (
                     <button
                       type="button"
+                      disabled={!isOnline}
+                      title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                       onClick={() => {
+                        if (guardOfflineMutation('Mahsulotni tahrirlash')) return;
                         const target = inspectedPlan;
                         setInspectedPlan(null);
                         onOpenExecuteModal(target, true, false);
                       }}
-                      className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>Sotilgan mahsulotlarga o&apos;zgartirish kiritish</span>
@@ -2464,7 +2527,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
       {/* ========================================================= */}
       {/* REJADAN OLIB TASHLASH MODALI (Aniqmi + Majburiy izoh bilan) */}
       {/* ========================================================= */}
-      {removeModalTargetIds && removeModalTargetIds.length > 0 && (
+      {removeModalTargetIds && removeModalTargetIds.length > 0 && isOnline && (
         <div
           role="dialog"
           aria-modal="true"

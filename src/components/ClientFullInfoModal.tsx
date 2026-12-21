@@ -32,6 +32,8 @@ import {
   FileSpreadsheet,
 } from 'lucide-react';
 import { StickyTableWrapper } from './StickyTableWrapper';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 
 interface ClientFullInfoModalProps {
   isOpen: boolean;
@@ -169,6 +171,7 @@ export const ClientFullInfoModal: React.FC<ClientFullInfoModalProps> = ({
   currentUsername = 'adminc',
   onSaveMonthlyDetails,
 }) => {
+  const isOnline = useOnlineStatus();
   const isAdmin =
     userRole === 'admin' ||
     currentUsername === 'adminc' ||
@@ -798,6 +801,7 @@ export const ClientFullInfoModal: React.FC<ClientFullInfoModalProps> = ({
 
   const commitSave = (nextMap?: Record<string, ClientMonthlyInfoEntry>) => {
     if (!client || !isAdmin || !onSaveMonthlyDetails) return;
+    if (guardOfflineMutation("Oylik ma'lumotlarni saqlash")) return;
     const payload = nextMap || draftMonthly;
     onSaveMonthlyDetails(client.id, payload);
     setIsDirty(false);
@@ -1163,8 +1167,10 @@ export const ClientFullInfoModal: React.FC<ClientFullInfoModalProps> = ({
                 {isAdmin && onSaveMonthlyDetails && (
                   <button
                     type="button"
+                    disabled={!isOnline}
+                    title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                     onClick={() => commitSave()}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer shadow-xs ${
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer shadow-xs disabled:opacity-45 disabled:cursor-not-allowed ${
                       isDirty
                         ? 'bg-emerald-600 hover:bg-emerald-700 text-white animate-pulse'
                         : savedToast
@@ -1586,8 +1592,10 @@ export const ClientFullInfoModal: React.FC<ClientFullInfoModalProps> = ({
           {isAdmin && onSaveMonthlyDetails && isDirty && (
             <button
               type="button"
+              disabled={!isOnline}
+              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
               onClick={() => commitSave()}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition cursor-pointer flex items-center gap-1.5"
+              className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition cursor-pointer flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <Save className="w-3.5 h-3.5" />
               <span>Saqlash</span>
@@ -1596,7 +1604,7 @@ export const ClientFullInfoModal: React.FC<ClientFullInfoModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              if (isDirty && isAdmin) commitSave();
+              if (isDirty && isAdmin && isOnline) commitSave();
               onClose();
             }}
             className="px-4 py-2 rounded-xl text-xs font-bold text-neutral-700 bg-white hover:bg-neutral-100 border border-neutral-300 transition min-h-[40px] cursor-pointer"

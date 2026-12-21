@@ -28,6 +28,8 @@ import {
 import { requestExportVariant } from '../utils/exportVariantPrompt';
 import { resolveRawProductNameByVariant } from '../utils/productNameVariant';
 import { StickyTableWrapper } from './StickyTableWrapper';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 import {
   Search,
   Plus,
@@ -173,6 +175,7 @@ export const ClientTable: React.FC<Props> = ({
   userRole = 'admin',
   currentUsername,
 }) => {
+  const isOnline = useOnlineStatus();
   // Block selector: 'block1' (Mijozlar va qarzdorlik/haqdorlik) | 'block2' (Mahsulotlar asosida filtr va tahlil)
   const [activeClientBlock, setActiveClientBlock] = useState<'block1' | 'block2'>('block1');
 
@@ -2629,8 +2632,13 @@ export const ClientTable: React.FC<Props> = ({
               </p>
               {userRole === 'admin' && (
                 <button
-                  onClick={onOpenAddModal}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition shadow-xs cursor-pointer"
+                  onClick={() => {
+                    if (guardOfflineMutation("Yangi mijoz qo'shish")) return;
+                    onOpenAddModal();
+                  }}
+                  disabled={!isOnline}
+                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "Yangi mijoz qo'shish"}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Plus className="w-4 h-4 stroke-[2.5]" />
                   <span>Yangi mijoz qo'shish</span>
@@ -2759,9 +2767,13 @@ export const ClientTable: React.FC<Props> = ({
                               </button>
                               {userRole !== 'agent' && (
                                 <button
-                                  onClick={() => onEditClient(client)}
-                                  className="p-1.5 rounded-lg text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 transition min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer"
-                                  title="Tahrirlash"
+                                  onClick={() => {
+                                    if (guardOfflineMutation('Mijozni tahrirlash')) return;
+                                    onEditClient(client);
+                                  }}
+                                  disabled={!isOnline}
+                                  className="p-1.5 rounded-lg text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 transition min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Tahrirlash'}
                                 >
                                   <Edit className="w-4 h-4" />
                                 </button>
@@ -2769,9 +2781,17 @@ export const ClientTable: React.FC<Props> = ({
                               {canDelete && (
                                 <button
                                   type="button"
-                                  onClick={() => setClientToDelete(client)}
-                                  className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer"
-                                  title="Mijoz va ma'lumotlarini o'chirish"
+                                  onClick={() => {
+                                    if (guardOfflineMutation("Mijozni o'chirish")) return;
+                                    setClientToDelete(client);
+                                  }}
+                                  disabled={!isOnline}
+                                  className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                  title={
+                                    !isOnline
+                                      ? OFFLINE_READ_ONLY_MESSAGE
+                                      : "Mijoz va ma'lumotlarini o'chirish"
+                                  }
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </button>
@@ -2958,9 +2978,13 @@ export const ClientTable: React.FC<Props> = ({
 
                       {userRole !== 'agent' && (
                         <button
-                          onClick={() => onEditClient(client)}
-                          className="p-2 rounded-lg text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 transition min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer"
-                          title="Tahrirlash"
+                          onClick={() => {
+                            if (guardOfflineMutation('Mijozni tahrirlash')) return;
+                            onEditClient(client);
+                          }}
+                          disabled={!isOnline}
+                          className="p-2 rounded-lg text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 transition min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Tahrirlash'}
                         >
                           <Edit className="w-4 h-4" />
                         </button>
@@ -2969,9 +2993,17 @@ export const ClientTable: React.FC<Props> = ({
                       {canDelete && (
                         <button
                           type="button"
-                          onClick={() => setClientToDelete(client)}
-                          className="p-2 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer"
-                          title="Mijoz va ma'lumotlarini o'chirish"
+                          onClick={() => {
+                            if (guardOfflineMutation("Mijozni o'chirish")) return;
+                            setClientToDelete(client);
+                          }}
+                          disabled={!isOnline}
+                          className="p-2 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={
+                            !isOnline
+                              ? OFFLINE_READ_ONLY_MESSAGE
+                              : "Mijoz va ma'lumotlarini o'chirish"
+                          }
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -4165,7 +4197,7 @@ export const ClientTable: React.FC<Props> = ({
       )}
 
       {/* Custom Confirmation Modal for Deleting Client (Adminc & Adminc1 only) */}
-      {clientToDelete && (
+      {clientToDelete && isOnline && (
         <div
           role="dialog"
           aria-modal="true"
@@ -4215,12 +4247,15 @@ export const ClientTable: React.FC<Props> = ({
               </button>
               <button
                 type="button"
+                disabled={!isOnline}
+                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                 onClick={() => {
+                  if (guardOfflineMutation("Mijozni o'chirish")) return;
                   const id = clientToDelete.id;
                   setClientToDelete(null);
                   onDeleteClient(id);
                 }}
-                className="px-4 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white text-xs font-bold transition shadow-xs flex items-center gap-1.5 min-h-[42px] cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white text-xs font-bold transition shadow-xs flex items-center gap-1.5 min-h-[42px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>Ha, to'liq o'chirilsin</span>

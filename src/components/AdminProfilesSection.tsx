@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { guardOfflineMutation } from '../utils/offlineGuard';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 import {
   UserPlus,
   Pencil,
@@ -55,6 +56,7 @@ export const AdminProfilesSection: React.FC<Props> = ({
   onSaveProfiles,
   onFinalizeExpiredNow,
 }) => {
+  const isOnline = useOnlineStatus();
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [showDeletedList, setShowDeletedList] = useState(false);
 
@@ -136,6 +138,7 @@ export const AdminProfilesSection: React.FC<Props> = ({
   }, [profiles, deletedProfiles.length]);
 
   const openCreateModal = () => {
+    if (guardOfflineMutation("Yangi profil qo'shish")) return;
     setEditingProfile(null);
     setFormName('');
     setFormUsername('');
@@ -147,6 +150,7 @@ export const AdminProfilesSection: React.FC<Props> = ({
   };
 
   const openEditModal = (p: ManagedUserProfile) => {
+    if (guardOfflineMutation('Profilni tahrirlash')) return;
     setEditingProfile(p);
     setFormName(p.name);
     setFormUsername(p.username);
@@ -278,6 +282,7 @@ export const AdminProfilesSection: React.FC<Props> = ({
   };
 
   const handleToggleFreeze = (target: ManagedUserProfile) => {
+    if (guardOfflineMutation('Profil holatini o‘zgartirish')) return;
     if (target.isProtected || target.username === 'adminc1' || target.status === 'deleted') {
       return;
     }
@@ -416,8 +421,10 @@ export const AdminProfilesSection: React.FC<Props> = ({
 
         <button
           type="button"
+          disabled={!isOnline}
+          title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
           onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition min-h-[40px] cursor-pointer shrink-0"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition min-h-[40px] cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <UserPlus className="w-4 h-4" />
           <span>Yangi profil qo&apos;shish</span>
@@ -523,9 +530,14 @@ export const AdminProfilesSection: React.FC<Props> = ({
                     <div className="flex items-center justify-end gap-2 flex-wrap">
                       <button
                         type="button"
+                        disabled={!isOnline}
                         onClick={() => openEditModal(p)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-100 text-neutral-800 font-semibold transition min-h-[38px] cursor-pointer"
-                        title="Ism, parol yoki vakolatni tahrirlash"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-100 text-neutral-800 font-semibold transition min-h-[38px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        title={
+                          !isOnline
+                            ? OFFLINE_READ_ONLY_MESSAGE
+                            : 'Ism, parol yoki vakolatni tahrirlash'
+                        }
                       >
                         <Pencil className="w-3.5 h-3.5" />
                         <span>Tahrirlash</span>
@@ -540,8 +552,10 @@ export const AdminProfilesSection: React.FC<Props> = ({
                         <>
                           <button
                             type="button"
+                            disabled={!isOnline}
+                            title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
                             onClick={() => handleToggleFreeze(p)}
-                            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border font-semibold transition min-h-[38px] cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border font-semibold transition min-h-[38px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                               p.isFrozen
                                 ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
                                 : 'border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-900'
@@ -563,8 +577,13 @@ export const AdminProfilesSection: React.FC<Props> = ({
                           {isPendingDelete ? (
                             <button
                               type="button"
-                              onClick={() => handleCancelScheduledDelete(p)}
-                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-950 font-bold transition min-h-[38px] cursor-pointer"
+                              disabled={!isOnline}
+                              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+                              onClick={() => {
+                                if (guardOfflineMutation("O'chirishni bekor qilish")) return;
+                                handleCancelScheduledDelete(p);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-950 font-bold transition min-h-[38px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                               <span>Bekor qilish</span>
@@ -572,8 +591,13 @@ export const AdminProfilesSection: React.FC<Props> = ({
                           ) : (
                             <button
                               type="button"
-                              onClick={() => setDeleteConfirmTarget(p)}
-                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 font-semibold transition min-h-[38px] cursor-pointer"
+                              disabled={!isOnline}
+                              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+                              onClick={() => {
+                                if (guardOfflineMutation("Profilni o'chirish")) return;
+                                setDeleteConfirmTarget(p);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 font-semibold transition min-h-[38px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               <span>O&apos;chirish</span>
@@ -639,7 +663,7 @@ export const AdminProfilesSection: React.FC<Props> = ({
       )}
 
       {/* Add / Edit Profile Modal */}
-      {isFormOpen && (
+      {isFormOpen && isOnline && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
           role="dialog"
@@ -797,7 +821,7 @@ export const AdminProfilesSection: React.FC<Props> = ({
       )}
 
       {/* Delete Confirmation Modal (with 12-hour grace period explanation) */}
-      {deleteConfirmTarget && (
+      {deleteConfirmTarget && isOnline && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
           role="dialog"

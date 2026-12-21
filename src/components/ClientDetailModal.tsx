@@ -42,6 +42,8 @@ import {
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { SpecialClientAnalysisModal } from './SpecialClientAnalysisModal';
 import { ClientFullInfoModal } from './ClientFullInfoModal';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
 
 const getPresetDateRange = (preset: 'all' | 'today' | 'yesterday' | 'last7' | 'thisMonth') => {
   const now = new Date();
@@ -145,6 +147,7 @@ export const ClientDetailModal: React.FC<Props> = ({
   userRole = 'admin',
   currentUsername,
 }) => {
+  const isOnline = useOnlineStatus();
   const isAgent = userRole === 'agent';
   const canDelete = currentUsername === 'adminc' || currentUsername === 'adminc1';
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
@@ -1383,14 +1386,21 @@ export const ClientDetailModal: React.FC<Props> = ({
                             </td>
                             <td className="py-2.5 px-3 text-center">
                               <div className="inline-flex flex-col items-center gap-1">
-                                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                                <label
+                                  className={`inline-flex items-center gap-1.5 select-none ${
+                                    isOnline ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'
+                                  }`}
+                                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+                                >
                                   <input
                                     type="checkbox"
                                     checked={isDone}
-                                    onChange={() =>
+                                    disabled={!isOnline}
+                                    onChange={() => {
+                                      if (guardOfflineMutation('Eslatma holatini yangilash')) return;
                                       onToggleReminderStatus &&
-                                      onToggleReminderStatus(rem.id, client.id)
-                                    }
+                                        onToggleReminderStatus(rem.id, client.id);
+                                    }}
                                     className="sr-only"
                                   />
                                   <span
@@ -1421,15 +1431,17 @@ export const ClientDetailModal: React.FC<Props> = ({
                               <td className="py-2.5 px-3 text-center">
                                 <button
                                   type="button"
-                                  onClick={() =>
+                                  disabled={!isOnline}
+                                  onClick={() => {
+                                    if (guardOfflineMutation("Eslatmani o'chirish")) return;
                                     setConfirmDeleteReminder({
                                       id: rem.id,
                                       date: formatDateDMY(rem.reminderDate),
                                       note: rem.note || '',
-                                    })
-                                  }
-                                  className="p-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
-                                  title="Eslatmani o'chirish"
+                                    });
+                                  }}
+                                  className="p-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "Eslatmani o'chirish"}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -2147,17 +2159,23 @@ export const ClientDetailModal: React.FC<Props> = ({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() =>
+                                    disabled={!isOnline}
+                                    onClick={() => {
+                                      if (guardOfflineMutation('Rejani tahrirlash')) return;
                                       onNavigateToPlanDate({
                                         clientId: client.id,
                                         clientName: client.name,
                                         planId: p.planId,
                                         planDate: p.planDate,
                                         openEditModal: true,
-                                      })
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                                    title={
+                                      !isOnline
+                                        ? OFFLINE_READ_ONLY_MESSAGE
+                                        : `${formatDateDMY(p.planDate)} kungi rejani ochib o'zgartirish`
                                     }
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-bold transition cursor-pointer shadow-2xs"
-                                    title={`${formatDateDMY(p.planDate)} kungi rejani ochib o'zgartirish`}
                                   >
                                     <Edit className="w-3 h-3" />
                                     <span>O&apos;zgartirish</span>
@@ -2369,26 +2387,36 @@ export const ClientDetailModal: React.FC<Props> = ({
             {canDelete && !isConfirmingDelete && (
               <button
                 type="button"
-                onClick={() => setIsConfirmingDelete(true)}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-700 hover:bg-rose-100/80 transition min-h-[40px] cursor-pointer"
-                title="Mijoz va unga oid ma'lumotlarni o'chirish"
+                disabled={!isOnline}
+                onClick={() => {
+                  if (guardOfflineMutation("Mijozni o'chirish")) return;
+                  setIsConfirmingDelete(true);
+                }}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-700 hover:bg-rose-100/80 transition min-h-[40px] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                title={
+                  !isOnline
+                    ? OFFLINE_READ_ONLY_MESSAGE
+                    : "Mijoz va unga oid ma'lumotlarni o'chirish"
+                }
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>O'chirish</span>
               </button>
             )}
 
-            {canDelete && isConfirmingDelete && (
+            {canDelete && isConfirmingDelete && isOnline && (
               <div className="flex items-center gap-1.5 p-1 bg-rose-50 rounded-xl border border-rose-200">
                 <span className="text-[11px] font-bold text-rose-900 px-1.5">Rostanmi? O&apos;chirilsinmi?</span>
                 <button
                   type="button"
+                  disabled={!isOnline}
                   onClick={() => {
+                    if (guardOfflineMutation("Mijozni o'chirish")) return;
                     setIsConfirmingDelete(false);
                     onDelete(client.id);
                     onClose();
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-bold hover:bg-rose-800 transition cursor-pointer shadow-xs"
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-bold hover:bg-rose-800 transition cursor-pointer shadow-xs disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   Ha, o'chirish
                 </button>
@@ -2408,11 +2436,14 @@ export const ClientDetailModal: React.FC<Props> = ({
             {!isAgent && (
               <button
                 type="button"
+                disabled={!isOnline}
+                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Tahrirlash'}
                 onClick={() => {
+                  if (guardOfflineMutation('Mijozni tahrirlash')) return;
                   onClose();
                   onEdit(client);
                 }}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-700 hover:bg-rose-800 transition min-h-[40px] cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-700 hover:bg-rose-800 transition min-h-[40px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Edit className="w-3.5 h-3.5" />
                 <span>Tahrirlash</span>
@@ -2451,7 +2482,7 @@ export const ClientDetailModal: React.FC<Props> = ({
       />
 
       {/* Eslatmani o'chirish tasdiqlash modali */}
-      {confirmDeleteReminder && onDeleteReminder && (
+      {confirmDeleteReminder && onDeleteReminder && isOnline && (
         <div
           role="dialog"
           aria-modal="true"
