@@ -1462,16 +1462,10 @@ function mergeTwoCloudPayloads(
       plansMap.set(p.id, p);
       return;
     }
-    const latestMs = (item: any) =>
-      Math.max(
-        item.lastExecutedAt ? new Date(item.lastExecutedAt).getTime() : 0,
-        item.closedAt ? new Date(item.closedAt).getTime() : 0,
-        item.reopenedAt ? new Date(item.reopenedAt).getTime() : 0,
-        item.createdAt ? new Date(item.createdAt).getTime() : 0
-      );
-    if (latestMs(p) >= latestMs(ex)) {
-      plansMap.set(p.id, p);
+    if (!shouldIncomingPlanReplace(ex, p)) {
+      return;
     }
+    plansMap.set(p.id, p);
   };
   (baseSnap?.dailyPlans || []).forEach(addPlan);
   (overlayPayload.dailyPlans || []).forEach(addPlan);
@@ -2212,6 +2206,9 @@ function preparePlanPayloadForFirestore(plan: DailyPlanItem): any {
     if ((plan as any).lastClosedDateKey) {
       payload.lastClosedDateKey = (plan as any).lastClosedDateKey;
     }
+    if ((plan as any).updatedAt || plan.reopenedAt) {
+      payload.updatedAt = (plan as any).updatedAt || plan.reopenedAt;
+    }
     if (!payload.status || payload.status === 'yopildi') {
       payload.status = 'rejalashtirilgan';
     }
@@ -2260,13 +2257,73 @@ export function normalizeIncomingPlanFromFirestore(raw: any): DailyPlanItem {
     } else {
       item.closedWithoutAction = Boolean(item.closedWithoutAction);
     }
-  } else if (
-    item.lastClosedDateKey &&
-    /^\d{4}-\d{2}-\d{2}/.test(String(item.lastClosedDateKey).trim())
-  ) {
-    item.planDate = String(item.lastClosedDateKey).trim().slice(0, 10);
+  } else {
+    delete item.closedAt;
+    delete item.closedDisplayDate;
+    delete item.closedUpdatedAt;
+    delete item.closedBy;
+    delete item.closeReason;
+    delete item.closedClientDebt;
+    delete item.closedClientAdvance;
+    delete item.unperformedClose;
+    if (
+      item.lastClosedDateKey &&
+      /^\d{4}-\d{2}-\d{2}/.test(String(item.lastClosedDateKey).trim())
+    ) {
+      item.planDate = String(item.lastClosedDateKey).trim().slice(0, 10);
+    }
   }
   return item as DailyPlanItem;
+}
+
+function getPlanAuthoritativeMs(item: any): number {
+  if (!item || typeof item !== 'object') return 0;
+  const candidates = [
+    item.updatedAt,
+    item.closedUpdatedAt,
+    item.reopenedAt,
+    item.lastExecutedAt,
+    item.closedDisplayDate,
+    item.closedAt,
+    item.completedAt,
+    item.createdAt,
+  ];
+  let maxMs = 0;
+  for (const c of candidates) {
+    if (!c) continue;
+    const ms = new Date(c).getTime();
+    if (!isNaN(ms) && ms > maxMs) maxMs = ms;
+  }
+  return maxMs;
+}
+
+function getPlanCloseWallMsForMerge(item: any): number {
+  if (!item || typeof item !== 'object') return 0;
+  const candidates = [item.closedUpdatedAt, item.closedDisplayDate, item.closedAt];
+  let maxMs = 0;
+  for (const c of candidates) {
+    if (!c) continue;
+    const ms = new Date(c).getTime();
+    if (!isNaN(ms) && ms > maxMs) maxMs = ms;
+  }
+  return maxMs;
+}
+
+function shouldIncomingPlanReplace(existing: any, incoming: any): boolean {
+  const incClosed = Boolean(incoming?.isClosed || incoming?.status === 'yopildi');
+  const exClosed = Boolean(existing?.isClosed || existing?.status === 'yopildi');
+  const incReopenMs = incoming?.reopenedAt ? new Date(incoming.reopenedAt).getTime() || 0 : 0;
+  const exReopenMs = existing?.reopenedAt ? new Date(existing.reopenedAt).getTime() || 0 : 0;
+  const incCloseMs = getPlanCloseWallMsForMerge(incoming);
+  const exCloseMs = getPlanCloseWallMsForMerge(existing);
+
+  if (!incClosed && incReopenMs > 0 && exClosed) {
+    return incReopenMs >= exCloseMs;
+  }
+  if (incClosed && !exClosed && exReopenMs > 0) {
+    return incCloseMs > exReopenMs;
+  }
+  return getPlanAuthoritativeMs(incoming) >= getPlanAuthoritativeMs(existing);
 }
 
 // Sync Daily Plans (Single & Batched Bulk)
@@ -3376,14 +3433,7 @@ async function syncBidirectionalCloudAndRelay(
           plansMap.set(p.id, p);
           return;
         }
-        const getLatestPlanMs = (item: DailyPlanItem) => {
-          const t1 = item.lastExecutedAt ? new Date(item.lastExecutedAt).getTime() : 0;
-          const t2 = item.closedAt ? new Date(item.closedAt).getTime() : 0;
-          const t3 = item.reopenedAt ? new Date(item.reopenedAt).getTime() : 0;
-          const t4 = item.createdAt ? new Date(item.createdAt).getTime() : 0;
-          return Math.max(t1 || 0, t2 || 0, t3 || 0, t4 || 0);
-        };
-        if (getLatestPlanMs(p) >= getLatestPlanMs(existing)) {
+        if (shouldIncomingPlanReplace(existing, p)) {
           plansMap.set(p.id, p);
         }
       };

@@ -1550,7 +1550,17 @@ class StorageService {
           const existingReopenMs = existingPlan.reopenedAt
             ? new Date(existingPlan.reopenedAt).getTime()
             : 0;
-          if (!hasNewerReopenOrRemove && !existingClosed && closeWallMs > existingReopenMs) {
+          const existingReopenHistoryMs = Array.isArray(existingPlan.reopenHistory)
+            ? existingPlan.reopenHistory.reduce((mx, rh) => {
+                const t = rh?.reopenedAt ? new Date(rh.reopenedAt).getTime() : 0;
+                return !isNaN(t) && t > mx ? t : mx;
+              }, 0)
+            : 0;
+          const effectiveReopenMs = Math.max(
+            isNaN(existingReopenMs) ? 0 : existingReopenMs,
+            existingReopenHistoryMs
+          );
+          if (!hasNewerReopenOrRemove && !existingClosed && closeWallMs > effectiveReopenMs) {
             resultPlans[existingIdx] = {
               ...existingPlan,
               isClosed: true,
@@ -4037,12 +4047,22 @@ class StorageService {
       ) {
         const { wasClosed: closeWasClosedBefore, editContext: closeEditContext } =
           resolvePlanEditContext(p);
+        const prevReopenMs = p.reopenedAt ? new Date(p.reopenedAt).getTime() : 0;
+        const safeCloseWallMs = Math.max(
+          Date.now(),
+          !isNaN(prevReopenMs) && prevReopenMs > 0 ? prevReopenMs + 1000 : 0
+        );
+        const safeCloseWallIso = new Date(safeCloseWallMs).toISOString();
         p.isClosed = true;
         p.closedWithoutAction = isUnperformedClose;
         p.status = 'yopildi';
         p.closedAt = effectiveClosedAt;
         (p as any).closedDisplayDate = effectiveClosedAt;
-        (p as any).closedUpdatedAt = realWallNowStr;
+        (p as any).closedUpdatedAt = safeCloseWallIso;
+        (p as any).updatedAt = safeCloseWallIso;
+        delete p.reopenedAt;
+        delete p.reopenedBy;
+        delete p.reopenReason;
         if (hasValidClosedDateKey) {
           p.planDate = closedDateKey;
           (p as any).lastClosedDateKey = closedDateKey;
@@ -4275,12 +4295,31 @@ class StorageService {
         }
       }
 
+      // Ensure reopenedAt & updatedAt are strictly newer than any prior close/exec timestamp
+      const prevCloseUpdatedMs = (plan as any).closedUpdatedAt
+        ? new Date((plan as any).closedUpdatedAt).getTime()
+        : 0;
+      const prevClosedAtMs = plan.closedAt ? new Date(plan.closedAt).getTime() : 0;
+      const prevDisplayMs = (plan as any).closedDisplayDate
+        ? new Date((plan as any).closedDisplayDate).getTime()
+        : 0;
+      const prevExecMs = plan.lastExecutedAt ? new Date(plan.lastExecutedAt).getTime() : 0;
+      const prevMaxMs = Math.max(
+        isNaN(prevCloseUpdatedMs) ? 0 : prevCloseUpdatedMs,
+        isNaN(prevClosedAtMs) ? 0 : prevClosedAtMs,
+        isNaN(prevDisplayMs) ? 0 : prevDisplayMs,
+        isNaN(prevExecMs) ? 0 : prevExecMs
+      );
+      const reopenWallMs = Math.max(Date.now(), prevMaxMs > 0 ? prevMaxMs + 1000 : 0);
+      const reopenIso = new Date(reopenWallMs).toISOString();
+
       plan.isClosed = false;
       plan.closedWithoutAction = false;
       plan.status = 'rejalashtirilgan';
-      plan.reopenedAt = nowStr;
+      plan.reopenedAt = reopenIso;
       plan.reopenedBy = author;
       plan.reopenReason = finalReason;
+      (plan as any).updatedAt = reopenIso;
       delete plan.closedAt;
       delete (plan as any).closedDisplayDate;
       delete (plan as any).unperformedClose;
@@ -4294,7 +4333,7 @@ class StorageService {
         plan.reopenHistory = [];
       }
       plan.reopenHistory.unshift({
-        reopenedAt: nowStr,
+        reopenedAt: plan.reopenedAt || nowStr,
         reopenedBy: author,
         reopenReason: finalReason,
       });
@@ -4302,7 +4341,7 @@ class StorageService {
       const chgArr = [...(plan.changeHistory || [])];
       chgArr.unshift({
         id: 'chg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-        timestamp: nowStr,
+        timestamp: plan.reopenedAt || nowStr,
         planDate: closedDateYmd || planDateKey,
         actionKind: 'reopened',
         changedBy: author,
@@ -4330,12 +4369,13 @@ class StorageService {
       // Audit log & clear lastPlanCloseReason on client
       const client = this.getClients().find((c) => c.id === plan.clientId);
       if (client) {
+        const reopenLogMs = new Date(plan.reopenedAt || nowStr).getTime() || Date.now();
         const clientLogs = client.logs || [];
         clientLogs.unshift({
-          id: 'log_' + Date.now() + '_reopen',
+          id: `log_${reopenLogMs}_reopen`,
           clientId: client.id,
           author,
-          timestamp: nowStr,
+          timestamp: plan.reopenedAt || nowStr,
           type: 'visit_action',
           title: 'Reja qayta ochildi',
           details: `${author} tomonidan mijoz rejasi (${closedDateYmd || ''}) sanasiga qayta ochildi. Izoh: ${finalReason}`,
@@ -4345,7 +4385,7 @@ class StorageService {
           lastPlanClosedAt: undefined,
           lastPlanCloseReason: undefined,
           lastPlanClosedBy: undefined,
-          updatedAt: nowStr,
+          updatedAt: plan.reopenedAt || nowStr,
         });
       }
     }

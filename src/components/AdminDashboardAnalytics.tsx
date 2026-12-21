@@ -46,6 +46,10 @@ import {
   exportProductActivityToExcel,
   ProductActivityExportRow,
 } from '../utils/exportProductActivityExcel';
+import {
+  exportClientActivityToExcel,
+  ClientActivityExportRow,
+} from '../utils/exportClientActivityExcel';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
 import { buildWarehouseChronologyMap, ProductChronologyResult } from '../utils/warehouseChronology';
@@ -103,7 +107,7 @@ interface Props {
   warehouseProducts?: WarehouseProduct[];
   systemLogs?: SystemLog[];
   onDeleteWarehouseProduct?: (id: string) => void;
-  forcedBlockView?: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7' | 'block8';
+  forcedBlockView?: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7' | 'block8' | 'block9';
   userRole?: 'admin' | 'agent';
 }
 
@@ -180,9 +184,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   userRole = 'admin',
 }) => {
   const isAgent = userRole === 'agent';
-  // Navigation between blocks: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7' | 'block8'
+  // Navigation between blocks: 'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7' | 'block8' | 'block9'
   const [activeBlockView, setActiveBlockView] = useState<
-    'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7' | 'block8'
+    'block1' | 'block2' | 'block3' | 'block4' | 'block5' | 'block6' | 'block7' | 'block8' | 'block9'
   >(forcedBlockView || 'block1');
   const effectiveBlockView = forcedBlockView || activeBlockView;
 
@@ -4901,6 +4905,10 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       unitLabel: string;
       salesCount: number;
       lastSaleDate: string;
+      currentPieces: number;
+      currentStockFormatted: string;
+      lastArrivalDate: string;
+      initialIntakeDate: string;
     }> = [];
 
     for (let i = 0; i < internalProducts.length; i++) {
@@ -4914,13 +4922,19 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       let soldPieces = 0;
       let salesCount = 0;
       let lastSaleDate = '';
+      let latestRestockDate = '';
 
       // Strictly count ONLY genuine client deliveries/sales (eventType === 'sale').
       // Never count warehouse intakes (initial_intake / restock_intake / zakup), edits, or returns.
       for (let eIdx = 0; eIdx < events.length; eIdx++) {
         const ev = events[eIdx];
-        if (!ev || ev.eventType !== 'sale') continue;
-        const dStr = (ev.dateStr || '').trim();
+        if (!ev) continue;
+        const evDate = (ev.dateStr || '').trim();
+        if (ev.eventType === 'restock_intake' && evDate && (!latestRestockDate || evDate > latestRestockDate)) {
+          latestRestockDate = evDate;
+        }
+        if (ev.eventType !== 'sale') continue;
+        const dStr = evDate;
         if (dStr && (!lastSaleDate || dStr > lastSaleDate)) {
           lastSaleDate = dStr;
         }
@@ -4939,12 +4953,27 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       soldPieces = Math.round(soldPieces * 100) / 100;
       if (b8UnsoldOnly && soldPieces > 0) continue;
 
+      const unitLabel = p.pieceUnitName || 'dona';
+      const currentPieces = chron?.currentPieces ?? p.totalPieces ?? 0;
+      const currentStockFormatted =
+        chron?.currentFormatted?.primary || `${formatNumber(currentPieces)} ${unitLabel}`;
+      const initialIntakeDate = (
+        chron?.initialDate ||
+        (p.intakeDate ? p.intakeDate.slice(0, 10) : '') ||
+        (p.createdAt ? p.createdAt.slice(0, 10) : '')
+      ).trim();
+      const lastArrivalDate = latestRestockDate || initialIntakeDate;
+
       rows.push({
         product: p,
         soldPieces,
-        unitLabel: p.pieceUnitName || 'dona',
+        unitLabel,
         salesCount,
         lastSaleDate,
+        currentPieces,
+        currentStockFormatted,
+        lastArrivalDate,
+        initialIntakeDate,
       });
     }
 
@@ -4975,23 +5004,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     b8SortMode,
   ]);
 
-  const b8Stats = useMemo(() => {
-    let totalSoldPieces = 0;
-    let unsoldCount = 0;
-    let activeSoldProductsCount = 0;
-    block8Rows.forEach((r) => {
-      totalSoldPieces += r.soldPieces;
-      if (r.soldPieces > 0) activeSoldProductsCount += 1;
-      else unsoldCount += 1;
-    });
-    return {
-      totalRows: block8Rows.length,
-      totalSoldPieces: Math.round(totalSoldPieces * 100) / 100,
-      unsoldCount,
-      activeSoldProductsCount,
-    };
-  }, [block8Rows]);
-
   const handleExportProductActivityExcel = async () => {
     if (b8IsExporting || block8Rows.length === 0) return;
     const variant = await requestExportVariant({ actionLabel: 'Mahsulotlar faolligi (Excel)' });
@@ -5017,12 +5029,271 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         product: r.product,
         soldPieces: r.soldPieces,
         unitLabel: r.unitLabel,
+        currentStockFormatted: r.currentStockFormatted,
+        lastArrivalDate: r.lastArrivalDate ? formatDateDMY(r.lastArrivalDate) : '-',
       }));
-      await exportProductActivityToExcel(exportRows, parts.join(' | '), variant);
+      await exportProductActivityToExcel(exportRows, parts.join(' | '), variant, b8UnsoldOnly);
     } catch (err) {
       console.error('Block 8 Excel export error:', err);
     } finally {
       setB8IsExporting(false);
+    }
+  };
+
+  // =========================================================================
+  // 9-BLOK DATA & STATES (Mijozlar faolligi)
+  // =========================================================================
+  const [b9Search, setB9Search] = useState('');
+  const deferredB9Search = useDeferredValue(b9Search);
+  const [b9DaysInput, setB9DaysInput] = useState<string>('');
+  const [b9SortMode, setB9SortMode] = useState<'days_desc' | 'debt_desc' | 'name_asc'>('days_desc');
+  const [b9IsExporting, setB9IsExporting] = useState(false);
+
+  const b9ParsedMinDays = useMemo(() => {
+    const trimmed = b9DaysInput.trim();
+    if (!trimmed) return null;
+    const n = parseInt(trimmed, 10);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return n;
+  }, [b9DaysInput]);
+
+  const block9Rows = useMemo(() => {
+    if (effectiveBlockView !== 'block9') return [];
+    const plansForB9 = propPlans !== undefined ? propPlans : storageService.getDailyPlans();
+    const todayYmd = toLocalYMD(new Date());
+    const [ty, tm, td] = todayYmd.split('-').map(Number);
+    const todayLocalMs = new Date(ty, tm - 1, td).getTime();
+
+    type LastPayInfo = {
+      timestampMs: number;
+      dateYmd: string;
+      recipient: string;
+      amountUsd: number;
+      methodLabel: string;
+    };
+
+    const lastPayMap = new Map<string, LastPayInfo>();
+
+    const recordPayment = (
+      clientId: string,
+      rawTs: string | undefined | null,
+      amount: number,
+      recipientRaw: string | undefined | null,
+      methodLabel: string
+    ) => {
+      if (!clientId || !Number.isFinite(amount) || amount <= 0 || !rawTs) return;
+      const dateYmd = toLocalYMD(rawTs);
+      if (!dateYmd) return;
+      const parsedMs = new Date(rawTs).getTime();
+      const [py, pm, pd] = dateYmd.split('-').map(Number);
+      const timestampMs = Number.isFinite(parsedMs) ? parsedMs : new Date(py, pm - 1, pd).getTime();
+      const recipient = (recipientRaw || '').trim();
+      const existing = lastPayMap.get(clientId);
+
+      const isSameMomentSameAmt =
+        existing &&
+        Math.abs(existing.timestampMs - timestampMs) < 60000 &&
+        Math.abs(existing.amountUsd - amount) < 0.01;
+
+      if (
+        !existing ||
+        timestampMs > existing.timestampMs ||
+        (isSameMomentSameAmt && recipient && !existing.recipient) ||
+        (timestampMs === existing.timestampMs && recipient && !existing.recipient)
+      ) {
+        lastPayMap.set(clientId, {
+          timestampMs,
+          dateYmd,
+          recipient,
+          amountUsd: amount,
+          methodLabel: methodLabel || "To'lov",
+        });
+      }
+    };
+
+    const extractMethodFromText = (text: string): string => {
+      const lower = (text || '').toLowerCase();
+      if (lower.includes('karta')) return "Karta o'tkazma";
+      if (lower.includes('bank') || lower.includes('hisob raqam')) return "Bank o'tkazma";
+      if (lower.includes('qr')) return "QR to'lov";
+      if (lower.includes('naqd')) return 'Naqd pul';
+      return "To'lov";
+    };
+
+    // 1. Collect payments from daily plans
+    for (let i = 0; i < plansForB9.length; i++) {
+      const plan = plansForB9[i];
+      if (!plan || !plan.clientId) continue;
+      const planRecipient = plan.lastExecutedBy || plan.agentUsername || plan.createdBy || '';
+      const planTs = plan.lastExecutedAt || plan.completedAt || plan.planDate || plan.createdAt;
+
+      if (Array.isArray(plan.actionsHistory) && plan.actionsHistory.length > 0) {
+        for (let j = 0; j < plan.actionsHistory.length; j++) {
+          const act = plan.actionsHistory[j];
+          const actTs = act.timestamp || planTs;
+          const actRecipient = act.author || planRecipient;
+          if (act.financialAction && act.financialAction.amount > 0) {
+            recordPayment(
+              plan.clientId,
+              actTs,
+              act.financialAction.amount,
+              actRecipient,
+              act.financialAction.methodLabel || 'Naqd pul'
+            );
+          }
+          if (act.deliveryPayment && act.deliveryPayment.paidAmount > 0) {
+            recordPayment(
+              plan.clientId,
+              actTs,
+              act.deliveryPayment.paidAmount,
+              actRecipient,
+              act.deliveryPayment.paymentLabel || 'Naqd pul'
+            );
+          }
+        }
+      }
+
+      if (plan.financialAction && plan.financialAction.amount > 0) {
+        recordPayment(
+          plan.clientId,
+          planTs,
+          plan.financialAction.amount,
+          planRecipient,
+          plan.financialAction.methodLabel || 'Naqd pul'
+        );
+      }
+      if (plan.deliveryPayment && plan.deliveryPayment.paidAmount > 0) {
+        recordPayment(
+          plan.clientId,
+          planTs,
+          plan.deliveryPayment.paidAmount,
+          planRecipient,
+          plan.deliveryPayment.paymentLabel || 'Naqd pul'
+        );
+      }
+    }
+
+    // 2. Collect payments from client logs
+    for (let i = 0; i < internalClients.length; i++) {
+      const c = internalClients[i];
+      if (!c || !Array.isArray(c.logs)) continue;
+      for (let j = 0; j < c.logs.length; j++) {
+        const log = c.logs[j];
+        const titleLower = (log.title || '').toLowerCase();
+        const detailsLower = (log.details || '').toLowerCase();
+        const isPaymentLog =
+          log.type === 'payment' ||
+          titleLower.includes("to'lov") ||
+          titleLower.includes('tolov') ||
+          titleLower.includes('tushum') ||
+          detailsLower.includes("to'lov qabul");
+        if (!isPaymentLog) continue;
+
+        let amt = typeof log.amountChanged === 'number' && log.amountChanged > 0 ? log.amountChanged : 0;
+        if (!amt) {
+          const match = (log.details || '').match(/(\d+(?:[.,]\d+)?)\s*USD/i);
+          if (match) amt = parseFloat(match[1].replace(',', '.')) || 0;
+        }
+        if (amt <= 0) continue;
+
+        const method =
+          log.paymentMethodLabel || extractMethodFromText(`${log.title || ''} ${log.details || ''}`);
+        recordPayment(c.id, log.timestamp, amt, log.author, method);
+      }
+    }
+
+    const q = deferredB9Search.trim().toLowerCase();
+
+    const rows = internalClients
+      .map((client) => {
+        const lastPayment = lastPayMap.get(client.id) || null;
+        let daysSinceLastPayment: number | null = null;
+        if (lastPayment) {
+          const [ly, lm, ld] = lastPayment.dateYmd.split('-').map(Number);
+          const lastLocalMs = new Date(ly, lm - 1, ld).getTime();
+          daysSinceLastPayment = Math.max(0, Math.round((todayLocalMs - lastLocalMs) / 86400000));
+        }
+        const recipientDisplay = lastPayment?.recipient
+          ? getAgentDisplayName(lastPayment.recipient)
+          : '';
+        return {
+          client,
+          lastPayment,
+          daysSinceLastPayment,
+          recipientDisplay,
+          currentDebt: Number(client.currentDebt || 0),
+          currentAdvance: Number(client.currentAdvance || 0),
+        };
+      })
+      .filter((row) => {
+        if (b9ParsedMinDays !== null) {
+          if (row.daysSinceLastPayment !== null && row.daysSinceLastPayment < b9ParsedMinDays) {
+            return false;
+          }
+        }
+        if (q) {
+          const haystack = [
+            row.client.name,
+            row.client.phone,
+            row.client.region,
+            row.client.district,
+            row.recipientDisplay,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      });
+
+    rows.sort((a, b) => {
+      if (b9SortMode === 'name_asc') {
+        return (a.client.name || '').localeCompare(b.client.name || '', 'uz');
+      }
+      if (b9SortMode === 'debt_desc') {
+        if (b.currentDebt !== a.currentDebt) return b.currentDebt - a.currentDebt;
+        return (a.client.name || '').localeCompare(b.client.name || '', 'uz');
+      }
+      // days_desc: never paid first, then longest inactive days, then highest debt
+      const aDays = a.daysSinceLastPayment === null ? Number.POSITIVE_INFINITY : a.daysSinceLastPayment;
+      const bDays = b.daysSinceLastPayment === null ? Number.POSITIVE_INFINITY : b.daysSinceLastPayment;
+      if (bDays !== aDays) return bDays - aDays;
+      if (b.currentDebt !== a.currentDebt) return b.currentDebt - a.currentDebt;
+      return (a.client.name || '').localeCompare(b.client.name || '', 'uz');
+    });
+
+    return rows;
+  }, [effectiveBlockView, internalClients, propPlans, deferredB9Search, b9ParsedMinDays, b9SortMode]);
+
+  const handleExportClientActivityExcel = async () => {
+    if (b9IsExporting || block9Rows.length === 0) return;
+    try {
+      setB9IsExporting(true);
+      const parts: string[] = [];
+      if (b9ParsedMinDays !== null) {
+        parts.push(`Oxirgi ${b9ParsedMinDays} kundan beri to'lov qilmaganlar`);
+      } else {
+        parts.push('Barcha mijozlar');
+      }
+      if (deferredB9Search.trim()) {
+        parts.push(`Qidiruv: "${deferredB9Search.trim()}"`);
+      }
+      const exportRows: ClientActivityExportRow[] = block9Rows.map((row) => ({
+        clientName: row.client.name || "Noma'lum mijoz",
+        location: [row.client.region, row.client.district].filter(Boolean).join(', ') || undefined,
+        currentDebt: row.currentDebt,
+        currentAdvance: row.currentAdvance,
+        lastPaymentDateYmd: row.lastPayment?.dateYmd || null,
+        daysSinceLastPayment: row.daysSinceLastPayment,
+        recipientDisplay: row.recipientDisplay || "Noma'lum",
+        lastPaymentAmountUsd: row.lastPayment ? row.lastPayment.amountUsd : null,
+      }));
+      await exportClientActivityToExcel(exportRows, parts.join(' | '));
+    } catch (err) {
+      console.error('Block 9 Excel export error:', err);
+    } finally {
+      setB9IsExporting(false);
     }
   };
 
@@ -5140,6 +5411,19 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           >
             <TrendingUp className="w-4 h-4" />
             <span>8-Blok: Mahsulotlar faolligi</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveBlockView('block9')}
+            className={`flex-1 sm:flex-initial px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+              effectiveBlockView === 'block9'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-amber-950 bg-amber-50/80 hover:bg-amber-100 border border-amber-200/90'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>9-Blok: Mijozlar faolligi</span>
           </button>
         </div>
       )}
@@ -9268,18 +9552,6 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
-                <div className="text-[10px] text-emerald-200 uppercase font-semibold">Mahsulotlar</div>
-                <div className="text-sm sm:text-base font-bold font-mono text-white">
-                  {b8Stats.totalRows} ta
-                </div>
-              </div>
-              <div className="bg-white/10 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
-                <div className="text-[10px] text-emerald-200 uppercase font-semibold">Jami sotilgan</div>
-                <div className="text-sm sm:text-base font-bold font-mono text-emerald-300">
-                  {formatNumber(b8Stats.totalSoldPieces)} dona
-                </div>
-              </div>
               <button
                 type="button"
                 onClick={handleExportProductActivityExcel}
@@ -9636,7 +9908,11 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             <div className="p-3 sm:p-4">
               <div className="rounded-2xl border border-black overflow-hidden bg-white">
                 <StickyTableWrapper>
-                  <table className="w-full min-w-[640px] text-left text-xs border-collapse border border-black">
+                  <table
+                    className={`w-full ${
+                      b8UnsoldOnly ? 'min-w-[820px]' : 'min-w-[640px]'
+                    } text-left text-xs border-collapse border border-black`}
+                  >
                     <thead className="bg-emerald-50 text-neutral-900 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20">
                       <tr className="border-b-2 border-black">
                         <th className="py-3 px-3 w-16 text-center border-r border-b-2 border-black">
@@ -9645,9 +9921,23 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         <th className="py-3 px-4 border-r border-b-2 border-black">
                           Mahsulot nomi
                         </th>
-                        <th className="py-3 px-4 w-56 text-right border-b-2 border-black">
+                        <th
+                          className={`py-3 px-4 w-48 text-right border-b-2 border-black ${
+                            b8UnsoldOnly ? 'border-r' : ''
+                          }`}
+                        >
                           Sotilgan miqdori
                         </th>
+                        {b8UnsoldOnly && (
+                          <>
+                            <th className="py-3 px-4 w-48 text-right border-r border-b-2 border-black">
+                              Hozirgi qoldiq
+                            </th>
+                            <th className="py-3 px-4 w-40 text-center border-b-2 border-black">
+                              Kelgan sanasi
+                            </th>
+                          </>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-black">
@@ -9678,7 +9968,11 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                               </span>
                             ) : null}
                           </td>
-                          <td className="py-2.5 px-4 text-right font-mono border-b border-black">
+                          <td
+                            className={`py-2.5 px-4 text-right font-mono border-b border-black ${
+                              b8UnsoldOnly ? 'border-r' : ''
+                            }`}
+                          >
                             <span
                               className={`inline-block px-2.5 py-0.5 rounded-lg font-extrabold border ${
                                 row.soldPieces > 0
@@ -9688,6 +9982,270 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                             >
                               {formatNumber(row.soldPieces)} {row.unitLabel}
                             </span>
+                          </td>
+                          {b8UnsoldOnly && (
+                            <>
+                              <td className="py-2.5 px-4 text-right font-mono font-bold text-neutral-900 border-r border-b border-black whitespace-nowrap">
+                                <span
+                                  className={`inline-block px-2.5 py-0.5 rounded-lg border ${
+                                    row.currentPieces > 0
+                                      ? 'bg-blue-50 text-blue-900 border-blue-200'
+                                      : 'bg-neutral-100 text-neutral-600 border-neutral-300'
+                                  }`}
+                                >
+                                  {row.currentStockFormatted}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-4 text-center font-mono text-neutral-800 border-b border-black whitespace-nowrap">
+                                <div className="font-bold">
+                                  {row.lastArrivalDate ? formatDateDMY(row.lastArrivalDate) : '-'}
+                                </div>
+                                {row.initialIntakeDate &&
+                                  row.initialIntakeDate !== row.lastArrivalDate && (
+                                    <div className="text-[10px] text-neutral-500 font-sans mt-0.5">
+                                      Boshi: {formatDateDMY(row.initialIntakeDate)}
+                                    </div>
+                                  )}
+                              </td>
+                            </>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </StickyTableWrapper>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* 9-BLOK: MIJOZLAR FAOLLIGI                                 */}
+      {/* ========================================================= */}
+      {effectiveBlockView === 'block9' && (
+        <div className="bg-white rounded-3xl border border-amber-200 shadow-xs overflow-hidden">
+          <div className="p-4 sm:p-6 bg-gradient-to-r from-amber-950 via-neutral-900 to-amber-950 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <div className="w-8 h-8 rounded-xl bg-amber-600 text-white flex items-center justify-center shadow-xs">
+                  <Users className="w-4 h-4" />
+                </div>
+                <h2 className="text-base sm:text-xl font-bold font-display tracking-tight text-white">
+                  9-Blok: Mijozlar faolligi
+                </h2>
+              </div>
+              <p className="text-xs text-amber-100/80">
+                Kun kiriting va shu muddatdan beri to&apos;lov qilmagan mijozlar hamda ularning oxirgi to&apos;lovi holatini ko&apos;ring
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={handleExportClientActivityExcel}
+                disabled={b9IsExporting || block9Rows.length === 0}
+                className="flex items-center gap-2 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 disabled:opacity-50 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition min-h-[40px] cursor-pointer shrink-0"
+              >
+                <Download className={`w-4 h-4 ${b9IsExporting ? 'animate-bounce' : ''}`} />
+                <span>{b9IsExporting ? 'Yuklanmoqda...' : '9-Blok Excel (.xlsx)'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Filtrlar */}
+          <div className="p-4 bg-neutral-50/80 border-b border-neutral-200/80 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-end">
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                  Necha kundan beri to&apos;lov qilmagan (kun)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  inputMode="numeric"
+                  placeholder="Masalan: 30"
+                  value={b9DaysInput}
+                  onChange={(e) => setB9DaysInput(e.target.value.replace(/[^\d]/g, ''))}
+                  className="w-full px-3 py-2 text-xs font-mono font-bold bg-white rounded-xl border border-neutral-300 focus:border-amber-600 outline-none transition"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                  Mijoz yoki agent qidirish
+                </label>
+                <div className="relative">
+                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                  <input
+                    type="text"
+                    placeholder="Mijoz nomi, hudud..."
+                    value={b9Search}
+                    onChange={(e) => setB9Search(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-white rounded-xl border border-neutral-300 focus:border-amber-600 outline-none transition"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                  Saralash
+                </label>
+                <select
+                  value={b9SortMode}
+                  onChange={(e) => setB9SortMode(e.target.value as 'days_desc' | 'debt_desc' | 'name_asc')}
+                  className="w-full px-3 py-2 text-xs font-bold bg-white rounded-xl border border-neutral-300 focus:border-amber-600 outline-none transition cursor-pointer"
+                >
+                  <option value="days_desc">Eng uzoq to&apos;lov qilmaganlar</option>
+                  <option value="debt_desc">Eng katta qarz bo&apos;yicha</option>
+                  <option value="name_asc">Mijoz nomi bo&apos;yicha (A–Z)</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[7, 15, 30, 60].map((d) => {
+                  const active = b9DaysInput === String(d);
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setB9DaysInput(active ? '' : String(d))}
+                      className={`px-2.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        active
+                          ? 'bg-amber-600 text-white border-amber-700 shadow-2xs'
+                          : 'bg-white text-neutral-800 border-neutral-300 hover:bg-amber-50'
+                      }`}
+                    >
+                      {d} kun
+                    </button>
+                  );
+                })}
+                {(b9DaysInput || b9Search) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setB9DaysInput('');
+                      setB9Search('');
+                    }}
+                    className="px-2.5 py-2 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition cursor-pointer"
+                  >
+                    Tozalash
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {b9ParsedMinDays !== null && (
+              <div className="text-xs font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 flex items-center justify-between flex-wrap gap-2">
+                <span>
+                  Oxirgi <span className="font-mono text-amber-950">{b9ParsedMinDays}</span> kundan beri umuman to&apos;lov qilmagan mijozlar ko&apos;rsatilmoqda
+                </span>
+                <span className="font-mono text-rose-700">{block9Rows.length} ta mijoz</span>
+              </div>
+            )}
+          </div>
+
+          {block9Rows.length === 0 ? (
+            <div className="p-12 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
+                <Users className="w-6 h-6" />
+              </div>
+              <div className="text-sm font-bold text-neutral-800">
+                Mos keladigan mijoz topilmadi
+              </div>
+              <p className="text-xs text-neutral-500 max-w-md mx-auto">
+                Kiritilgan kunlar soni yoki qidiruv so&apos;zini o&apos;zgartirib ko&apos;ring.
+              </p>
+            </div>
+          ) : (
+            <div className="p-3 sm:p-4">
+              <div className="rounded-2xl border border-black overflow-hidden bg-white">
+                <StickyTableWrapper>
+                  <table className="w-full min-w-[720px] text-left text-xs border-collapse border border-black">
+                    <thead className="bg-amber-50 text-neutral-900 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20">
+                      <tr className="border-b-2 border-black">
+                        <th className="py-3 px-3 w-14 text-center border-r border-b-2 border-black">
+                          №
+                        </th>
+                        <th className="py-3 px-4 border-r border-b-2 border-black">
+                          Mijoz nomi
+                        </th>
+                        <th className="py-3 px-4 w-52 text-right border-r border-b-2 border-black">
+                          Qarzdorlik / Haqdorlik
+                        </th>
+                        <th className="py-3 px-4 w-80 border-b-2 border-black">
+                          Oxirgi to&apos;lov (sanasi, kimga va summasi)
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="bg-white divide-y divide-black">
+                      {block9Rows.map((row, idx) => (
+                        <tr
+                          key={row.client.id}
+                          className={`border-b border-black transition-colors ${
+                            idx % 2 === 1
+                              ? 'bg-neutral-50/70 hover:bg-amber-50/40'
+                              : 'bg-white hover:bg-amber-50/40'
+                          }`}
+                        >
+                          <td className="py-2.5 px-3 text-center font-mono font-bold text-neutral-700 border-r border-b border-black">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-4 font-bold text-neutral-900 border-r border-b border-black">
+                            <div>{row.client.name}</div>
+                            {(row.client.region || row.client.district) && (
+                              <div className="text-[10.5px] font-medium text-neutral-500 mt-0.5">
+                                {[row.client.region, row.client.district].filter(Boolean).join(', ')}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono border-r border-b border-black whitespace-nowrap">
+                            {row.currentDebt > 0 ? (
+                              <span className="inline-block px-2.5 py-0.5 rounded-lg font-extrabold bg-rose-50 text-rose-800 border border-rose-300">
+                                Qarzdor: {formatMoney(row.currentDebt)}
+                              </span>
+                            ) : row.currentAdvance > 0 ? (
+                              <span className="inline-block px-2.5 py-0.5 rounded-lg font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300">
+                                Haqdor: {formatMoney(row.currentAdvance)}
+                              </span>
+                            ) : (
+                              <span className="inline-block px-2.5 py-0.5 rounded-lg font-bold bg-neutral-100 text-neutral-600 border border-neutral-300">
+                                0 USD
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 border-b border-black">
+                            {row.lastPayment ? (
+                              <div className="space-y-0.5">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <span className="font-mono font-bold text-neutral-900">
+                                    {formatDateDMY(row.lastPayment.dateYmd)}
+                                  </span>
+                                  {row.daysSinceLastPayment !== null && (
+                                    <span className="text-[10.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300">
+                                      {row.daysSinceLastPayment === 0
+                                        ? 'Bugun'
+                                        : `${row.daysSinceLastPayment} kun oldin`}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-neutral-700 flex items-center justify-between gap-2 flex-wrap">
+                                  <span>
+                                    Kimga:{' '}
+                                    <strong className="text-neutral-900">
+                                      {row.recipientDisplay || 'Noma\'lum'}
+                                    </strong>
+                                  </span>
+                                  <span className="font-mono font-extrabold text-emerald-800">
+                                    {formatMoney(row.lastPayment.amountUsd)}
+                                  </span>
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="inline-block px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                                To&apos;lov qilmagan
+                              </span>
+                            )}
                           </td>
                         </tr>
                       ))}

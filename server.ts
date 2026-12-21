@@ -733,17 +733,59 @@ function scheduleSaveState(triggerMode: boolean | 'full' | 'device_only' | 'none
 
 function getRecordTimestamp(item: any): number {
   if (!item || typeof item !== 'object') return 0;
-  const tsStr =
-    item.updatedAt ||
-    item.closedUpdatedAt ||
-    item.lastExecutedAt ||
-    item.reopenedAt ||
-    item.closedAt ||
-    item.createdAt ||
-    item.timestamp;
-  if (!tsStr) return 0;
-  const ms = new Date(tsStr).getTime();
+  const candidates = [
+    item.updatedAt,
+    item.closedUpdatedAt,
+    item.reopenedAt,
+    item.lastExecutedAt,
+    item.closedDisplayDate,
+    item.closedAt,
+    item.completedAt,
+    item.createdAt,
+    item.timestamp,
+  ];
+  let maxMs = 0;
+  for (const c of candidates) {
+    if (!c) continue;
+    const ms = new Date(c).getTime();
+    if (!isNaN(ms) && ms > maxMs) maxMs = ms;
+  }
+  return maxMs;
+}
+
+function getPlanCloseMs(item: any): number {
+  if (!item || typeof item !== 'object') return 0;
+  const candidates = [item.closedUpdatedAt, item.closedDisplayDate, item.closedAt];
+  let maxMs = 0;
+  for (const c of candidates) {
+    if (!c) continue;
+    const ms = new Date(c).getTime();
+    if (!isNaN(ms) && ms > maxMs) maxMs = ms;
+  }
+  return maxMs;
+}
+
+function getPlanReopenMs(item: any): number {
+  if (!item || typeof item !== 'object' || !item.reopenedAt) return 0;
+  const ms = new Date(item.reopenedAt).getTime();
   return isNaN(ms) ? 0 : ms;
+}
+
+function shouldIncomingPlanReplaceServer(existing: any, incoming: any): boolean {
+  const incClosed = Boolean(incoming.isClosed || incoming.status === 'yopildi');
+  const exClosed = Boolean(existing.isClosed || existing.status === 'yopildi');
+  const incReopenMs = getPlanReopenMs(incoming);
+  const exReopenMs = getPlanReopenMs(existing);
+  const incCloseMs = getPlanCloseMs(incoming);
+  const exCloseMs = getPlanCloseMs(existing);
+
+  if (!incClosed && incReopenMs > 0 && exClosed) {
+    return incReopenMs >= exCloseMs;
+  }
+  if (incClosed && !exClosed && exReopenMs > 0) {
+    return incCloseMs > exReopenMs;
+  }
+  return getRecordTimestamp(incoming) >= getRecordTimestamp(existing);
 }
 
 function mergePayloadIntoState(
@@ -885,12 +927,8 @@ function mergePayloadIntoState(
       const existing = sharedState.dailyPlans[p.id];
       if (!existing) {
         sharedState.dailyPlans[p.id] = p;
-      } else {
-        const incomingMs = getRecordTimestamp(p);
-        const existingMs = getRecordTimestamp(existing);
-        if (incomingMs >= existingMs) {
-          sharedState.dailyPlans[p.id] = p;
-        }
+      } else if (shouldIncomingPlanReplaceServer(existing, p)) {
+        sharedState.dailyPlans[p.id] = p;
       }
     }
   }

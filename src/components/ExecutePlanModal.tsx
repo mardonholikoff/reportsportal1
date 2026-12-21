@@ -1033,28 +1033,46 @@ export const ExecutePlanModal: React.FC<Props> = ({
       setReminderError(null);
       setReminderSuccessMsg(null);
 
-      const soldSnapshot = getPlanSoldProductsData(planItem);
-      if (soldSnapshot.productsDelivered.length > 0) {
-        loadSoldProductsIntoForm(soldSnapshot);
-      } else if (initialEditSoldProducts) {
-        setIsEditingSoldProducts(true);
-        setHasProducts(true);
-        setIsPlannedActionConfirmed(true);
-      }
+      const reopenedNow = Boolean(planItem.reopenedAt && !planItem.closedAt);
+      const closedForAgent =
+        userRole !== 'admin' &&
+        !reopenedNow &&
+        Boolean(planItem.isClosed || planItem.status === 'yopildi');
 
+      const soldSnapshot = getPlanSoldProductsData(planItem);
       const finSnapshot = getPlanFinancialActionData(planItem);
-      if (
-        finSnapshot.financialAction &&
-        finSnapshot.totalFinancialAmount > 0
-      ) {
-        loadFinancialActionIntoForm(finSnapshot);
-      } else if (initialEditFinancialAction) {
-        setIsEditingFinancialAction(true);
-        setHasPayment(true);
-        setIsPlannedActionConfirmed(true);
+
+      if (closedForAgent) {
+        setIsEditingSoldProducts(false);
+        setHasProducts(false);
+        setIsEditingFinancialAction(false);
+        setHasPayment(false);
+        if (soldSnapshot.productsDelivered.length > 0) setIsSection3Open(true);
+        if (finSnapshot.financialAction && finSnapshot.totalFinancialAmount > 0) {
+          setIsSection2Open(true);
+        }
+      } else {
+        if (soldSnapshot.productsDelivered.length > 0) {
+          loadSoldProductsIntoForm(soldSnapshot);
+        } else if (initialEditSoldProducts) {
+          setIsEditingSoldProducts(true);
+          setHasProducts(true);
+          setIsPlannedActionConfirmed(true);
+        }
+
+        if (
+          finSnapshot.financialAction &&
+          finSnapshot.totalFinancialAmount > 0
+        ) {
+          loadFinancialActionIntoForm(finSnapshot);
+        } else if (initialEditFinancialAction) {
+          setIsEditingFinancialAction(true);
+          setHasPayment(true);
+          setIsPlannedActionConfirmed(true);
+        }
       }
     }
-  }, [isOpen, planItem?.id, initialEditSoldProducts, initialEditFinancialAction]);
+  }, [isOpen, planItem?.id, initialEditSoldProducts, initialEditFinancialAction, userRole]);
 
   const numExchangeRate = useMemo(() => {
     const r = parseFloat(splitExchangeRate);
@@ -2413,6 +2431,12 @@ export const ExecutePlanModal: React.FC<Props> = ({
     setSubmitError(null);
     const isReopenedActive = Boolean(planItem.reopenedAt && !planItem.closedAt);
     const isClosed = !isReopenedActive && Boolean(planItem.isClosed || planItem.status === 'yopildi');
+    if (isClosed && userRole !== 'admin') {
+      setSubmitError(
+        "Yopilgan rejani tahrirlash uchun avval uni 'Faol rejalarga qayta ochish' tugmasi orqali oching."
+      );
+      return;
+    }
 
     // 1. Financial data (Section 2 - supports single or multiple payment methods)
     const numPaymentAmount = totalPaymentUsd;
@@ -2645,8 +2669,9 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   const isReopenedActive = Boolean(planItem.reopenedAt && !planItem.closedAt);
   const isClosed = !isReopenedActive && Boolean(planItem.isClosed || planItem.status === 'yopildi');
-  const isProductSectionLocked = false;
-  const isFinancialSectionLocked = false;
+  const isAgentClosedReadOnly = isClosed && userRole !== 'admin';
+  const isProductSectionLocked = isAgentClosedReadOnly;
+  const isFinancialSectionLocked = isAgentClosedReadOnly;
   const totalDiscountAll = Math.max(
     0,
     Math.round((rawBaseDeliveredSum - totalDeliveredSum) * 100) / 100
@@ -2665,10 +2690,10 @@ export const ExecutePlanModal: React.FC<Props> = ({
                 </h2>
               </div>
               <div className="text-sm sm:text-xs text-neutral-700 mt-1.5 sm:mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <span className="font-mono font-bold text-neutral-900">{planItem.clientPhone}</span>
+                <span className="hidden sm:inline font-mono font-bold text-neutral-900">{planItem.clientPhone}</span>
                 {(planItem.clientAddress ||
                   [planItem.clientRegion, planItem.clientDistrict].filter(Boolean).join(', ')) && (
-                  <span className="flex items-center gap-1 text-neutral-600">
+                  <span className="hidden sm:flex items-center gap-1 text-neutral-600">
                     <MapPin className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-rose-600 shrink-0" />
                     <span className="truncate max-w-[260px]">
                       {[planItem.clientRegion, planItem.clientDistrict].filter(Boolean).join(', ') ||
@@ -2936,10 +2961,14 @@ export const ExecutePlanModal: React.FC<Props> = ({
                   <Lock className="w-5 h-5 text-neutral-600 shrink-0" />
                   <div className="text-xs">
                     <span className="font-bold block text-neutral-900">
-                      Ushbu mijoz bo&apos;yicha reja yakunlangan va yopilgan!
+                      {isAgentClosedReadOnly
+                        ? "Ushbu mijoz bo'yicha reja yakunlangan va yopilgan (faqat ko'rish rejimi)."
+                        : "Ushbu mijoz bo'yicha reja yakunlangan va yopilgan!"}
                     </span>
                     <span className="text-neutral-500">
-                      Quyida moliyaviy va mahsulot amaliyotlarini tahrirlashingiz, yangi qo&apos;shishingiz yoki butunlay bekor qilishingiz mumkin.
+                      {isAgentClosedReadOnly
+                        ? "Tahrirlash yoki o'zgartirish kiritish uchun avval rejani qayta oching."
+                        : "Quyida moliyaviy va mahsulot amaliyotlarini tahrirlashingiz, yangi qo'shishingiz yoki butunlay bekor qilishingiz mumkin."}
                     </span>
                   </div>
                 </div>
@@ -2981,31 +3010,6 @@ export const ExecutePlanModal: React.FC<Props> = ({
                     </span>
                   </div>
                 </div>
-                {!isClosed && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHasPayment(true);
-                      setIsSection2Open(true);
-                      syncConfirmationWithBlocks(true, hasProducts, hasReturns);
-                      const firstMethod = selectedPaymentMethods[0] || 'naqd';
-                      const amt = planItem.plannedAmount || 0;
-                      setMethodAmountsUsd((prev) => ({
-                        ...prev,
-                        [firstMethod]: amt > 0 ? amt : '',
-                      }));
-                      if (amt > 0 && numExchangeRate > 0) {
-                        setMethodAmountsUzs((prev) => ({
-                          ...prev,
-                          [firstMethod]: Math.round(amt * numExchangeRate),
-                        }));
-                      }
-                    }}
-                    className="px-3.5 py-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm sm:text-[11px] font-bold transition cursor-pointer shadow-2xs min-h-[42px] sm:min-h-0"
-                  >
-                    2-bo'limga to'lov sifatida qo'yish
-                  </button>
-                )}
               </div>
             )}
 
@@ -3174,7 +3178,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       +{formatMoney(hasPayment ? totalPaymentUsd : existingFinancialData.totalFinancialAmount)}
                     </span>
                   ) : null}
-                  {hasExistingFinancialAction && !isEditingFinancialAction && (
+                  {hasExistingFinancialAction && !isEditingFinancialAction && !isFinancialSectionLocked && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -3188,7 +3192,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       <span>Tahrirlash</span>
                     </button>
                   )}
-                  {hasExistingFinancialAction && (
+                  {hasExistingFinancialAction && !isFinancialSectionLocked && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -3294,7 +3298,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                     </div>
                   )}
 
-                  {isEditingFinancialAction && isClosed && (
+                  {isEditingFinancialAction && isClosed && !isFinancialSectionLocked && (
                     <div className="flex justify-end">
                       <button
                         type="button"
@@ -3356,16 +3360,18 @@ export const ExecutePlanModal: React.FC<Props> = ({
                             : ''}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => loadFinancialActionIntoForm(existingFinancialData)}
-                          className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>To&apos;lovni tahrirlash</span>
-                        </button>
-                      </div>
+                      {!isFinancialSectionLocked && (
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => loadFinancialActionIntoForm(existingFinancialData)}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>To&apos;lovni tahrirlash</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -3385,22 +3391,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
                           </span>
                         </div>
                       )}
-                      <div>
-                        <span className="text-xs sm:text-[11px] font-bold text-rose-900 block">
-                          To'lov turlari va summalar (bir yoki bir nechta to'lov usulini tanlang)
-                        </span>
-                        <span className="text-xs sm:text-[10px] text-neutral-600">
-                          Masalan: QR to'lovga 100,000 so'm va Naqd pulga 300,000 so'm kiritilsa, umumiy 400,000 so'm (USDda) hisoblanadi
-                        </span>
-                      </div>
-
                   {/* To'lov usuli tanlash (Bir nechta tanlash mumkin): Naqd pul, Bank, Karta, QR */}
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between flex-wrap gap-2">
-                      <label className="block text-xs sm:text-[11px] font-semibold text-neutral-700">
-                        To'lov turlarini tanlang (bir nechtasini bosib faollashtirish mumkin):
-                      </label>
-                    </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {FINANCIAL_PAYMENT_METHODS.map((m) => {
@@ -3827,7 +3819,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                       {existingSoldData.productsDelivered.length} ta tovar
                     </span>
                   ) : null}
-                  {hasExistingSoldProducts && !isEditingSoldProducts && (
+                  {hasExistingSoldProducts && !isEditingSoldProducts && !isProductSectionLocked && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -3869,6 +3861,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                   <input
                     type="checkbox"
                     id="hasProductsCheck"
+                    disabled={isProductSectionLocked}
                     checked={hasProducts}
                     onClick={(e) => e.stopPropagation()}
                     onChange={(e) => {
@@ -3902,7 +3895,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
               {isSection3Open && (
                 <div className="space-y-3.5 sm:space-y-3 animate-in fade-in duration-100">
-                  {!hasProducts && !hasExistingSoldProducts && !isEditingSoldProducts && (
+                  {!hasProducts && !hasExistingSoldProducts && !isEditingSoldProducts && !isProductSectionLocked && (
                     <div className="p-3.5 rounded-2xl bg-indigo-50/60 border border-indigo-200 flex items-center justify-between flex-wrap gap-2">
                       <span className="text-sm sm:text-xs font-semibold text-indigo-950">
                         Mijozga yangi mahsulot topshirilgan bo&apos;lsa, kiriting:
@@ -3925,7 +3918,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
                     </div>
                   )}
 
-                  {isEditingSoldProducts && isClosed && (
+                  {isEditingSoldProducts && isClosed && !isProductSectionLocked && (
                     <div className="flex justify-end">
                       <button
                         type="button"
@@ -3987,27 +3980,29 @@ export const ExecutePlanModal: React.FC<Props> = ({
                           ))}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => loadSoldProductsIntoForm(existingSoldData)}
-                          className="px-3 py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>Berilgan mahsulotlarni tahrirlash</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            loadSoldProductsIntoForm(existingSoldData);
-                            setProducts((prev) => [createEmptyProductRow(), ...prev]);
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-800 border border-rose-200 text-xs font-bold transition cursor-pointer flex items-center gap-1"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Qo&apos;shimcha yangi mahsulot qo&apos;shish</span>
-                        </button>
-                      </div>
+                      {!isProductSectionLocked && (
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => loadSoldProductsIntoForm(existingSoldData)}
+                            className="px-3 py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Berilgan mahsulotlarni tahrirlash</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              loadSoldProductsIntoForm(existingSoldData);
+                              setProducts((prev) => [createEmptyProductRow(), ...prev]);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-800 border border-rose-200 text-xs font-bold transition cursor-pointer flex items-center gap-1"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Qo&apos;shimcha yangi mahsulot qo&apos;shish</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -5828,13 +5823,28 @@ export const ExecutePlanModal: React.FC<Props> = ({
                   type="button"
                   onClick={onClose}
                   className={`px-3.5 py-2.5 sm:py-2 rounded-xl border border-neutral-300 sm:border-neutral-200 text-sm sm:text-xs font-bold sm:font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer min-h-[48px] sm:min-h-[40px] ${
-                    isClosed ? '' : 'col-span-2 sm:col-span-1 order-3 sm:order-1'
+                    isClosed
+                      ? isAgentClosedReadOnly && !onQuickReopen
+                        ? 'col-span-2 sm:col-span-1'
+                        : ''
+                      : 'col-span-2 sm:col-span-1 order-3 sm:order-1'
                   }`}
                 >
-                  Bekor qilish
+                  {isAgentClosedReadOnly ? 'Yopish' : 'Bekor qilish'}
                 </button>
 
-                {isClosed ? (
+                {isAgentClosedReadOnly ? (
+                  onQuickReopen ? (
+                    <button
+                      type="button"
+                      onClick={() => onQuickReopen(planItem.id)}
+                      className="px-4 py-2.5 sm:py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white text-sm sm:text-xs font-extrabold shadow-xs transition cursor-pointer min-h-[48px] sm:min-h-[40px] flex items-center justify-center gap-1.5"
+                    >
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span>Qayta ochish</span>
+                    </button>
+                  ) : null
+                ) : isClosed ? (
                   <button
                     type="submit"
                     form="execute-plan-form"

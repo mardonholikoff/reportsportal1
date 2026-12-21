@@ -40,6 +40,7 @@ interface ClosedClientEntry {
   clientId: string;
   clientName: string;
   plans: DailyPlanItem[];
+  isEmptyClosed: boolean;
 }
 
 function revokeDualAssets(assets: DualYukXatiAssets | null) {
@@ -100,14 +101,37 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
           clientId: p.clientId,
           clientName: displayName,
           plans: [p],
+          isEmptyClosed: false,
         });
       }
     });
 
-    return Array.from(grouped.values()).sort((a, b) =>
-      a.clientName.localeCompare(b.clientName, 'uz')
-    );
-  }, [plans, selectedDate, clientsMap]);
+    return Array.from(grouped.values())
+      .map((entry) => {
+        const clientObj = clientsMap.get(entry.clientId);
+        const data = extractYukXatiData(
+          entry.plans,
+          clientObj,
+          selectedDate,
+          resolvedWarehouseProducts
+        );
+        const hasReturnedProducts = entry.plans.some(
+          (p) =>
+            (Array.isArray(p.productsReturned) && p.productsReturned.length > 0) ||
+            (Array.isArray(p.actionsHistory) &&
+              p.actionsHistory.some(
+                (a) => Array.isArray(a.productsReturned) && a.productsReturned.length > 0
+              ))
+        );
+        const isEmptyClosed =
+          data.products.length === 0 && data.payments.length === 0 && !hasReturnedProducts;
+        return {
+          ...entry,
+          isEmptyClosed,
+        };
+      })
+      .sort((a, b) => a.clientName.localeCompare(b.clientName, 'uz'));
+  }, [plans, selectedDate, clientsMap, resolvedWarehouseProducts]);
 
   useEffect(() => {
     return () => {
@@ -788,8 +812,16 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
                 onClick={() => handleSelectClient(entry)}
                 className="w-full text-left px-3.5 py-2.5 rounded-xl border border-black bg-white hover:bg-rose-50/60 active:bg-rose-100/70 transition flex items-center justify-between gap-2 shadow-2xs cursor-pointer group"
               >
-                <span className="font-bold text-xs sm:text-sm text-neutral-900 truncate">
-                  {entry.clientName}
+                <span className="flex items-center gap-2 min-w-0">
+                  {entry.isEmptyClosed && (
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-red-600 shrink-0"
+                      title="Moliyaviy va mahsulot amaliyotisiz yopilgan"
+                    />
+                  )}
+                  <span className="font-bold text-xs sm:text-sm text-neutral-900 truncate">
+                    {entry.clientName}
+                  </span>
                 </span>
                 <FileText className="w-4 h-4 text-neutral-400 group-hover:text-rose-700 shrink-0 transition" />
               </button>

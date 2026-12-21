@@ -6,12 +6,15 @@ export interface ProductActivityExportRow {
   product: WarehouseProduct;
   soldPieces: number;
   unitLabel: string;
+  currentStockFormatted?: string;
+  lastArrivalDate?: string;
 }
 
 export async function exportProductActivityToExcel(
   rows: ProductActivityExportRow[],
   filterTitle = 'Barcha vaqt',
-  nameVariant: ProductNameVariant = 'primary'
+  nameVariant: ProductNameVariant = 'primary',
+  showUnsoldColumns = false
 ): Promise<void> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Savdo Boshqaruv Tizimi';
@@ -28,14 +31,25 @@ export async function exportProductActivityToExcel(
     right: { style: 'thin', color: { argb: 'FF000000' } },
   };
 
-  const headers = [
-    { header: '№', width: 8 },
-    { header: 'Mahsulot nomi', width: 48 },
-    { header: 'Sotilgan miqdori', width: 24 },
-  ];
+  const headers = showUnsoldColumns
+    ? [
+        { header: '№', width: 8 },
+        { header: 'Mahsulot nomi', width: 44 },
+        { header: 'Sotilgan miqdori', width: 20 },
+        { header: 'Hozirgi qoldiq', width: 24 },
+        { header: 'Kelgan sanasi', width: 20 },
+      ]
+    : [
+        { header: '№', width: 8 },
+        { header: 'Mahsulot nomi', width: 48 },
+        { header: 'Sotilgan miqdori', width: 24 },
+      ];
+
+  const lastColLetter = showUnsoldColumns ? 'E' : 'C';
+  const totalCols = headers.length;
 
   // 1. Title Row (Row 1)
-  sheet.mergeCells('A1:C1');
+  sheet.mergeCells(`A1:${lastColLetter}1`);
   const titleCell = sheet.getCell('A1');
   titleCell.value = `8-BLOK: MAHSULOTLAR FAOLLIGI (${new Date().toLocaleDateString('uz-UZ')})`;
   titleCell.font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -49,7 +63,7 @@ export async function exportProductActivityToExcel(
   sheet.getRow(1).height = 28;
 
   // 2. Subtitle / Filter Row (Row 2)
-  sheet.mergeCells('A2:C2');
+  sheet.mergeCells(`A2:${lastColLetter}2`);
   const subCell = sheet.getCell('A2');
   subCell.value = `Filtr: ${filterTitle} | Jami mahsulotlar: ${rows.length} ta`;
   subCell.font = { name: 'Arial', size: 10, italic: true, color: { argb: 'FF334155' } };
@@ -66,7 +80,7 @@ export async function exportProductActivityToExcel(
   sheet.getRow(3).values = headers.map((h) => h.header);
   sheet.getRow(3).height = 26;
 
-  for (let col = 1; col <= headers.length; col++) {
+  for (let col = 1; col <= totalCols; col++) {
     const cell = sheet.getRow(3).getCell(col);
     cell.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
     cell.fill = {
@@ -75,7 +89,7 @@ export async function exportProductActivityToExcel(
       fgColor: { argb: 'FF065F46' },
     };
     cell.alignment = {
-      horizontal: col === 1 ? 'center' : col === 3 ? 'right' : 'left',
+      horizontal: col === 1 || col === 5 ? 'center' : col === 3 || col === 4 ? 'right' : 'left',
       vertical: 'middle',
       wrapText: true,
     };
@@ -93,16 +107,24 @@ export async function exportProductActivityToExcel(
     totalSoldPieces += sold;
 
     const row = sheet.getRow(rowNumber);
-    row.values = [index + 1, displayName, `${sold} ${item.unitLabel}`];
+    row.values = showUnsoldColumns
+      ? [
+          index + 1,
+          displayName,
+          `${sold} ${item.unitLabel}`,
+          item.currentStockFormatted || '-',
+          item.lastArrivalDate || '-',
+        ]
+      : [index + 1, displayName, `${sold} ${item.unitLabel}`];
     row.height = 22;
 
-    for (let col = 1; col <= 3; col++) {
+    for (let col = 1; col <= totalCols; col++) {
       const cell = row.getCell(col);
       cell.border = blackBorder;
       cell.font = {
         name: 'Arial',
         size: 10,
-        bold: col === 3,
+        bold: col === 3 || col === 4,
       };
       if (index % 2 === 1) {
         cell.fill = {
@@ -111,9 +133,9 @@ export async function exportProductActivityToExcel(
           fgColor: { argb: 'FFF8FAFC' },
         };
       }
-      if (col === 1) {
+      if (col === 1 || col === 5) {
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
-      } else if (col === 3) {
+      } else if (col === 3 || col === 4) {
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
       } else {
         cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
@@ -124,14 +146,22 @@ export async function exportProductActivityToExcel(
   // 5. Summary Row
   const summaryRowNum = 4 + rows.length;
   const summaryRow = sheet.getRow(summaryRowNum);
-  summaryRow.values = [
-    '',
-    `JAMI (${rows.length} ta mahsulot)`,
-    `${Math.round(totalSoldPieces * 100) / 100} dona`,
-  ];
+  summaryRow.values = showUnsoldColumns
+    ? [
+        '',
+        `JAMI (${rows.length} ta mahsulot)`,
+        `${Math.round(totalSoldPieces * 100) / 100} dona`,
+        '',
+        '',
+      ]
+    : [
+        '',
+        `JAMI (${rows.length} ta mahsulot)`,
+        `${Math.round(totalSoldPieces * 100) / 100} dona`,
+      ];
   summaryRow.height = 24;
 
-  for (let col = 1; col <= 3; col++) {
+  for (let col = 1; col <= totalCols; col++) {
     const cell = summaryRow.getCell(col);
     cell.border = blackBorder;
     cell.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FF064E3B' } };
@@ -141,7 +171,7 @@ export async function exportProductActivityToExcel(
       fgColor: { argb: 'FFD1FAE5' },
     };
     cell.alignment = {
-      horizontal: col === 3 ? 'right' : 'left',
+      horizontal: col === 3 || col === 4 ? 'right' : col === 5 ? 'center' : 'left',
       vertical: 'middle',
     };
   }

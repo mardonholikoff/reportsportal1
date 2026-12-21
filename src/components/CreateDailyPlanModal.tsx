@@ -88,9 +88,30 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
   const [planDate, setPlanDate] = useState<string>(getTodayDateStr);
 
   useEffect(() => {
-    if (isOpen) {
-      setPlanDate(getTodayDateStr());
-    }
+    if (!isOpen) return;
+    setPlanDate(getTodayDateStr());
+
+    const scrollY = window.scrollY;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevBodyPosition = document.body.style.position;
+    const prevBodyTop = document.body.style.top;
+    const prevBodyWidth = document.body.style.width;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    document.body.style.position = 'fixed';
+    document.body.style.top = `-${scrollY}px`;
+    document.body.style.width = '100%';
+
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.body.style.position = prevBodyPosition;
+      document.body.style.top = prevBodyTop;
+      document.body.style.width = prevBodyWidth;
+      window.scrollTo(0, scrollY);
+    };
   }, [isOpen]);
 
   // Search & Filter States
@@ -364,8 +385,8 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-      <div className="relative w-full max-w-3xl bg-white rounded-3xl shadow-2xl border border-rose-100 my-4 overflow-hidden animate-in fade-in zoom-in-95 duration-150 flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs overflow-hidden overscroll-contain touch-none">
+      <div className="relative w-full max-w-3xl bg-white rounded-3xl shadow-2xl border border-rose-100 my-1 sm:my-4 overflow-hidden animate-in fade-in zoom-in-95 duration-150 flex flex-col max-h-[94dvh] sm:max-h-[92vh] touch-auto">
         {/* Header */}
         <div className="px-5 sm:px-6 py-4 bg-gradient-to-r from-rose-50/80 via-white to-rose-50/50 border-b border-rose-100 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
@@ -406,23 +427,6 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
                 <Clock className="w-3.5 h-3.5 text-rose-700" />
                 <span>Reja sanasini belgilash:</span>
               </span>
-              {planDate === getTodayDateStr() ? (
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                  Bugun
-                </span>
-              ) : planDate === getYesterdayDateStr() ? (
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
-                  Kecha
-                </span>
-              ) : planDate === getTomorrowDateStr() ? (
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-200">
-                  Ertaga
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-200">
-                  Maxsus sana
-                </span>
-              )}
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -486,7 +490,7 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
               </div>
               <input
                 type="text"
-                placeholder="Mijoz ismi yoki tashkilot nomi..."
+                placeholder=""
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full pl-9 pr-4 py-2 bg-white rounded-xl border border-neutral-200 focus:border-rose-500 focus:ring-1 focus:ring-rose-200 text-xs sm:text-sm text-neutral-900 outline-none"
@@ -615,31 +619,43 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Collapsible Filter Panel: Compact, max-height limited, doesn't block clients */}
+          {/* Collapsible Filter Panel: Compact layout with no internal scroll needed on mobile */}
           {showFiltersPanel && (
-            <div className="p-3 bg-white rounded-2xl border border-rose-200 shadow-sm space-y-2.5 text-xs animate-in fade-in duration-150 max-h-52 sm:max-h-64 overflow-y-auto">
-              <div className="flex items-center justify-between pb-1.5 border-b border-neutral-100">
+            <div className="p-2 sm:p-2.5 bg-white rounded-2xl border border-rose-200 shadow-sm space-y-1.5 text-xs animate-in fade-in duration-150">
+              <div className="flex items-center justify-between pb-1 border-b border-neutral-100">
                 <span className="font-bold text-neutral-900 text-[11px] flex items-center gap-1">
                   <SlidersHorizontal className="w-3 h-3 text-rose-700" />
-                  <span>Filtr parametrlarini tanlang</span>
+                  <span>Filtrlar</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setShowFiltersPanel(false)}
-                  className="px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
-                >
-                  <Check className="w-3 h-3 text-rose-700" />
-                  <span>Yopish va Mijozlarni ko'rish</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {isFilterActive && (
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      className="flex items-center gap-0.5 text-rose-700 hover:text-rose-900 font-bold transition cursor-pointer text-[10px]"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      <span>Tozalash</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowFiltersPanel(false)}
+                    className="px-2 py-0.5 rounded-lg bg-rose-700 text-white text-[10.5px] font-bold transition flex items-center gap-1 cursor-pointer"
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>Tayyor ({filteredClients.length})</span>
+                  </button>
+                </div>
               </div>
 
-              {/* Responsive 2-col on mobile, 5-col on desktop */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+              {/* Compact responsive grid: all 5 fields visible without scrolling */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
                 {/* 1. Viloyat yoki shahar */}
                 <div>
-                  <label className="block text-[10px] font-bold text-neutral-700 mb-0.5 flex items-center gap-1">
-                    <MapPin className="w-2.5 h-2.5 text-rose-600" />
-                    <span>Viloyat / Shahar</span>
+                  <label className="block text-[9.5px] font-bold text-neutral-700 mb-0.5 flex items-center gap-0.5 leading-none">
+                    <MapPin className="w-2.5 h-2.5 text-rose-600 shrink-0" />
+                    <span className="truncate">Viloyat / Shahar</span>
                   </label>
                   <select
                     value={selectedRegion}
@@ -647,7 +663,7 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
                       setSelectedRegion(e.target.value);
                       setSelectedDistrict('all');
                     }}
-                    className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-900 text-xs font-medium outline-none focus:border-rose-400"
+                    className="w-full px-1.5 py-1 rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-900 text-[11px] font-medium outline-none focus:border-rose-400"
                   >
                     <option value="all">Barchasi</option>
                     {uniqueRegions.map((reg) => (
@@ -660,14 +676,14 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
 
                 {/* 2. Tuman */}
                 <div>
-                  <label className="block text-[10px] font-bold text-neutral-700 mb-0.5 flex items-center gap-1">
-                    <MapPin className="w-2.5 h-2.5 text-neutral-500" />
-                    <span>Tuman</span>
+                  <label className="block text-[9.5px] font-bold text-neutral-700 mb-0.5 flex items-center gap-0.5 leading-none">
+                    <MapPin className="w-2.5 h-2.5 text-neutral-500 shrink-0" />
+                    <span className="truncate">Tuman</span>
                   </label>
                   <select
                     value={selectedDistrict}
                     onChange={(e) => setSelectedDistrict(e.target.value)}
-                    className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-900 text-xs font-medium outline-none focus:border-rose-400"
+                    className="w-full px-1.5 py-1 rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-900 text-[11px] font-medium outline-none focus:border-rose-400"
                   >
                     <option value="all">Barchasi</option>
                     {uniqueDistricts.map((dist) => (
@@ -680,14 +696,14 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
 
                 {/* 3. Qarzdorlik (Debt) */}
                 <div>
-                  <label className="block text-[10px] font-bold text-neutral-700 mb-0.5 flex items-center gap-1">
-                    <CreditCard className="w-2.5 h-2.5 text-rose-600" />
-                    <span>Qarzdorlik</span>
+                  <label className="block text-[9.5px] font-bold text-neutral-700 mb-0.5 flex items-center gap-0.5 leading-none">
+                    <CreditCard className="w-2.5 h-2.5 text-rose-600 shrink-0" />
+                    <span className="truncate">Qarzdorlik</span>
                   </label>
                   <select
                     value={debtFilter}
                     onChange={(e) => setDebtFilter(e.target.value as DebtFilterType)}
-                    className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-900 text-xs font-medium outline-none focus:border-rose-400"
+                    className="w-full px-1.5 py-1 rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-900 text-[11px] font-medium outline-none focus:border-rose-400"
                   >
                     <option value="all">Barchasi</option>
                     <option value="debtors">Faqat qarzdorlar</option>
@@ -697,14 +713,14 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
 
                 {/* 4. Haqdorlik (Advance) */}
                 <div>
-                  <label className="block text-[10px] font-bold text-neutral-700 mb-0.5 flex items-center gap-1">
-                    <CreditCard className="w-2.5 h-2.5 text-emerald-600" />
-                    <span>Haqdorlik</span>
+                  <label className="block text-[9.5px] font-bold text-neutral-700 mb-0.5 flex items-center gap-0.5 leading-none">
+                    <CreditCard className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">Haqdorlik</span>
                   </label>
                   <select
                     value={advanceFilter}
                     onChange={(e) => setAdvanceFilter(e.target.value as AdvanceFilterType)}
-                    className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-900 text-xs font-medium outline-none focus:border-rose-400"
+                    className="w-full px-1.5 py-1 rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-900 text-[11px] font-medium outline-none focus:border-rose-400"
                   >
                     <option value="all">Barchasi</option>
                     <option value="creditors">Faqat haqdorlar</option>
@@ -714,14 +730,14 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
 
                 {/* 5. Mahsulotlar (Product) */}
                 <div className="col-span-2 sm:col-span-1">
-                  <label className="block text-[10px] font-bold text-neutral-700 mb-0.5 flex items-center gap-1">
-                    <Package className="w-2.5 h-2.5 text-rose-600" />
-                    <span>Mahsulot turi</span>
+                  <label className="block text-[9.5px] font-bold text-neutral-700 mb-0.5 flex items-center gap-0.5 leading-none">
+                    <Package className="w-2.5 h-2.5 text-rose-600 shrink-0" />
+                    <span className="truncate">Mahsulot turi</span>
                   </label>
                   <select
                     value={selectedProduct}
                     onChange={(e) => setSelectedProduct(e.target.value)}
-                    className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-900 text-xs font-medium outline-none focus:border-rose-400"
+                    className="w-full px-1.5 py-1 rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-900 text-[11px] font-medium outline-none focus:border-rose-400"
                   >
                     <option value="all">Barcha mahsulotlar</option>
                     {uniqueProducts.map((pName) => (
@@ -730,32 +746,6 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
                       </option>
                     ))}
                   </select>
-                </div>
-              </div>
-
-              {/* Status and Action Buttons inside panel */}
-              <div className="flex items-center justify-between pt-1.5 border-t border-neutral-100 text-[11px]">
-                <span className="text-neutral-500 font-medium">
-                  Natija: <strong className="text-neutral-900">{filteredClients.length}</strong> ta mijoz
-                </span>
-                <div className="flex items-center gap-2">
-                  {isFilterActive && (
-                    <button
-                      type="button"
-                      onClick={resetAllFilters}
-                      className="flex items-center gap-1 text-rose-700 hover:text-rose-900 font-bold transition cursor-pointer text-[10px]"
-                    >
-                      <RotateCcw className="w-2.5 h-2.5" />
-                      <span>Tozalash</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowFiltersPanel(false)}
-                    className="px-2.5 py-1 rounded-lg bg-rose-700 text-white font-bold text-[11px] cursor-pointer shadow-xs"
-                  >
-                    Mijozlarni ko'rish
-                  </button>
                 </div>
               </div>
             </div>
@@ -790,7 +780,7 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
         </div>
 
         {/* Client Selection List */}
-        <div className="p-4 sm:p-5 overflow-y-auto space-y-2.5 flex-1">
+        <div className="p-3 sm:p-5 overflow-y-auto overscroll-contain space-y-2.5 flex-1">
           {filteredClients.length === 0 ? (
             <div className="p-10 text-center rounded-2xl bg-neutral-50 border border-neutral-200 space-y-2">
               <Package className="w-8 h-8 text-neutral-400 mx-auto" />

@@ -993,9 +993,15 @@ export default function App() {
 
           const getCloseMs = (p: DailyPlanItem): number => {
             const wallStr = (p as any).closedUpdatedAt;
+            const displayStr = (p as any).closedDisplayDate;
             const wallMs = wallStr ? new Date(wallStr).getTime() : 0;
+            const displayMs = displayStr ? new Date(displayStr).getTime() : 0;
             const closedMs = p.closedAt ? new Date(p.closedAt).getTime() : 0;
-            return Math.max(isNaN(wallMs) ? 0 : wallMs, isNaN(closedMs) ? 0 : closedMs);
+            return Math.max(
+              isNaN(wallMs) ? 0 : wallMs,
+              isNaN(displayMs) ? 0 : displayMs,
+              isNaN(closedMs) ? 0 : closedMs
+            );
           };
 
           const getExecMs = (p: DailyPlanItem): number => {
@@ -1016,7 +1022,7 @@ export default function App() {
             if (!lpClosed && lp.reopenedAt && rpClosed) {
               const localReopenMs = new Date(lp.reopenedAt).getTime();
               const remoteClosedMs = getCloseMs(rp) || new Date(rp.completedAt || 0).getTime();
-              if (localReopenMs > remoteClosedMs) {
+              if (localReopenMs >= remoteClosedMs) {
                 const preservedClosedDate =
                   lp.planDate ||
                   (lp as any).lastClosedDateKey ||
@@ -2148,6 +2154,14 @@ export default function App() {
     const targetPlan =
       dailyPlans.find((p) => p.id === planItemId) ||
       storageService.getDailyPlans().find((p) => p.id === planItemId);
+    const targetIsReopenedActive = Boolean(targetPlan?.reopenedAt && !targetPlan?.closedAt);
+    const targetIsClosed =
+      !targetIsReopenedActive &&
+      Boolean(targetPlan && (targetPlan.isClosed || targetPlan.status === 'yopildi'));
+    if (user?.role !== 'admin' && targetIsClosed) {
+      showToast("Yopilgan rejani tahrirlash uchun avval uni qayta oching.");
+      return;
+    }
     const wasExecutedBefore = Boolean(
       targetPlan &&
         (targetPlan.lastExecutedAt ||
@@ -2270,6 +2284,14 @@ export default function App() {
     const prevPlanForProd =
       dailyPlans.find((p) => p.id === planItemId) ||
       storageService.getDailyPlans().find((p) => p.id === planItemId);
+    const prodReopenedActive = Boolean(prevPlanForProd?.reopenedAt && !prevPlanForProd?.closedAt);
+    const prodIsClosed =
+      !prodReopenedActive &&
+      Boolean(prevPlanForProd && (prevPlanForProd.isClosed || prevPlanForProd.status === 'yopildi'));
+    if (user?.role !== 'admin' && prodIsClosed) {
+      showToast("Yopilgan rejani tahrirlash uchun avval uni qayta oching.");
+      return;
+    }
     const { wasClosed: prodWasClosedBefore, editContext: prodEditContextBefore } =
       resolvePlanEditContext(prevPlanForProd);
     const totalSalesUsd = data.productsDelivered.reduce(
@@ -2397,6 +2419,14 @@ export default function App() {
     const prevPlanForFin =
       dailyPlans.find((p) => p.id === planItemId) ||
       storageService.getDailyPlans().find((p) => p.id === planItemId);
+    const finReopenedActive = Boolean(prevPlanForFin?.reopenedAt && !prevPlanForFin?.closedAt);
+    const finIsClosed =
+      !finReopenedActive &&
+      Boolean(prevPlanForFin && (prevPlanForFin.isClosed || prevPlanForFin.status === 'yopildi'));
+    if (user?.role !== 'admin' && finIsClosed) {
+      showToast("Yopilgan rejani tahrirlash uchun avval uni qayta oching.");
+      return;
+    }
     const { wasClosed: finWasClosedBefore, editContext: finEditContextBefore } =
       resolvePlanEditContext(prevPlanForFin);
     const result = storageService.updateFinancialActionOnPlanItem(
@@ -2849,13 +2879,6 @@ export default function App() {
               >
                 <CalendarCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 <span className="text-[10px] sm:text-xs md:text-sm truncate">Reja</span>
-                <span
-                  className={`px-1 sm:px-1.5 py-0.2 rounded-full text-[9px] sm:text-[10px] font-bold ${
-                    agentActiveTab === 'reja' ? 'bg-white text-rose-800' : 'bg-rose-100 text-rose-800'
-                  }`}
-                >
-                  {dailyPlans.length}
-                </span>
               </button>
 
               <button
@@ -2951,17 +2974,6 @@ export default function App() {
               >
                 <Target className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 <span className="text-[10px] sm:text-xs md:text-sm truncate">Oylik</span>
-                {(activeMonthlyPlan || activeMonthlyProductPlan) && (
-                  <span
-                    className={`px-1 sm:px-1.5 py-0.2 rounded-full text-[9px] sm:text-[10px] font-bold ${
-                      agentActiveTab === 'oylik_reja'
-                        ? 'bg-white text-rose-800'
-                        : 'bg-emerald-100 text-emerald-800'
-                    }`}
-                  >
-                    {(activeMonthlyPlan ? 1 : 0) + (activeMonthlyProductPlan ? 1 : 0)}
-                  </span>
-                )}
               </button>
             </div>
 
@@ -2983,8 +2995,12 @@ export default function App() {
                           getPlanDateKey(p) === itemDateKey
                       );
                       const resolved = exact || sameDateForClient || item;
-                      setExecutingPlanEditSoldMode(Boolean(editSold));
-                      setExecutingPlanEditFinancialMode(Boolean(editFinancial));
+                      const resolvedClosed =
+                        !(resolved.reopenedAt && !resolved.closedAt) &&
+                        Boolean(resolved.isClosed || resolved.status === 'yopildi');
+                      const lockForAgent = user?.role !== 'admin' && resolvedClosed;
+                      setExecutingPlanEditSoldMode(lockForAgent ? false : Boolean(editSold));
+                      setExecutingPlanEditFinancialMode(lockForAgent ? false : Boolean(editFinancial));
                       setExecutingPlanItem(resolved);
                     }}
                     onMarkPlannedActionDone={(item) =>
@@ -3639,11 +3655,6 @@ export default function App() {
             (adminActiveTab === 'loglar' || adminActiveTab === 'profillar')
               ? 'oylik_reja'
               : adminActiveTab;
-          const activeMonthlyCount =
-            (activeMonthlyPlan ? 1 : 0) + (activeMonthlyProductPlan ? 1 : 0);
-          const openDailyPlansCount = dailyPlans.filter(
-            (p) => !p.isClosed && p.status !== 'yopildi'
-          ).length;
           const activeProfilesCount = managedProfiles.filter(
             (p) => p.status !== 'deleted'
           ).length;
@@ -3664,17 +3675,6 @@ export default function App() {
                 >
                   <Target className="w-4 h-4 shrink-0" />
                   <span className="text-xs sm:text-[13px]">1 oylik reja</span>
-                  {activeMonthlyCount > 0 && (
-                    <span
-                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                        effectiveAdminTab === 'oylik_reja'
-                          ? 'bg-white text-amber-800'
-                          : 'bg-amber-100 text-amber-900'
-                      }`}
-                    >
-                      {activeMonthlyCount}
-                    </span>
-                  )}
                 </button>
 
                 <button
@@ -3726,15 +3726,6 @@ export default function App() {
                 >
                   <CalendarCheck className="w-4 h-4 shrink-0" />
                   <span className="text-xs sm:text-[13px]">Agentlar rejasi</span>
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                      effectiveAdminTab === 'rejalar'
-                        ? 'bg-white text-rose-800'
-                        : 'bg-amber-100 text-amber-900'
-                    }`}
-                  >
-                    {openDailyPlansCount}
-                  </span>
                 </button>
 
                 <button
@@ -4579,9 +4570,6 @@ export default function App() {
                           <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
                             Agentlar rejasi va hisobotlari
                           </h2>
-                          <span className="text-[11px] font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
-                            {openDailyPlansCount} ta ochiq reja
-                          </span>
                           <span className="text-[11px] font-bold text-amber-900 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
                             Sinxron
                           </span>

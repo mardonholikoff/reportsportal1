@@ -35,7 +35,7 @@ import {
   User,
   FileSpreadsheet,
   ChevronDown,
-  ChevronUp,
+  Eye,
 } from 'lucide-react';
 import { RejaPrintModal } from './RejaPrintModal';
 import { StickyTableWrapper } from './StickyTableWrapper';
@@ -170,10 +170,36 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
   // Payment filter & sort: 'all' | 'paid_only' | 'last_paid' | 'most_paid'
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid_only' | 'last_paid' | 'most_paid'>('all');
 
-  // Collapsible filter panels (closed by default, click to open)
-  const [isDateFilterOpen, setIsDateFilterOpen] = useState<boolean>(false);
-  const [isClosureFilterOpen, setIsClosureFilterOpen] = useState<boolean>(false);
-  const [isPaymentFilterOpen, setIsPaymentFilterOpen] = useState<boolean>(false);
+  // Dedicated small popup modal state for Date, Closure, and Payment filters
+  const [activeFilterModal, setActiveFilterModal] = useState<'date' | 'closure' | 'payment' | null>(
+    null
+  );
+
+  // Lock background scroll while a filter picker modal is open
+  useEffect(() => {
+    if (!activeFilterModal) return;
+    const scrollY = window.scrollY;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevBodyPosition = document.body.style.position;
+    const prevBodyTop = document.body.style.top;
+    const prevBodyWidth = document.body.style.width;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    document.body.style.position = 'fixed';
+    document.body.style.top = `-${scrollY}px`;
+    document.body.style.width = '100%';
+
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.body.style.position = prevBodyPosition;
+      document.body.style.top = prevBodyTop;
+      document.body.style.width = prevBodyWidth;
+      window.scrollTo(0, scrollY);
+    };
+  }, [activeFilterModal]);
 
   // State for confirming closing of plan item (Oxirgi marta yopish)
   const [confirmCloseItem, setConfirmCloseItem] = useState<DailyPlanItem | null>(null);
@@ -545,9 +571,6 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
               <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
                 Reja
               </h2>
-              <span className="text-[11px] font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
-                {activePlans.length} ta faol reja
-              </span>
             </div>
           </div>
         </div>
@@ -683,12 +706,12 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
               <span className="truncate">Hamma ochiq ({allOpenPlansCount})</span>
             </button>
 
-            {/* Sana bo'yicha filtr toggle */}
+            {/* Sana bo'yicha filtr popup tugmasi */}
             <button
               type="button"
-              onClick={() => setIsDateFilterOpen((prev) => !prev)}
+              onClick={() => setActiveFilterModal('date')}
               className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer min-h-[36px] sm:min-h-[32px] leading-tight text-center ${
-                isDateFilterOpen ||
+                activeFilterModal === 'date' ||
                 (dateFilter !== 'today_active' && dateFilter !== 'all_open')
                   ? 'bg-rose-700 text-white border-rose-700 shadow-2xs'
                   : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
@@ -696,74 +719,63 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
             >
               <Calendar className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">
-                Sana
-                {dateFilter === 'all'
-                  ? ': Barchasi'
+                {dateFilter === 'today_active'
+                  ? 'Sana: Bugun (faol)'
+                  : dateFilter === 'all_open'
+                  ? 'Sana: Hamma ochiq'
+                  : dateFilter === 'all'
+                  ? 'Sana: Barchasi'
                   : dateFilter === 'today'
-                  ? ': Bugun'
+                  ? 'Sana: Bugun'
                   : dateFilter === 'yesterday'
-                  ? ': Kecha'
+                  ? 'Sana: Kecha'
                   : dateFilter === 'custom' && customDate
-                  ? `: ${formatDateDMY(customDate)}`
-                  : " bo'yicha"}
+                  ? `Sana: ${formatDateDMY(customDate)}`
+                  : 'Sana: Maxsus'}
               </span>
-              {isDateFilterOpen ? (
-                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-              )}
+              <ChevronDown className="w-3.5 h-3.5 shrink-0" />
             </button>
 
-            {/* Yopilish holati toggle */}
+            {/* Yopilish holati popup tugmasi */}
             <button
               type="button"
-              onClick={() => setIsClosureFilterOpen((prev) => !prev)}
+              onClick={() => setActiveFilterModal('closure')}
               className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer min-h-[36px] sm:min-h-[32px] leading-tight text-center ${
-                isClosureFilterOpen || closureTypeFilter !== 'all'
+                activeFilterModal === 'closure' || closureTypeFilter !== 'all'
                   ? 'bg-neutral-800 text-white border-neutral-800 shadow-2xs'
                   : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
               }`}
             >
               <span className="truncate">
-                Yopilish
                 {closureTypeFilter === 'done_closed'
-                  ? ': Bajarildi'
+                  ? 'Yopilish: Bajarildi'
                   : closureTypeFilter === 'undone_closed'
-                  ? ': Bajarilmadi'
-                  : ' holati'}
+                  ? 'Yopilish: Bajarilmadi'
+                  : 'Yopilish: Barchasi'}
               </span>
-              {isClosureFilterOpen ? (
-                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-              )}
+              <ChevronDown className="w-3.5 h-3.5 shrink-0" />
             </button>
 
-            {/* To'lov bo'yicha toggle */}
+            {/* To'lov bo'yicha popup tugmasi */}
             <button
               type="button"
-              onClick={() => setIsPaymentFilterOpen((prev) => !prev)}
+              onClick={() => setActiveFilterModal('payment')}
               className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer min-h-[36px] sm:min-h-[32px] leading-tight text-center ${
-                isPaymentFilterOpen || paymentFilter !== 'all'
+                activeFilterModal === 'payment' || paymentFilter !== 'all'
                   ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
                   : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
               }`}
             >
               <span className="truncate">
-                To'lov
                 {paymentFilter === 'paid_only'
-                  ? ': Pul bergan'
+                  ? "To'lov: Pul bergan"
                   : paymentFilter === 'last_paid'
-                  ? ': Oxirgi to\'lov'
+                  ? "To'lov: Oxirgi to'lov"
                   : paymentFilter === 'most_paid'
-                  ? ": Ko'p to'lov"
-                  : " bo'yicha"}
+                  ? "To'lov: Ko'p to'lov"
+                  : "To'lov: Barchasi"}
               </span>
-              {isPaymentFilterOpen ? (
-                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-              )}
+              <ChevronDown className="w-3.5 h-3.5 shrink-0" />
             </button>
 
             {/* Mobile compact count badge inside 2nd column beside To'lov bo'yicha */}
@@ -776,178 +788,6 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
             Ko'rsatilmoqda: <strong className="text-neutral-800">{displayedPlans.length} ta</strong> rejadagi mijoz
           </div>
         </div>
-
-        {/* Expanded Sana bo'yicha filtr options */}
-        {isDateFilterOpen && (
-          <div className="pt-1.5 border-t border-rose-100/80 flex items-center gap-1.5 flex-wrap">
-            <span className="font-bold text-neutral-600 mr-1">Sana:</span>
-            <button
-              type="button"
-              onClick={() => setDateFilter('today_active')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                dateFilter === 'today_active'
-                  ? 'bg-rose-700 text-white shadow-2xs'
-                  : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-              }`}
-            >
-              Bugungi faol
-            </button>
-            <button
-              type="button"
-              onClick={() => setDateFilter('all_open')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                dateFilter === 'all_open'
-                  ? 'bg-amber-600 text-white shadow-2xs'
-                  : 'bg-white text-amber-900 border border-amber-200 hover:bg-amber-50'
-              }`}
-            >
-              Hamma ochiq rejalar
-            </button>
-            <button
-              type="button"
-              onClick={() => setDateFilter('all')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                dateFilter === 'all'
-                  ? 'bg-rose-700 text-white shadow-2xs'
-                  : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-              }`}
-            >
-              Barcha sanalar
-            </button>
-            <button
-              type="button"
-              onClick={() => setDateFilter('today')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                dateFilter === 'today'
-                  ? 'bg-rose-700 text-white shadow-2xs'
-                  : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-              }`}
-            >
-              Bugun
-            </button>
-            <button
-              type="button"
-              onClick={() => setDateFilter('yesterday')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                dateFilter === 'yesterday'
-                  ? 'bg-rose-700 text-white shadow-2xs'
-                  : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-              }`}
-            >
-              Kecha
-            </button>
-            <button
-              type="button"
-              onClick={() => setDateFilter('custom')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                dateFilter === 'custom'
-                  ? 'bg-rose-700 text-white shadow-2xs'
-                  : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-              }`}
-            >
-              Maxsus sana
-            </button>
-            {dateFilter === 'custom' && (
-              <input
-                type="date"
-                value={customDate}
-                onChange={(e) => setCustomDate(e.target.value)}
-                className="px-2 py-1 rounded-lg border border-neutral-300 text-xs font-mono font-medium outline-none focus:border-rose-500 bg-white"
-              />
-            )}
-          </div>
-        )}
-
-        {/* Expanded Yopilish holati options */}
-        {isClosureFilterOpen && (
-          <div className="pt-1.5 border-t border-rose-100/80 flex items-center gap-1.5 flex-wrap">
-            <span className="font-bold text-neutral-600 mr-1">Yopilish holati:</span>
-            <button
-              type="button"
-              onClick={() => setClosureTypeFilter('all')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                closureTypeFilter === 'all'
-                  ? 'bg-neutral-800 text-white shadow-2xs'
-                  : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
-              }`}
-            >
-              Barchasi ({dateFilteredPlans.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setClosureTypeFilter('done_closed')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                closureTypeFilter === 'done_closed'
-                  ? 'bg-emerald-700 text-white shadow-2xs'
-                  : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
-              }`}
-            >
-              Bajarib yopilgan ({closedPlans.filter((p) => !isPlanClosedWithoutAction(p)).length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setClosureTypeFilter('undone_closed')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                closureTypeFilter === 'undone_closed'
-                  ? 'bg-amber-600 text-white shadow-2xs'
-                  : 'bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100'
-              }`}
-            >
-              Bajarilmasdan yopilgan ({closedPlans.filter((p) => isPlanClosedWithoutAction(p)).length})
-            </button>
-          </div>
-        )}
-
-        {/* Expanded To'lov bo'yicha options */}
-        {isPaymentFilterOpen && (
-          <div className="pt-1.5 border-t border-rose-100/80 flex items-center gap-1.5 flex-wrap">
-            <span className="font-bold text-neutral-600 mr-1">To'lov bo'yicha:</span>
-            <button
-              type="button"
-              onClick={() => setPaymentFilter('all')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                paymentFilter === 'all'
-                  ? 'bg-rose-700 text-white shadow-2xs'
-                  : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
-              }`}
-            >
-              Barchasi
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaymentFilter('paid_only')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                paymentFilter === 'paid_only'
-                  ? 'bg-emerald-700 text-white shadow-2xs'
-                  : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
-              }`}
-            >
-              Pul berganlar
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaymentFilter('last_paid')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                paymentFilter === 'last_paid'
-                  ? 'bg-indigo-700 text-white shadow-2xs'
-                  : 'bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100'
-              }`}
-            >
-              Oxirgi pul bergani asosida
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaymentFilter('most_paid')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                paymentFilter === 'most_paid'
-                  ? 'bg-purple-700 text-white shadow-2xs'
-                  : 'bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100'
-              }`}
-            >
-              Ko'p pul bergan asosida
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Multi-Selection & Bulk Actions Bar */}
@@ -1426,18 +1266,20 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                           </div>
                                         ))}
                                       </div>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          onOpenExecuteModal(item, true);
-                                        }}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs"
-                                        title="Sotilgan mahsulotlarga va to'lov turiga o'zgartirish kiritish yoki bekor qilish"
-                                      >
-                                        <Edit3 className="w-2.5 h-2.5" />
-                                        <span>Mahsulotga o'zgartirish kiritish</span>
-                                      </button>
+                                      {!isClosed && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onOpenExecuteModal(item, true);
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs"
+                                          title="Sotilgan mahsulotlarga va to'lov turiga o'zgartirish kiritish yoki bekor qilish"
+                                        >
+                                          <Edit3 className="w-2.5 h-2.5" />
+                                          <span>Mahsulotga o'zgartirish kiritish</span>
+                                        </button>
+                                      )}
                                     </div>
                                   );
                                 })()}
@@ -1533,21 +1375,22 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                             ) : (
                               <span className="text-neutral-400 text-xs">-</span>
                             )}
-                            {(getPlanFinancialActionData(item).totalFinancialAmount > 0 ||
-                              paidAmount > 0) && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onOpenExecuteModal(item, false, true);
-                                }}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs"
-                                title="Moliyaviy amaliyotga (to'lovga) o'zgartirish kiritish yoki bekor qilish"
-                              >
-                                <Edit3 className="w-2.5 h-2.5" />
-                                <span>To&apos;lovni o&apos;zgartirish</span>
-                              </button>
-                            )}
+                            {!isClosed &&
+                              (getPlanFinancialActionData(item).totalFinancialAmount > 0 ||
+                                paidAmount > 0) && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenExecuteModal(item, false, true);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs"
+                                  title="Moliyaviy amaliyotga (to'lovga) o'zgartirish kiritish yoki bekor qilish"
+                                >
+                                  <Edit3 className="w-2.5 h-2.5" />
+                                  <span>To&apos;lovni o&apos;zgartirish</span>
+                                </button>
+                              )}
                           </div>
                         </td>
 
@@ -1567,11 +1410,11 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                         e.stopPropagation();
                                         onOpenExecuteModal(item);
                                       }}
-                                      className="px-2 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[10px] font-bold transition flex items-center gap-1 cursor-pointer shadow-2xs"
-                                      title="Amaliyotlarni tahrirlash yoki bekor qilish"
+                                      className="px-2 py-1 rounded-lg bg-neutral-700 hover:bg-neutral-800 text-white text-[10px] font-bold transition flex items-center gap-1 cursor-pointer shadow-2xs"
+                                      title="Yopilgan rejani ko'rish (tahrirlash uchun avval qayta oching)"
                                     >
-                                      <Edit3 className="w-3 h-3" />
-                                      <span>Tahrirlash</span>
+                                      <Eye className="w-3 h-3" />
+                                      <span>Ko&apos;rish</span>
                                     </button>
                                     <button
                                       type="button"
@@ -1689,10 +1532,10 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                 e.stopPropagation();
                                 onOpenExecuteModal(item);
                               }}
-                              className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold cursor-pointer flex items-center gap-1"
-                              title="Tahrirlash"
+                              className="px-2 py-1 rounded-lg bg-neutral-700 hover:bg-neutral-800 text-white text-[10px] font-bold cursor-pointer flex items-center gap-1"
+                              title="Ko'rish"
                             >
-                              <Edit3 className="w-3 h-3" />
+                              <Eye className="w-3 h-3" />
                             </button>
                             <button
                               type="button"
@@ -1730,7 +1573,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                     </div>
 
                     {/* Sold Products on Mobile (Compact, full product names) */}
-                    {(() => {
+                    {!isClosed && (() => {
                       const soldData = getPlanSoldProductsData(item);
                       if (soldData.productsDelivered.length === 0) return null;
                       return (
@@ -1740,17 +1583,19 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                               <Package className="w-3 h-3 text-indigo-700 shrink-0" />
                               <span>Sotilgan ({soldData.productsDelivered.length} ta):</span>
                             </span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenExecuteModal(item, true);
-                              }}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-700 hover:bg-rose-800 text-white text-[9.5px] font-bold cursor-pointer shrink-0"
-                            >
-                              <Edit3 className="w-2.5 h-2.5" />
-                              <span>O&apos;zgartirish</span>
-                            </button>
+                            {!isClosed && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenExecuteModal(item, true);
+                                }}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-700 hover:bg-rose-800 text-white text-[9.5px] font-bold cursor-pointer shrink-0"
+                              >
+                                <Edit3 className="w-2.5 h-2.5" />
+                                <span>O&apos;zgartirish</span>
+                              </button>
+                            )}
                           </div>
                           <div className="space-y-0.5">
                             {soldData.productsDelivered.map((p, pIdx) => (
@@ -2205,6 +2050,196 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                 <Lock className="w-3.5 h-3.5" />
                 <span>Yopish</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dedicated Small Popup Modals for Date, Closure Status & Payment Filters */}
+      {activeFilterModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-hidden overscroll-contain touch-none"
+          onClick={() => setActiveFilterModal(null)}
+        >
+          <div
+            className="w-full max-w-xs bg-white rounded-2xl shadow-2xl border border-rose-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150 touch-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-4 py-3 bg-gradient-to-r from-rose-50 via-white to-rose-50/60 border-b border-rose-100 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-neutral-900 flex items-center gap-1.5">
+                {activeFilterModal === 'date' && <Calendar className="w-4 h-4 text-rose-700" />}
+                <span>
+                  {activeFilterModal === 'date'
+                    ? "Sana bo'yicha filtr"
+                    : activeFilterModal === 'closure'
+                    ? 'Yopilish holati'
+                    : "To'lov bo'yicha filtr"}
+                </span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActiveFilterModal(null)}
+                className="w-8 h-8 rounded-xl bg-white hover:bg-rose-50 border border-neutral-200 flex items-center justify-center text-neutral-600 cursor-pointer"
+                aria-label="Yopish"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Options */}
+            <div className="p-3 space-y-1.5">
+              {activeFilterModal === 'date' && (
+                <>
+                  {[
+                    { key: 'today_active' as const, label: 'Bugungi faol' },
+                    { key: 'all_open' as const, label: `Hamma ochiq rejalar (${allOpenPlansCount})` },
+                    { key: 'all' as const, label: 'Barcha sanalar' },
+                    { key: 'today' as const, label: 'Bugun' },
+                    { key: 'yesterday' as const, label: 'Kecha' },
+                  ].map((opt) => {
+                    const isSelected = dateFilter === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setDateFilter(opt.key);
+                          setActiveFilterModal(null);
+                        }}
+                        className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          isSelected
+                            ? opt.key === 'all_open'
+                              ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                              : 'bg-rose-700 text-white border-rose-700 shadow-xs'
+                            : 'bg-white text-neutral-800 border-neutral-200 hover:bg-neutral-50'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {isSelected && <Check className="w-4 h-4 shrink-0" />}
+                      </button>
+                    );
+                  })}
+
+                  <div className="pt-1.5 mt-1 border-t border-neutral-100 space-y-2">
+                    <label className="block text-[11px] font-bold text-neutral-700 px-1">
+                      Maxsus sana tanlash
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="date"
+                        value={customDate}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCustomDate(val);
+                          if (val) setDateFilter('custom');
+                        }}
+                        className="flex-1 px-2.5 py-2 rounded-xl border border-neutral-300 text-xs font-mono font-bold text-neutral-900 outline-none focus:border-rose-500 bg-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={!customDate}
+                        onClick={() => {
+                          setDateFilter('custom');
+                          setActiveFilterModal(null);
+                        }}
+                        className="px-3 py-2 rounded-xl bg-rose-700 disabled:opacity-40 text-white text-xs font-bold cursor-pointer shrink-0"
+                      >
+                        Tanlash
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {activeFilterModal === 'closure' && (
+                <>
+                  {[
+                    {
+                      key: 'all' as const,
+                      label: `Barchasi (${dateFilteredPlans.length})`,
+                      activeClass: 'bg-neutral-800 text-white border-neutral-800 shadow-xs',
+                    },
+                    {
+                      key: 'done_closed' as const,
+                      label: `Bajarib yopilgan (${closedPlans.filter((p) => !isPlanClosedWithoutAction(p)).length})`,
+                      activeClass: 'bg-emerald-700 text-white border-emerald-700 shadow-xs',
+                    },
+                    {
+                      key: 'undone_closed' as const,
+                      label: `Bajarilmasdan yopilgan (${closedPlans.filter((p) => isPlanClosedWithoutAction(p)).length})`,
+                      activeClass: 'bg-amber-600 text-white border-amber-600 shadow-xs',
+                    },
+                  ].map((opt) => {
+                    const isSelected = closureTypeFilter === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setClosureTypeFilter(opt.key);
+                          setActiveFilterModal(null);
+                        }}
+                        className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          isSelected
+                            ? opt.activeClass
+                            : 'bg-white text-neutral-800 border-neutral-200 hover:bg-neutral-50'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {isSelected && <Check className="w-4 h-4 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+
+              {activeFilterModal === 'payment' && (
+                <>
+                  {[
+                    {
+                      key: 'all' as const,
+                      label: 'Barchasi',
+                      activeClass: 'bg-rose-700 text-white border-rose-700 shadow-xs',
+                    },
+                    {
+                      key: 'paid_only' as const,
+                      label: 'Pul berganlar',
+                      activeClass: 'bg-emerald-700 text-white border-emerald-700 shadow-xs',
+                    },
+                    {
+                      key: 'last_paid' as const,
+                      label: 'Oxirgi pul bergani asosida',
+                      activeClass: 'bg-indigo-700 text-white border-indigo-700 shadow-xs',
+                    },
+                    {
+                      key: 'most_paid' as const,
+                      label: "Ko'p pul bergan asosida",
+                      activeClass: 'bg-purple-700 text-white border-purple-700 shadow-xs',
+                    },
+                  ].map((opt) => {
+                    const isSelected = paymentFilter === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setPaymentFilter(opt.key);
+                          setActiveFilterModal(null);
+                        }}
+                        className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          isSelected
+                            ? opt.activeClass
+                            : 'bg-white text-neutral-800 border-neutral-200 hover:bg-neutral-50'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {isSelected && <Check className="w-4 h-4 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
             </div>
           </div>
         </div>
