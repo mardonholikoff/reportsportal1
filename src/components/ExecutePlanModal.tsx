@@ -6098,7 +6098,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
               </div>
 
               {/* Document Body: Vertical light-blue 6-column Накладная form */}
-              <div className="flex-1 min-h-0 p-3 sm:p-6 overflow-y-auto overscroll-contain bg-[#F4FAFF]">
+              <div className="flex-1 min-h-0 p-1.5 sm:p-6 overflow-y-auto overscroll-contain bg-[#F4FAFF]">
                 <NakladnayaSheet data={nakladnoyPreview} variant="standard" />
               </div>
             </div>

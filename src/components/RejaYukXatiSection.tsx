@@ -751,7 +751,7 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
               <div
                 id="yuk-xati-printable-area"
                 data-print-html={printHtmlPayload}
-                className="p-3 sm:p-6 overflow-y-auto bg-[#F4FAFF]"
+                className="p-1.5 sm:p-6 overflow-y-auto bg-[#F4FAFF]"
               >
                 <NakladnayaSheet data={activeYukXati} variant={activeVariant} />
               </div>

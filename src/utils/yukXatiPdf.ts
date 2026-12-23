@@ -959,26 +959,48 @@ function renderYukXatiCanvases(
 
   y = sigBaselineY + 8;
 
-  // Tightly-cropped single compact PNG canvas for Telegram / mobile sharing
+  // Tightly-cropped raw invoice canvas first
   const lastPageHeight = Math.min(PAGE_H, Math.max(220, y + MARGIN_Y));
   const sliceHeights = pages.map((_, idx) =>
     idx < pages.length - 1 ? BOTTOM_LIMIT : lastPageHeight
   );
   const totalPngHeight = sliceHeights.reduce((acc, h) => acc + h, 0);
 
-  const stitchedPngCanvas = document.createElement('canvas');
-  stitchedPngCanvas.width = PAGE_W;
-  stitchedPngCanvas.height = totalPngHeight;
-  const pngCtx = stitchedPngCanvas.getContext('2d')!;
-  pngCtx.fillStyle = '#FFFFFF';
-  pngCtx.fillRect(0, 0, PAGE_W, totalPngHeight);
+  const rawCanvas = document.createElement('canvas');
+  rawCanvas.width = PAGE_W;
+  rawCanvas.height = totalPngHeight;
+  const rawCtx = rawCanvas.getContext('2d')!;
+  rawCtx.fillStyle = '#FFFFFF';
+  rawCtx.fillRect(0, 0, PAGE_W, totalPngHeight);
 
   let destY = 0;
   pages.forEach((pageCanvas, idx) => {
     const sh = sliceHeights[idx];
-    pngCtx.drawImage(pageCanvas, 0, 0, PAGE_W, sh, 0, destY, PAGE_W, sh);
+    rawCtx.drawImage(pageCanvas, 0, 0, PAGE_W, sh, 0, destY, PAGE_W, sh);
     destY += sh;
   });
+
+  // Compact framed PNG for sharing: narrower invoice centered inside clean white margins
+  // Keep native 1:1 resolution so thin blue grid lines and numbers stay crisp
+  const padX = 210;
+  const padY = 120;
+  const outW = PAGE_W + padX * 2;
+  const outH = Math.max(1180, totalPngHeight + padY * 2);
+  const offsetX = padX;
+  const offsetY = Math.round((outH - totalPngHeight) / 2);
+
+  const stitchedPngCanvas = document.createElement('canvas');
+  stitchedPngCanvas.width = outW;
+  stitchedPngCanvas.height = outH;
+  const pngCtx = stitchedPngCanvas.getContext('2d')!;
+  pngCtx.fillStyle = '#FFFFFF';
+  pngCtx.fillRect(0, 0, outW, outH);
+  pngCtx.drawImage(rawCanvas, offsetX, offsetY);
+
+  // Subtle thin hairline frame around the compact invoice
+  pngCtx.strokeStyle = '#CBD5E1';
+  pngCtx.lineWidth = 1.5;
+  pngCtx.strokeRect(offsetX - 1, offsetY - 1, PAGE_W + 2, totalPngHeight + 2);
 
   return { pages, stitchedPngCanvas };
 }
