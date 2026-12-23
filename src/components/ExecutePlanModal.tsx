@@ -13,6 +13,7 @@ import {
   DeliveryPaymentType,
 } from '../types';
 import { formatMoney, formatNumber, formatDateDMY, getAgentDisplayName } from '../utils/format';
+import { NakladnayaSheet } from './NakladnayaSheet';
 import {
   storageService,
   getPlanSoldProductsData,
@@ -2267,6 +2268,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   const handleCancelFinancialOperationImmediate = () => {
     if (!planItem) return;
+    if (!isReopenedActive && Boolean(planItem.isClosed || planItem.status === 'yopildi')) return;
     const extraOrderDisc = typeof orderDiscountAmount === 'number' ? orderDiscountAmount : 0;
     const rawValidProducts = hasProducts
       ? products.filter((p) => p.name.trim() !== '')
@@ -2334,6 +2336,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   const handleCancelProductOperationImmediate = () => {
     if (!planItem) return;
+    if (!isReopenedActive && Boolean(planItem.isClosed || planItem.status === 'yopildi')) return;
     const numPaymentAmount = totalPaymentUsd;
     const finNoteCombined = [combinedPaymentSummary.autoBreakdownNote, paymentNote.trim()]
       .filter(Boolean)
@@ -2369,6 +2372,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   const handleCancelDeliveryPaymentOnlyImmediate = () => {
     if (!planItem) return;
+    if (!isReopenedActive && Boolean(planItem.isClosed || planItem.status === 'yopildi')) return;
     const numPaymentAmount = totalPaymentUsd;
     const finNoteCombined = [combinedPaymentSummary.autoBreakdownNote, paymentNote.trim()]
       .filter(Boolean)
@@ -2417,6 +2421,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
   const handleCancelAllOperationsImmediate = () => {
     if (!planItem) return;
+    if (!isReopenedActive && Boolean(planItem.isClosed || planItem.status === 'yopildi')) return;
     onSaveReport(
       planItem.id,
       {
@@ -2513,8 +2518,14 @@ export const ExecutePlanModal: React.FC<Props> = ({
       .filter(Boolean)
       .join(' | ');
 
-    const financialData =
-      hasPayment && numPaymentAmount > 0
+    const hasDraftPayment = hasPayment && numPaymentAmount > 0;
+    const hasDraftProducts = hasProducts && validProducts.length > 0;
+    const hasDraftReturns = hasReturns && productsReturned.length > 0;
+
+    let previewPlan: DailyPlanItem = planItem;
+
+    if (hasDraftPayment || hasDraftProducts || hasDraftReturns) {
+      const financialData = hasDraftPayment
         ? {
             method: combinedPaymentSummary.primaryMethod,
             methodLabel: combinedPaymentSummary.methodLabel,
@@ -2527,14 +2538,16 @@ export const ExecutePlanModal: React.FC<Props> = ({
           }
         : undefined;
 
-    const effectivePaid = totalDeliveryPaidUsd;
-    const effectiveDeliveryUzs =
-      isDeliveryUzsMode && deliveryPayMode !== 'qarzga' && effectivePaid > 0 && totalDeliveryPaidUzs > 0
-        ? Math.round(totalDeliveryPaidUzs)
-        : undefined;
+      const effectivePaid = totalDeliveryPaidUsd;
+      const effectiveDeliveryUzs =
+        isDeliveryUzsMode &&
+        deliveryPayMode !== 'qarzga' &&
+        effectivePaid > 0 &&
+        totalDeliveryPaidUzs > 0
+          ? Math.round(totalDeliveryPaidUzs)
+          : undefined;
 
-    const deliveryPayData: DeliveryPaymentInfo | undefined =
-      hasProducts && validProducts.length > 0
+      const deliveryPayData: DeliveryPaymentInfo | undefined = hasDraftProducts
         ? {
             paymentType: deliveryPaymentSummary.paymentType,
             paymentLabel: deliveryPaymentSummary.paymentLabel,
@@ -2549,17 +2562,27 @@ export const ExecutePlanModal: React.FC<Props> = ({
           }
         : undefined;
 
+      // Preserve saved history entries for any section NOT actively replaced in the form
+      const mergedHistory = (planItem.actionsHistory || []).map((entry) => ({
+        ...entry,
+        financialAction: hasDraftPayment ? undefined : entry.financialAction,
+        productsDelivered: hasDraftProducts ? undefined : entry.productsDelivered,
+        deliveryPayment: hasDraftProducts ? undefined : entry.deliveryPayment,
+        productsReturned: hasDraftReturns ? undefined : entry.productsReturned,
+      }));
+
+      previewPlan = {
+        ...planItem,
+        actionsHistory: mergedHistory,
+        financialAction: hasDraftPayment ? financialData : planItem.financialAction,
+        productsDelivered: hasDraftProducts ? validProducts : planItem.productsDelivered,
+        deliveryPayment: hasDraftProducts ? deliveryPayData : planItem.deliveryPayment,
+        productsReturned: hasDraftReturns ? productsReturned : planItem.productsReturned,
+      };
+    }
+
     const effectiveDateKey =
       closeDate || getClosedDateKey(planItem) || getPlanDateKey(planItem) || getTodayDateStr();
-
-    const draftPlan: DailyPlanItem = {
-      ...planItem,
-      actionsHistory: [],
-      financialAction: financialData,
-      productsDelivered: validProducts.length > 0 ? validProducts : undefined,
-      deliveryPayment: validProducts.length > 0 ? deliveryPayData : undefined,
-      productsReturned: productsReturned.length > 0 ? productsReturned : undefined,
-    };
 
     const draftClient: Client | undefined = resolvedClient
       ? {
@@ -2570,7 +2593,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
       : undefined;
 
     const previewData = extractYukXatiData(
-      [draftPlan],
+      [previewPlan],
       draftClient,
       effectiveDateKey,
       actualWarehouseProducts
@@ -2951,7 +2974,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
               )}
             </div>
 
-            {(hasExistingFinancialAction || hasExistingSoldProducts) && (
+            {!isClosed && (hasExistingFinancialAction || hasExistingSoldProducts) && (
               <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-300 space-y-2.5">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div>
@@ -3057,8 +3080,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
                     </span>
                     <span className="text-neutral-500">
                       {isAgentClosedReadOnly
-                        ? "Tahrirlash yoki o'zgartirish kiritish uchun avval rejani qayta oching."
-                        : "Quyida moliyaviy va mahsulot amaliyotlarini tahrirlashingiz, yangi qo'shishingiz yoki butunlay bekor qilishingiz mumkin."}
+                        ? "Tahrirlash yoki bekor qilish uchun avval rejani qayta oching."
+                        : "Quyida moliyaviy va mahsulot amaliyotlarini ko'rishingiz yoki tahrirlashingiz mumkin. Bekor qilish uchun avval rejani qayta oching."}
                     </span>
                   </div>
                 </div>
@@ -6074,236 +6097,9 @@ export const ExecutePlanModal: React.FC<Props> = ({
                 </button>
               </div>
 
-              {/* Document Body: Exact RejaYukXatiSection format */}
-              <div className="flex-1 min-h-0 p-4 sm:p-6 overflow-y-auto overscroll-contain space-y-5 bg-white text-neutral-950">
-                {/* Top: Doc number + Sana + Mijoz nomi */}
-                <div className="border-2 border-black bg-neutral-50 px-4 py-3 rounded-lg space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-300 pb-1.5">
-                    <span className="text-sm sm:text-base font-extrabold tracking-wide text-black">
-                      YUK XATI № <span className="font-mono">{nakladnoyPreview.docNumber}</span>
-                    </span>
-                    <span className="text-xs sm:text-sm font-bold text-black">
-                      Sana: <span className="font-mono">{nakladnoyPreview.dateFormatted}</span>
-                    </span>
-                  </div>
-                  <div className="text-sm sm:text-base font-extrabold text-black">
-                    Mijoz: {nakladnoyPreview.clientName}
-                  </div>
-                </div>
-
-                {/* Table 1: Products */}
-                <div className="space-y-1.5">
-                  <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
-                    1. Mahsulotlar
-                  </h3>
-                  <div className="overflow-x-auto border border-black rounded-lg">
-                    <table className="w-full text-left text-xs border-collapse min-w-[540px]">
-                      <thead className="bg-neutral-900 text-white border-b border-black">
-                        <tr>
-                          <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
-                          <th className="py-2 px-2.5 border-r border-black">Mahsulot nomi</th>
-                          <th className="py-2 px-2.5 text-center border-r border-black">Dona</th>
-                          <th className="py-2 px-2.5 text-right border-r border-black">Dona narxi</th>
-                          <th className="py-2 px-2.5 text-right">Umumiy narx</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-black">
-                        {nakladnoyPreview.products.length > 0 ? (
-                          nakladnoyPreview.products.map((p) => (
-                            <tr key={p.index} className="hover:bg-neutral-50">
-                              <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
-                                {p.index}
-                              </td>
-                              <td className="py-2 px-2.5 font-medium border-r border-black leading-snug">
-                                {p.standardName}
-                              </td>
-                              <td className="py-2 px-2.5 text-center font-mono border-r border-black whitespace-nowrap">
-                                {p.qtyDisplay}
-                              </td>
-                              <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
-                                {formatMoney(p.unitPrice)}
-                              </td>
-                              <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
-                                {formatMoney(p.baseTotal)}
-                              </td>
-                            </tr>
-                          ))
-                        ) : (
-                          <tr>
-                            <td
-                              colSpan={5}
-                              className="py-4 px-3 text-center text-neutral-500 italic"
-                            >
-                              Ushbu kunda mahsulot berilmagan
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                      {nakladnoyPreview.products.length > 0 && (
-                        <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
-                          <tr>
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 border-r border-black">JAMI:</td>
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
-                              {formatMoney(nakladnoyPreview.totalBasePrice)}
-                            </td>
-                          </tr>
-                          {nakladnoyPreview.totalDiscountAmount > 0 && (
-                            <>
-                              <tr className="bg-neutral-100 border-t border-black">
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 border-r border-black">Chegirma:</td>
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 text-right font-mono text-rose-700 whitespace-nowrap">
-                                  -{formatMoney(nakladnoyPreview.totalDiscountAmount)}
-                                </td>
-                              </tr>
-                              <tr className="bg-neutral-100 border-t border-black">
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 border-r border-black">
-                                  YAKUNIY SUMMA:
-                                </td>
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
-                                  {formatMoney(nakladnoyPreview.totalDiscountedPrice)}
-                                </td>
-                              </tr>
-                            </>
-                          )}
-                        </tfoot>
-                      )}
-                    </table>
-                  </div>
-                </div>
-
-                {/* Table 2 (optional): Returned Products */}
-                {nakladnoyPreview.returnedProducts.length > 0 && (
-                  <div className="space-y-1.5">
-                    <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
-                      2. Qaytgan mahsulotlar
-                    </h3>
-                    <div className="overflow-x-auto border border-black rounded-lg">
-                      <table className="w-full text-left text-xs border-collapse min-w-[540px]">
-                        <thead className="bg-neutral-900 text-white border-b border-black">
-                          <tr>
-                            <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
-                            <th className="py-2 px-2.5 border-r border-black">Mahsulot nomi</th>
-                            <th className="py-2 px-2.5 text-center border-r border-black">Soni</th>
-                            <th className="py-2 px-2.5 text-right border-r border-black">Har biri narxi</th>
-                            <th className="py-2 px-2.5 text-right">Umumiy narxi</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-black">
-                          {nakladnoyPreview.returnedProducts.map((r) => (
-                            <tr key={r.index} className="hover:bg-neutral-50">
-                              <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
-                                {r.index}
-                              </td>
-                              <td className="py-2 px-2.5 font-medium border-r border-black leading-snug">
-                                {r.standardName}
-                              </td>
-                              <td className="py-2 px-2.5 text-center font-mono border-r border-black whitespace-nowrap">
-                                {r.qtyDisplay}
-                              </td>
-                              <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
-                                {formatMoney(r.unitPrice)}
-                              </td>
-                              <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
-                                {formatMoney(r.totalPrice)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                        <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
-                          <tr>
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 border-r border-black">JAMI QAYTGAN:</td>
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
-                              {formatMoney(nakladnoyPreview.totalReturnedPrice)}
-                            </td>
-                          </tr>
-                        </tfoot>
-                      </table>
-                    </div>
-                  </div>
-                )}
-
-                {/* Table 2/3: Payments */}
-                <div className="space-y-1.5">
-                  <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
-                    {nakladnoyPreview.returnedProducts.length > 0 ? '3' : '2'}. To&apos;lovlar
-                  </h3>
-                  <div className="overflow-x-auto border border-black rounded-lg">
-                    <table className="w-full text-left text-xs border-collapse min-w-[420px]">
-                      <thead className="bg-neutral-900 text-white border-b border-black">
-                        <tr>
-                          <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
-                          <th className="py-2 px-2.5 border-r border-black">To&apos;lov turi</th>
-                          <th className="py-2 px-2.5 text-right">To&apos;lov summasi</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-black">
-                        {nakladnoyPreview.payments.length > 0 ? (
-                          nakladnoyPreview.payments.map((pay) => (
-                            <tr key={pay.index} className="hover:bg-neutral-50">
-                              <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
-                                {pay.index}
-                              </td>
-                              <td className="py-2 px-2.5 font-medium border-r border-black">
-                                {pay.typeLabel}
-                              </td>
-                              <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
-                                {pay.amountUzs && pay.amountUzs > 0
-                                  ? `${formatMoney(pay.amount)} (${formatNumber(pay.amountUzs)} so'm)`
-                                  : formatMoney(pay.amount)}
-                              </td>
-                            </tr>
-                          ))
-                        ) : (
-                          <tr>
-                            <td
-                              colSpan={3}
-                              className="py-4 px-3 text-center text-neutral-500 italic"
-                            >
-                              Ushbu kunda to&apos;lov qilinmagan
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                      {nakladnoyPreview.payments.length > 0 && (
-                        <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
-                          <tr>
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 border-r border-black">JAMI TO&apos;LOV:</td>
-                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
-                              {formatMoney(nakladnoyPreview.totalPayments)}
-                            </td>
-                          </tr>
-                        </tfoot>
-                      )}
-                    </table>
-                  </div>
-                </div>
-
-                {/* Bottom: Qoldiq */}
-                <div
-                  className={`border-2 border-black rounded-lg px-4 py-3 flex items-center justify-between gap-2 ${
-                    nakladnoyPreview.currentDebt > 0 ? 'bg-rose-50' : 'bg-emerald-50'
-                  }`}
-                >
-                  <span className="text-sm sm:text-base font-extrabold text-black">Qoldiq:</span>
-                  <span className="text-sm sm:text-base font-mono font-extrabold text-black">
-                    {nakladnoyPreview.currentDebt > 0
-                      ? formatMoney(nakladnoyPreview.currentDebt)
-                      : '0 USD'}
-                  </span>
-                </div>
+              {/* Document Body: Vertical light-blue 6-column Накладная form */}
+              <div className="flex-1 min-h-0 p-3 sm:p-6 overflow-y-auto overscroll-contain bg-[#F4FAFF]">
+                <NakladnayaSheet data={nakladnoyPreview} variant="standard" />
               </div>
             </div>
           </div>,

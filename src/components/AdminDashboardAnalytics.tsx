@@ -5120,12 +5120,88 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
       return "To'lov";
     };
 
-    // 1. Collect payments from daily plans
+    type LastProdInfo = {
+      timestampMs: number;
+      dateYmd: string;
+      amountUsd: number;
+      totalQty: number;
+    };
+
+    const lastProdMap = new Map<string, LastProdInfo>();
+
+    const recordProductPurchase = (
+      clientId: string,
+      rawTs: string | undefined | null,
+      amountUsd: number,
+      totalQty: number
+    ) => {
+      if (!clientId || !rawTs) return;
+      if ((!Number.isFinite(amountUsd) || amountUsd <= 0) && (!Number.isFinite(totalQty) || totalQty <= 0)) {
+        return;
+      }
+      const dateYmd = toLocalYMD(rawTs);
+      if (!dateYmd) return;
+      const parsedMs = new Date(rawTs).getTime();
+      const [py, pm, pd] = dateYmd.split('-').map(Number);
+      const timestampMs = Number.isFinite(parsedMs) ? parsedMs : new Date(py, pm - 1, pd).getTime();
+      const existing = lastProdMap.get(clientId);
+
+      const safeAmt = Math.max(0, Math.round((Number(amountUsd) || 0) * 100) / 100);
+      const safeQty = Math.max(0, Math.round((Number(totalQty) || 0) * 100) / 100);
+
+      if (
+        !existing ||
+        dateYmd > existing.dateYmd ||
+        (dateYmd === existing.dateYmd && timestampMs > existing.timestampMs) ||
+        (dateYmd === existing.dateYmd &&
+          timestampMs === existing.timestampMs &&
+          safeAmt > existing.amountUsd)
+      ) {
+        lastProdMap.set(clientId, {
+          timestampMs,
+          dateYmd,
+          amountUsd: safeAmt,
+          totalQty: safeQty,
+        });
+      } else if (
+        existing &&
+        dateYmd === existing.dateYmd &&
+        existing.totalQty === 0 &&
+        safeQty > 0
+      ) {
+        lastProdMap.set(clientId, {
+          ...existing,
+          totalQty: safeQty,
+          amountUsd: existing.amountUsd > 0 ? existing.amountUsd : safeAmt,
+        });
+      }
+    };
+
+    const sumDeliveredList = (items: any[] | undefined | null): { amt: number; qty: number } => {
+      if (!Array.isArray(items) || items.length === 0) return { amt: 0, qty: 0 };
+      let amt = 0;
+      let qty = 0;
+      for (let k = 0; k < items.length; k++) {
+        const it = items[k];
+        if (!it) continue;
+        const q = Number(it.quantity) || 0;
+        const rowVal =
+          it.totalPrice !== undefined && it.totalPrice !== null
+            ? Number(it.totalPrice) || 0
+            : q * (Number(it.unitPrice) || 0);
+        amt += rowVal;
+        qty += q;
+      }
+      return { amt: Math.round(amt * 100) / 100, qty: Math.round(qty * 100) / 100 };
+    };
+
+    // 1. Collect payments and product purchases from daily plans
     for (let i = 0; i < plansForB9.length; i++) {
       const plan = plansForB9[i];
       if (!plan || !plan.clientId) continue;
       const planRecipient = plan.lastExecutedBy || plan.agentUsername || plan.createdBy || '';
       const planTs = plan.lastExecutedAt || plan.completedAt || plan.planDate || plan.createdAt;
+      const prodPlanTs = plan.closedAt || plan.completedAt || plan.planDate || plan.lastExecutedAt || plan.createdAt;
 
       if (Array.isArray(plan.actionsHistory) && plan.actionsHistory.length > 0) {
         for (let j = 0; j < plan.actionsHistory.length; j++) {
@@ -5150,6 +5226,10 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
               act.deliveryPayment.paymentLabel || 'Naqd pul'
             );
           }
+          if (Array.isArray(act.productsDelivered) && act.productsDelivered.length > 0) {
+            const s = sumDeliveredList(act.productsDelivered);
+            recordProductPurchase(plan.clientId, act.timestamp || prodPlanTs, s.amt, s.qty);
+          }
         }
       }
 
@@ -5171,12 +5251,42 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           plan.deliveryPayment.paymentLabel || 'Naqd pul'
         );
       }
+      if (Array.isArray(plan.productsDelivered) && plan.productsDelivered.length > 0) {
+        const s = sumDeliveredList(plan.productsDelivered);
+        recordProductPurchase(plan.clientId, prodPlanTs, s.amt, s.qty);
+      }
     }
 
-    // 2. Collect payments from client logs
+    // 2. Collect payments and product purchases from client logs & products
     for (let i = 0; i < internalClients.length; i++) {
       const c = internalClients[i];
-      if (!c || !Array.isArray(c.logs)) continue;
+      if (!c) continue;
+
+      if (Array.isArray(c.products) && c.products.length > 0) {
+        const byDate = new Map<string, { rawTs: string; amt: number; qty: number }>();
+        for (let p = 0; p < c.products.length; p++) {
+          const prod = c.products[p];
+          if (!prod) continue;
+          const rawDate = (prod as any).date || (prod as any).deliveredAt;
+          if (!rawDate) continue;
+          const dYmd = toLocalYMD(String(rawDate));
+          if (!dYmd) continue;
+          const q = Number(prod.quantity) || 0;
+          const val =
+            prod.totalPrice !== undefined && prod.totalPrice !== null
+              ? Number(prod.totalPrice) || 0
+              : q * (Number(prod.unitPrice) || 0);
+          const prev = byDate.get(dYmd) || { rawTs: String(rawDate), amt: 0, qty: 0 };
+          prev.amt += val;
+          prev.qty += q;
+          byDate.set(dYmd, prev);
+        }
+        for (const entry of byDate.values()) {
+          recordProductPurchase(c.id, entry.rawTs, entry.amt, entry.qty);
+        }
+      }
+
+      if (!Array.isArray(c.logs)) continue;
       for (let j = 0; j < c.logs.length; j++) {
         const log = c.logs[j];
         const titleLower = (log.title || '').toLowerCase();
@@ -5187,18 +5297,42 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           titleLower.includes('tolov') ||
           titleLower.includes('tushum') ||
           detailsLower.includes("to'lov qabul");
-        if (!isPaymentLog) continue;
-
-        let amt = typeof log.amountChanged === 'number' && log.amountChanged > 0 ? log.amountChanged : 0;
-        if (!amt) {
-          const match = (log.details || '').match(/(\d+(?:[.,]\d+)?)\s*USD/i);
-          if (match) amt = parseFloat(match[1].replace(',', '.')) || 0;
+        if (isPaymentLog) {
+          let amt = typeof log.amountChanged === 'number' && log.amountChanged > 0 ? log.amountChanged : 0;
+          if (!amt) {
+            const match = (log.details || '').match(/(\d+(?:[.,]\d+)?)\s*USD/i);
+            if (match) amt = parseFloat(match[1].replace(',', '.')) || 0;
+          }
+          if (amt > 0) {
+            const method =
+              log.paymentMethodLabel || extractMethodFromText(`${log.title || ''} ${log.details || ''}`);
+            recordPayment(c.id, log.timestamp, amt, log.author, method);
+          }
+          continue;
         }
-        if (amt <= 0) continue;
 
-        const method =
-          log.paymentMethodLabel || extractMethodFromText(`${log.title || ''} ${log.details || ''}`);
-        recordPayment(c.id, log.timestamp, amt, log.author, method);
+        const lid = String(log.id || '');
+        const isProductAddedLog =
+          log.type === 'product_added' &&
+          (lid.endsWith('_prod') || log.purpose === 'product' || titleLower.includes('mahsulot'));
+        if (isProductAddedLog) {
+          let prodUsd = 0;
+          const valMatch = (log.details || '').match(/Qiymati:\s*([\d\s.,]+)\s*USD/i);
+          if (valMatch && valMatch[1]) {
+            prodUsd = parseFloat(valMatch[1].replace(/[\s,]/g, '')) || 0;
+          }
+          if (prodUsd <= 0 && typeof log.amountChanged === 'number' && log.amountChanged > 0) {
+            prodUsd = log.amountChanged;
+          }
+          let parsedQty = 0;
+          const qtyMatches = (log.details || '').matchAll(/\(\s*([\d.,]+)\s*(?:dona|ta|kg|l|litr|metr|m|quti|komplekt|upakovka|sht)\b/gi);
+          for (const qm of qtyMatches) {
+            parsedQty += parseFloat(String(qm[1]).replace(',', '.')) || 0;
+          }
+          if (prodUsd > 0 || parsedQty > 0) {
+            recordProductPurchase(c.id, log.timestamp, prodUsd, parsedQty);
+          }
+        }
       }
     }
 
@@ -5213,6 +5347,13 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           const lastLocalMs = new Date(ly, lm - 1, ld).getTime();
           daysSinceLastPayment = Math.max(0, Math.round((todayLocalMs - lastLocalMs) / 86400000));
         }
+        const lastProduct = lastProdMap.get(client.id) || null;
+        let daysSinceLastProduct: number | null = null;
+        if (lastProduct) {
+          const [ly, lm, ld] = lastProduct.dateYmd.split('-').map(Number);
+          const lastProdLocalMs = new Date(ly, lm - 1, ld).getTime();
+          daysSinceLastProduct = Math.max(0, Math.round((todayLocalMs - lastProdLocalMs) / 86400000));
+        }
         const recipientDisplay = lastPayment?.recipient
           ? getAgentDisplayName(lastPayment.recipient)
           : '';
@@ -5220,6 +5361,8 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
           client,
           lastPayment,
           daysSinceLastPayment,
+          lastProduct,
+          daysSinceLastProduct,
           recipientDisplay,
           currentDebt: Number(client.currentDebt || 0),
           currentAdvance: Number(client.currentAdvance || 0),
@@ -5288,6 +5431,10 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         daysSinceLastPayment: row.daysSinceLastPayment,
         recipientDisplay: row.recipientDisplay || "Noma'lum",
         lastPaymentAmountUsd: row.lastPayment ? row.lastPayment.amountUsd : null,
+        lastProductDateYmd: row.lastProduct?.dateYmd || null,
+        daysSinceLastProduct: row.daysSinceLastProduct,
+        lastProductAmountUsd: row.lastProduct ? row.lastProduct.amountUsd : null,
+        lastProductQty: row.lastProduct ? row.lastProduct.totalQty : null,
       }));
       await exportClientActivityToExcel(exportRows, parts.join(' | '));
     } catch (err) {
@@ -10163,7 +10310,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
             <div className="p-3 sm:p-4">
               <div className="rounded-2xl border border-black overflow-hidden bg-white">
                 <StickyTableWrapper>
-                  <table className="w-full min-w-[720px] text-left text-xs border-collapse border border-black">
+                  <table className="w-full min-w-[960px] text-left text-xs border-collapse border border-black">
                     <thead className="bg-amber-50 text-neutral-900 font-bold uppercase tracking-wider text-[11px] sticky top-0 z-20">
                       <tr className="border-b-2 border-black">
                         <th className="py-3 px-3 w-14 text-center border-r border-b-2 border-black">
@@ -10175,8 +10322,11 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                         <th className="py-3 px-4 w-52 text-right border-r border-b-2 border-black">
                           Qarzdorlik / Haqdorlik
                         </th>
-                        <th className="py-3 px-4 w-80 border-b-2 border-black">
+                        <th className="py-3 px-4 w-72 border-r border-b-2 border-black">
                           Oxirgi to&apos;lov (sanasi, kimga va summasi)
+                        </th>
+                        <th className="py-3 px-4 w-64 border-b-2 border-black">
+                          Oxirgi mahsulot olish (sanasi va summasi)
                         </th>
                       </tr>
                     </thead>
@@ -10216,7 +10366,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                               </span>
                             )}
                           </td>
-                          <td className="py-2.5 px-4 border-b border-black">
+                          <td className="py-2.5 px-4 border-r border-b border-black">
                             {row.lastPayment ? (
                               <div className="space-y-0.5">
                                 <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -10246,6 +10396,45 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                             ) : (
                               <span className="inline-block px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
                                 To&apos;lov qilmagan
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 border-b border-black">
+                            {row.lastProduct ? (
+                              <div className="space-y-0.5">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <span className="font-mono font-bold text-neutral-900">
+                                    {formatDateDMY(row.lastProduct.dateYmd)}
+                                  </span>
+                                  {row.daysSinceLastProduct !== null && (
+                                    <span className="text-[10.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-950 border border-sky-300">
+                                      {row.daysSinceLastProduct === 0
+                                        ? 'Bugun'
+                                        : `${row.daysSinceLastProduct} kun oldin`}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-neutral-700 flex items-center justify-between gap-2 flex-wrap">
+                                  <span>
+                                    {row.lastProduct.totalQty > 0 ? (
+                                      <>
+                                        Miqdor:{' '}
+                                        <strong className="font-mono text-neutral-900">
+                                          {row.lastProduct.totalQty} ta
+                                        </strong>
+                                      </>
+                                    ) : (
+                                      <span className="text-neutral-500">Summa:</span>
+                                    )}
+                                  </span>
+                                  <span className="font-mono font-extrabold text-sky-900">
+                                    {formatMoney(row.lastProduct.amountUsd)}
+                                  </span>
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="inline-block px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-neutral-100 text-neutral-600 border border-neutral-300">
+                                Mahsulot olmagan
                               </span>
                             )}
                           </td>

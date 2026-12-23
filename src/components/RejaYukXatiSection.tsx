@@ -18,10 +18,10 @@ import {
   YukXatiVariant,
   extractYukXatiData,
   generateAllYukXatiAssets,
-  getYukXatiDebtText,
   shareYukXatiFile,
 } from '../utils/yukXatiPdf';
 import { requestExportVariant } from '../utils/exportVariantPrompt';
+import { NakladnayaSheet } from './NakladnayaSheet';
 
 interface Props {
   plans: DailyPlanItem[];
@@ -243,173 +243,194 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
 
   const buildPrintHtmlForVariant = (d: YukXatiData, variant: YukXatiVariant): string => {
     const hasDiscount = d.totalDiscountAmount > 0;
-    const prodRowsHtml =
-      d.products.length > 0
-        ? d.products
-            .map(
-              (p) => `
-          <tr>
-            <td class="yx-center">${p.index}</td>
-            <td>${escapeHtml(variant === 'standard' ? p.standardName : p.name)}</td>
-            <td class="yx-center">${escapeHtml(p.qtyDisplay)}</td>
-            <td class="yx-right">${escapeHtml(formatMoney(p.unitPrice))}</td>
-            <td class="yx-right"><strong>${escapeHtml(formatMoney(p.baseTotal))}</strong></td>
-          </tr>`
-            )
-            .join('')
-        : `<tr><td colspan="5" class="yx-center">Ushbu kunda mahsulot berilmagan</td></tr>`;
-
-    const prodFootHtml =
-      d.products.length > 0
-        ? hasDiscount
-          ? `<tfoot>
-              <tr>
-                <td></td>
-                <td>JAMI:</td>
-                <td></td>
-                <td></td>
-                <td class="yx-right">${escapeHtml(formatMoney(d.totalBasePrice))}</td>
-              </tr>
-              <tr>
-                <td></td>
-                <td>Chegirma:</td>
-                <td></td>
-                <td></td>
-                <td class="yx-right">-${escapeHtml(formatMoney(d.totalDiscountAmount))}</td>
-              </tr>
-              <tr>
-                <td></td>
-                <td>YAKUNIY SUMMA:</td>
-                <td></td>
-                <td></td>
-                <td class="yx-right">${escapeHtml(formatMoney(d.totalDiscountedPrice))}</td>
-              </tr>
-            </tfoot>`
-          : `<tfoot>
-              <tr>
-                <td></td>
-                <td>JAMI:</td>
-                <td></td>
-                <td></td>
-                <td class="yx-right">${escapeHtml(formatMoney(d.totalBasePrice))}</td>
-              </tr>
-            </tfoot>`
-        : '';
-
     const hasReturns = d.returnedProducts.length > 0;
-    const retSectionHtml = hasReturns
+    const hasPayments = d.payments.length > 0;
+
+    const productRowsHtml = d.products
+      .map(
+        (p, idx) => `
+        <tr class="nx-row">
+          <td class="nx-center nx-num">${idx + 1}</td>
+          <td class="nx-name">${escapeHtml(variant === 'standard' ? p.standardName : p.name)}</td>
+          <td class="nx-center nx-mono">${escapeHtml(formatNumber(p.quantity))}</td>
+          <td class="nx-center nx-mono">${escapeHtml(formatNumber(p.quantity))}</td>
+          <td class="nx-right nx-mono">${escapeHtml(formatMoney(p.unitPrice))}</td>
+          <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(p.baseTotal))}</td>
+        </tr>`
+      )
+      .join('');
+
+    const returnsRowsHtml = hasReturns
       ? `
-      <div class="yx-sec-title">2. Qaytgan mahsulotlar</div>
-      <table>
-        <thead>
-          <tr>
-            <th class="yx-center">№</th>
-            <th>Mahsulot nomi</th>
-            <th class="yx-center">Soni</th>
-            <th class="yx-right">Har biri narxi</th>
-            <th class="yx-right">Umumiy narxi</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${d.returnedProducts
-            .map(
-              (r) => `
-          <tr>
-            <td class="yx-center">${r.index}</td>
-            <td>${escapeHtml(variant === 'standard' ? r.standardName : r.name)}</td>
-            <td class="yx-center">${escapeHtml(r.qtyDisplay)}</td>
-            <td class="yx-right">${escapeHtml(formatMoney(r.unitPrice))}</td>
-            <td class="yx-right"><strong>${escapeHtml(formatMoney(r.totalPrice))}</strong></td>
+        <tr class="nx-section">
+          <td colspan="6" class="nx-section-cell">Mahsulot qaytdi</td>
+        </tr>
+        ${d.returnedProducts
+          .map(
+            (r) => `
+          <tr class="nx-row nx-ret-row">
+            <td class="nx-center nx-num">${r.index}</td>
+            <td class="nx-name">${escapeHtml(variant === 'standard' ? r.standardName : r.name)}</td>
+            <td class="nx-center nx-mono">${escapeHtml(formatNumber(r.quantity))}</td>
+            <td class="nx-center nx-mono">${escapeHtml(formatNumber(r.quantity))}</td>
+            <td class="nx-right nx-mono">${escapeHtml(formatMoney(r.unitPrice))}</td>
+            <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(r.totalPrice))}</td>
           </tr>`
-            )
-            .join('')}
-        </tbody>
-        <tfoot>
-          <tr>
-            <td></td>
-            <td>JAMI QAYTGAN:</td>
-            <td></td>
-            <td></td>
-            <td class="yx-right">${escapeHtml(formatMoney(d.totalReturnedPrice))}</td>
-          </tr>
-        </tfoot>
-      </table>`
+          )
+          .join('')}
+        <tr class="nx-sub">
+          <td colspan="2" class="nx-label">Jami qaytgan</td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(d.totalReturnedPrice))}</td>
+        </tr>`
       : '';
 
-    const payRowsHtml =
-      d.payments.length > 0
-        ? d.payments
-            .map(
-              (pay) => `
-          <tr>
-            <td class="yx-center">${pay.index}</td>
-            <td>${escapeHtml(pay.typeLabel)}</td>
-            <td class="yx-right"><strong>${escapeHtml(
+    const paymentRowsHtml = hasPayments
+      ? `
+        ${d.payments
+          .map((pay) => {
+            const detail =
               pay.amountUzs && pay.amountUzs > 0
-                ? `${formatMoney(pay.amount)} (${formatNumber(pay.amountUzs)} so'm)`
-                : formatMoney(pay.amount)
-            )}</strong></td>
-          </tr>`
-            )
-            .join('')
-        : `<tr><td colspan="3" class="yx-center">Ushbu kunda to'lov qilinmagan</td></tr>`;
+                ? `${pay.typeLabel} (${formatNumber(pay.amountUzs)} so'm)`
+                : pay.typeLabel;
+            return `
+          <tr class="nx-row">
+            <td colspan="2" class="nx-label">To'lov</td>
+            <td colspan="3" class="nx-pay-detail">${escapeHtml(detail)}</td>
+            <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(pay.amount))}</td>
+          </tr>`;
+          })
+          .join('')}
+        <tr class="nx-sub">
+          <td colspan="2" class="nx-label">Jami to'lov</td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(d.totalPayments))}</td>
+        </tr>`
+      : '';
 
-    const payFootHtml =
-      d.payments.length > 0
-        ? `<tfoot>
-            <tr>
-              <td></td>
-              <td>JAMI TO'LOV:</td>
-              <td class="yx-right">${escapeHtml(formatMoney(d.totalPayments))}</td>
-            </tr>
-          </tfoot>`
-        : '';
+    const usedRows =
+      d.products.length +
+      (hasReturns ? d.returnedProducts.length + 2 : 0) +
+      (hasPayments ? d.payments.length + 1 : 0);
+    const fillerCount = Math.max(0, 18 - usedRows);
+    const fillerRowsHtml = Array.from(
+      { length: fillerCount },
+      (_, idx) => `
+        <tr class="nx-row">
+          <td class="nx-center nx-num">${usedRows + idx + 1}</td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td></td>
+        </tr>`
+    ).join('');
 
-    const debtText = getYukXatiDebtText(d);
+    const discountRowsHtml = hasDiscount
+      ? `
+        <tr class="nx-sub">
+          <td colspan="2" class="nx-label">Chegirma</td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td class="nx-right nx-mono nx-discount">-${escapeHtml(formatMoney(d.totalDiscountAmount))}</td>
+        </tr>
+        <tr class="nx-total">
+          <td colspan="2" class="nx-label">Chegirmadan keyingi summa</td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(d.totalDiscountedPrice))}</td>
+        </tr>`
+      : '';
+
+    const debtText = d.currentDebt > 0 ? formatMoney(d.currentDebt) : '0 USD';
 
     return `
-      <div class="yx-title">YUK XATI № ${escapeHtml(d.docNumber)}</div>
-      <div class="yx-meta">Sana: ${escapeHtml(d.dateFormatted)} &nbsp;|&nbsp; Mijoz: ${escapeHtml(
-      d.clientName
-    )}</div>
-      <div class="yx-sec-title">1. Mahsulotlar</div>
-      <table>
-        <thead>
-          <tr>
-            <th class="yx-center">№</th>
-            <th>Mahsulot nomi</th>
-            <th class="yx-center">Dona</th>
-            <th class="yx-right">Dona narxi</th>
-            <th class="yx-right">Umumiy narx</th>
-          </tr>
-        </thead>
-        <tbody>${prodRowsHtml}</tbody>
-        ${prodFootHtml}
-      </table>
-      ${retSectionHtml}
-      <div class="yx-sec-title">${hasReturns ? '3' : '2'}. To'lovlar</div>
-      <table>
-        <thead>
-          <tr>
-            <th class="yx-center">№</th>
-            <th>To'lov turi</th>
-            <th class="yx-right">To'lov summasi</th>
-          </tr>
-        </thead>
-        <tbody>${payRowsHtml}</tbody>
-        ${payFootHtml}
-      </table>
-      <div class="yx-debt">${escapeHtml(debtText)}</div>
+      <div class="nx-sheet">
+        <div class="nx-title">Накладная</div>
+        <div class="nx-meta-row">
+          <div class="nx-meta-left">
+            <span class="nx-accent">№</span>
+            <span class="nx-line nx-mono">${escapeHtml(d.docNumber)}</span>
+          </div>
+          <div class="nx-meta-right">
+            <span class="nx-line nx-mono nx-center">${escapeHtml(d.dateFormatted)}</span>
+          </div>
+        </div>
+        <div class="nx-buyer-row">
+          <span class="nx-accent">Покупатель</span>
+          <span class="nx-buyer-line">${escapeHtml(d.clientName)}</span>
+        </div>
+        <table class="nx-table">
+          <colgroup>
+            <col style="width: 5.2%;" />
+            <col style="width: 46.2%;" />
+            <col style="width: 10.8%;" />
+            <col style="width: 8.1%;" />
+            <col style="width: 14%;" />
+            <col style="width: 15.7%;" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th class="nx-center">№</th>
+              <th class="nx-center">Наименование</th>
+              <th class="nx-center">Количество</th>
+              <th class="nx-center">Шт</th>
+              <th class="nx-center">Цена</th>
+              <th class="nx-center">Сумма</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${productRowsHtml}
+            ${returnsRowsHtml}
+            ${paymentRowsHtml}
+            ${fillerRowsHtml}
+            <tr class="nx-total">
+              <td colspan="2" class="nx-label">Итого</td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(d.totalBasePrice))}</td>
+            </tr>
+            ${discountRowsHtml}
+            <tr class="nx-debt">
+              <td colspan="2" class="nx-label">Hozirgi qoldiq</td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td class="nx-right nx-mono nx-bold">${escapeHtml(debtText)}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="nx-signatures">
+          <div class="nx-sig-item">
+            <span class="nx-accent">Покупатель(подпись)</span>
+            <span class="nx-sig-line"></span>
+          </div>
+          <div class="nx-sig-item">
+            <span class="nx-accent">Продавец(подпись)</span>
+            <span class="nx-sig-line"></span>
+          </div>
+        </div>
+      </div>
     `;
   };
 
-  const handlePrintPdf = async () => {
-    if (!activeYukXati) return;
-    const picked = await requestExportVariant({ actionLabel: 'Yuk xati (Chop etish)' });
-    if (!picked) return;
-    const yxVar: YukXatiVariant = picked === 'primary' ? 'standard' : 'secondary';
-    setActiveVariant(yxVar);
-    const htmlContent = buildPrintHtmlForVariant(activeYukXati, yxVar);
+  const openTwoUpLandscapePrint = (title: string, pairs: Array<[string, string]>) => {
+    const pagesHtml = pairs
+      .map(
+        ([leftHtml, rightHtml], idx) => `
+        <div class="nx-page${idx < pairs.length - 1 ? ' nx-page-break' : ''}">
+          <div class="nx-half nx-half-left">${leftHtml}</div>
+          <div class="nx-half nx-half-right">${rightHtml}</div>
+        </div>`
+      )
+      .join('');
 
     const iframe = document.createElement('iframe');
     iframe.style.position = 'fixed';
@@ -432,40 +453,164 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
       <html>
         <head>
           <meta charset="utf-8" />
-          <title>Yuk xati № ${escapeHtml(activeYukXati.docNumber)} — ${escapeHtml(
-            activeYukXati.clientName
-          )}</title>
+          <title>${escapeHtml(title)}</title>
           <style>
-            @page { size: A4 portrait; margin: 0; }
+            @page { size: A4 landscape; margin: 0; }
             html, body {
               margin: 0;
               padding: 0;
               background: #fff;
-              color: #000;
+              color: #0F2942;
               -webkit-print-color-adjust: exact;
               print-color-adjust: exact;
-            }
-            body {
               font-family: Arial, "Segoe UI", Roboto, sans-serif;
-              padding: 14mm;
-              box-sizing: border-box;
             }
-            .yx-title { font-size: 20px; font-weight: 800; margin-bottom: 10px; }
-            .yx-meta { border: 1.5px solid #000; background: #f8fafc; padding: 10px 12px; font-size: 13px; font-weight: 700; margin-bottom: 16px; }
-            .yx-sec-title { font-size: 13px; font-weight: 700; margin: 12px 0 6px; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
-            thead { display: table-header-group; }
-            tr { break-inside: avoid; }
-            th, td { border: 1px solid #000; padding: 6px 8px; }
-            th { background: #1e293b; color: #fff; font-weight: 700; }
-            tfoot td { background: #e2e8f0; font-weight: 800; }
-            .yx-center { text-align: center; }
-            .yx-right { text-align: right; }
-            .yx-debt { border: 2px solid #000; padding: 10px 14px; font-size: 14px; font-weight: 800; margin-top: 8px; background: #fff1f2; }
+            .nx-page {
+              width: 297mm;
+              height: 209mm;
+              display: flex;
+              flex-direction: row;
+              box-sizing: border-box;
+              overflow: hidden;
+            }
+            .nx-page-break {
+              page-break-after: always;
+              break-after: page;
+            }
+            .nx-half {
+              width: 50%;
+              height: 100%;
+              box-sizing: border-box;
+              padding: 6mm 7mm;
+              overflow: hidden;
+            }
+            .nx-half-left {
+              border-right: 0.4mm dashed #93C5FD;
+            }
+            .nx-sheet {
+              width: 100%;
+              box-sizing: border-box;
+              color: #0F2942;
+            }
+            .nx-title {
+              text-align: center;
+              font-size: 16px;
+              font-weight: 700;
+              color: #1E6FA8;
+              letter-spacing: 0.4px;
+              margin: 0 0 6px;
+            }
+            .nx-meta-row {
+              display: flex;
+              justify-content: space-between;
+              align-items: flex-end;
+              gap: 12px;
+              margin-bottom: 5px;
+              font-size: 10px;
+            }
+            .nx-meta-left, .nx-meta-right {
+              display: flex;
+              align-items: baseline;
+              gap: 4px;
+            }
+            .nx-accent {
+              color: #1E6FA8;
+              font-weight: 700;
+              white-space: nowrap;
+            }
+            .nx-line {
+              display: inline-block;
+              min-width: 86px;
+              border-bottom: 1.2px solid #4A9FD8;
+              padding: 0 4px 1px;
+              font-weight: 700;
+              color: #0F2942;
+            }
+            .nx-buyer-row {
+              display: flex;
+              align-items: baseline;
+              gap: 5px;
+              margin-bottom: 7px;
+              font-size: 10px;
+            }
+            .nx-buyer-line {
+              flex: 1;
+              border-bottom: 1.2px solid #4A9FD8;
+              padding: 0 4px 1px;
+              font-weight: 700;
+              color: #0F2942;
+              word-wrap: break-word;
+            }
+            .nx-table {
+              width: 100%;
+              table-layout: fixed;
+              border-collapse: collapse;
+              border: 1.3px solid #4A9FD8;
+              font-size: 8.8px;
+              color: #0F2942;
+            }
+            .nx-table thead { display: table-header-group; }
+            .nx-table tr { break-inside: avoid; }
+            .nx-table th, .nx-table td {
+              border: 0.9px solid #4A9FD8;
+              padding: 2.3px 4px;
+              word-wrap: break-word;
+              overflow-wrap: break-word;
+              vertical-align: middle;
+              line-height: 1.18;
+            }
+            .nx-table th {
+              background: #E3F2FD;
+              color: #0F2942;
+              font-weight: 700;
+              padding: 3.5px 2px;
+              font-size: 8.4px;
+            }
+            .nx-row { height: 18px; }
+            .nx-ret-row td { background: #FAFDFF; }
+            .nx-num { color: #1E6FA8; font-weight: 600; font-family: monospace; }
+            .nx-name { text-align: left; font-weight: 500; }
+            .nx-center { text-align: center; }
+            .nx-right { text-align: right; }
+            .nx-mono { font-family: "Courier New", Consolas, monospace; }
+            .nx-bold { font-weight: 700; }
+            .nx-label { text-align: left; font-weight: 700; }
+            .nx-total td { background: #E3F2FD; font-weight: 700; }
+            .nx-sub td { background: #F4FAFF; font-weight: 700; }
+            .nx-section td {
+              background: #EBF5FF;
+              color: #1E6FA8;
+              font-weight: 700;
+              text-align: left;
+              padding: 2.5px 4px;
+            }
+            .nx-discount { color: #B42318; font-weight: 700; }
+            .nx-pay-detail { text-align: left; font-weight: 500; }
+            .nx-debt td { background: #E3F2FD; font-weight: 800; font-size: 9.6px; padding: 3.5px 4px; }
+            .nx-signatures {
+              display: flex;
+              justify-content: space-between;
+              align-items: flex-end;
+              gap: 16px;
+              margin-top: 16px;
+              font-size: 9.2px;
+              break-inside: avoid;
+            }
+            .nx-sig-item {
+              display: flex;
+              align-items: flex-end;
+              gap: 5px;
+              flex: 1;
+            }
+            .nx-sig-line {
+              flex: 1;
+              border-bottom: 1.2px solid #4A9FD8;
+              height: 10px;
+            }
           </style>
         </head>
         <body>
-          ${htmlContent}
+          ${pagesHtml}
         </body>
       </html>
     `);
@@ -482,6 +627,20 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
     }, 150);
   };
 
+  const handlePrintPdf = async () => {
+    if (!activeYukXati) return;
+    const picked = await requestExportVariant({ actionLabel: 'Yuk xati (Chop etish)' });
+    if (!picked) return;
+    const yxVar: YukXatiVariant = picked === 'primary' ? 'standard' : 'secondary';
+    setActiveVariant(yxVar);
+    const singleHtml = buildPrintHtmlForVariant(activeYukXati, yxVar);
+    // Print 2 identical copies side-by-side on A4 landscape (left half + right half)
+    openTwoUpLandscapePrint(
+      `Yuk xati № ${activeYukXati.docNumber} — ${activeYukXati.clientName}`,
+      [[singleHtml, singleHtml]]
+    );
+  };
+
   const escapeHtml = (str: string) =>
     str
       .replace(/&/g, '&amp;')
@@ -493,8 +652,6 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
     if (!activeYukXati) return '';
     return buildPrintHtmlForVariant(activeYukXati, activeVariant);
   }, [activeYukXati, activeVariant]);
-
-  const hasDiscount = Boolean(activeYukXati && activeYukXati.totalDiscountAmount > 0);
 
   const modalNode =
     activeYukXati && typeof document !== 'undefined'
@@ -590,240 +747,13 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
                 </div>
               )}
 
-              {/* Modal Document Body */}
+              {/* Modal Document Body: Vertical light-blue 6-column Накладная form */}
               <div
                 id="yuk-xati-printable-area"
                 data-print-html={printHtmlPayload}
-                className="p-4 sm:p-6 overflow-y-auto space-y-5 bg-white text-neutral-950"
+                className="p-3 sm:p-6 overflow-y-auto bg-[#F4FAFF]"
               >
-                {/* Top: Doc number + Sana + Mijoz nomi */}
-                <div className="border-2 border-black bg-neutral-50 px-4 py-3 rounded-lg space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-300 pb-1.5">
-                    <span className="text-sm sm:text-base font-extrabold tracking-wide text-black">
-                      YUK XATI № <span className="font-mono">{activeYukXati.docNumber}</span>
-                    </span>
-                    <span className="text-xs sm:text-sm font-bold text-black">
-                      Sana: <span className="font-mono">{activeYukXati.dateFormatted}</span>
-                    </span>
-                  </div>
-                  <div className="text-sm sm:text-base font-extrabold text-black">
-                    Mijoz: {activeYukXati.clientName}
-                  </div>
-                </div>
-
-                {/* Table 1: Products (Always 5 columns — NO Chegirma column) */}
-                <div className="space-y-1.5">
-                  <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
-                    1. Mahsulotlar
-                  </h3>
-                  <div className="overflow-x-auto border border-black rounded-lg">
-                    <table className="w-full text-left text-xs border-collapse min-w-[540px]">
-                      <thead className="bg-neutral-900 text-white border-b border-black">
-                        <tr>
-                          <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
-                          <th className="py-2 px-2.5 border-r border-black">Mahsulot nomi</th>
-                          <th className="py-2 px-2.5 text-center border-r border-black">Dona</th>
-                          <th className="py-2 px-2.5 text-right border-r border-black">Dona narxi</th>
-                          <th className="py-2 px-2.5 text-right">Umumiy narx</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-black">
-                        {activeYukXati.products.length > 0 ? (
-                          activeYukXati.products.map((p) => (
-                            <tr key={p.index} className="hover:bg-neutral-50">
-                              <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
-                                {p.index}
-                              </td>
-                              <td className="py-2 px-2.5 font-medium border-r border-black leading-snug">
-                                {activeVariant === 'standard' ? p.standardName : p.name}
-                              </td>
-                              <td className="py-2 px-2.5 text-center font-mono border-r border-black whitespace-nowrap">
-                                {p.qtyDisplay}
-                              </td>
-                              <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
-                                {formatMoney(p.unitPrice)}
-                              </td>
-                              <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
-                                {formatMoney(p.baseTotal)}
-                              </td>
-                            </tr>
-                          ))
-                        ) : (
-                          <tr>
-                            <td
-                              colSpan={5}
-                              className="py-4 px-3 text-center text-neutral-500 italic"
-                            >
-                              Ushbu kunda mahsulot berilmagan
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                      {activeYukXati.products.length > 0 && (
-                        <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
-                          <tr>
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 border-r border-black">JAMI:</td>
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
-                              {formatMoney(activeYukXati.totalBasePrice)}
-                            </td>
-                          </tr>
-                          {hasDiscount && (
-                            <>
-                              <tr className="bg-neutral-100 border-t border-black">
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 border-r border-black">Chegirma:</td>
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 text-right font-mono text-rose-700 whitespace-nowrap">
-                                  -{formatMoney(activeYukXati.totalDiscountAmount)}
-                                </td>
-                              </tr>
-                              <tr className="bg-neutral-100 border-t border-black">
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 border-r border-black">
-                                  YAKUNIY SUMMA:
-                                </td>
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 border-r border-black" />
-                                <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
-                                  {formatMoney(activeYukXati.totalDiscountedPrice)}
-                                </td>
-                              </tr>
-                            </>
-                          )}
-                        </tfoot>
-                      )}
-                    </table>
-                  </div>
-                </div>
-
-                {/* Table 2 (optional): Returned Products */}
-                {activeYukXati.returnedProducts.length > 0 && (
-                  <div className="space-y-1.5">
-                    <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
-                      2. Qaytgan mahsulotlar
-                    </h3>
-                    <div className="overflow-x-auto border border-black rounded-lg">
-                      <table className="w-full text-left text-xs border-collapse min-w-[540px]">
-                        <thead className="bg-neutral-900 text-white border-b border-black">
-                          <tr>
-                            <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
-                            <th className="py-2 px-2.5 border-r border-black">Mahsulot nomi</th>
-                            <th className="py-2 px-2.5 text-center border-r border-black">Soni</th>
-                            <th className="py-2 px-2.5 text-right border-r border-black">Har biri narxi</th>
-                            <th className="py-2 px-2.5 text-right">Umumiy narxi</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-black">
-                          {activeYukXati.returnedProducts.map((r) => (
-                            <tr key={r.index} className="hover:bg-neutral-50">
-                              <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
-                                {r.index}
-                              </td>
-                              <td className="py-2 px-2.5 font-medium border-r border-black leading-snug">
-                                {activeVariant === 'standard' ? r.standardName : r.name}
-                              </td>
-                              <td className="py-2 px-2.5 text-center font-mono border-r border-black whitespace-nowrap">
-                                {r.qtyDisplay}
-                              </td>
-                              <td className="py-2 px-2.5 text-right font-mono border-r border-black whitespace-nowrap">
-                                {formatMoney(r.unitPrice)}
-                              </td>
-                              <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
-                                {formatMoney(r.totalPrice)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                        <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
-                          <tr>
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 border-r border-black">JAMI QAYTGAN:</td>
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
-                              {formatMoney(activeYukXati.totalReturnedPrice)}
-                            </td>
-                          </tr>
-                        </tfoot>
-                      </table>
-                    </div>
-                  </div>
-                )}
-
-                {/* Table 2/3: Payments */}
-                <div className="space-y-1.5">
-                  <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-black">
-                    {activeYukXati.returnedProducts.length > 0 ? '3' : '2'}. To&apos;lovlar
-                  </h3>
-                  <div className="overflow-x-auto border border-black rounded-lg">
-                    <table className="w-full text-left text-xs border-collapse min-w-[420px]">
-                      <thead className="bg-neutral-900 text-white border-b border-black">
-                        <tr>
-                          <th className="py-2 px-2.5 text-center border-r border-black w-10">№</th>
-                          <th className="py-2 px-2.5 border-r border-black">To&apos;lov turi</th>
-                          <th className="py-2 px-2.5 text-right">To&apos;lov summasi</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-black">
-                        {activeYukXati.payments.length > 0 ? (
-                          activeYukXati.payments.map((pay) => (
-                            <tr key={pay.index} className="hover:bg-neutral-50">
-                              <td className="py-2 px-2.5 text-center font-mono font-bold border-r border-black">
-                                {pay.index}
-                              </td>
-                              <td className="py-2 px-2.5 font-medium border-r border-black">
-                                {pay.typeLabel}
-                              </td>
-                              <td className="py-2 px-2.5 text-right font-mono font-bold whitespace-nowrap">
-                                {pay.amountUzs && pay.amountUzs > 0
-                                  ? `${formatMoney(pay.amount)} (${formatNumber(pay.amountUzs)} so'm)`
-                                  : formatMoney(pay.amount)}
-                              </td>
-                            </tr>
-                          ))
-                        ) : (
-                          <tr>
-                            <td
-                              colSpan={3}
-                              className="py-4 px-3 text-center text-neutral-500 italic"
-                            >
-                              Ushbu kunda to&apos;lov qilinmagan
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                      {activeYukXati.payments.length > 0 && (
-                        <tfoot className="bg-neutral-200 border-t-2 border-black font-extrabold text-black">
-                          <tr>
-                            <td className="py-2 px-2.5 border-r border-black" />
-                            <td className="py-2 px-2.5 border-r border-black">JAMI TO&apos;LOV:</td>
-                            <td className="py-2 px-2.5 text-right font-mono whitespace-nowrap">
-                              {formatMoney(activeYukXati.totalPayments)}
-                            </td>
-                          </tr>
-                        </tfoot>
-                      )}
-                    </table>
-                  </div>
-                </div>
-
-                {/* Bottom: QOLDIQ */}
-                <div
-                  className={`border-2 border-black rounded-lg px-4 py-3 flex items-center justify-between gap-2 ${
-                    activeYukXati.currentDebt > 0 ? 'bg-rose-50' : 'bg-emerald-50'
-                  }`}
-                >
-                  <span className="text-sm sm:text-base font-extrabold text-black">Qoldiq:</span>
-                  <span className="text-sm sm:text-base font-mono font-extrabold text-black">
-                    {activeYukXati.currentDebt > 0
-                      ? formatMoney(activeYukXati.currentDebt)
-                      : '0 USD'}
-                  </span>
-                </div>
+                <NakladnayaSheet data={activeYukXati} variant={activeVariant} />
               </div>
             </div>
           </div>,

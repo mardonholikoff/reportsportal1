@@ -10,6 +10,10 @@ export interface ClientActivityExportRow {
   daysSinceLastPayment: number | null;
   recipientDisplay: string;
   lastPaymentAmountUsd: number | null;
+  lastProductDateYmd?: string | null;
+  daysSinceLastProduct?: number | null;
+  lastProductAmountUsd?: number | null;
+  lastProductQty?: number | null;
 }
 
 export async function exportClientActivityToExcel(
@@ -35,11 +39,12 @@ export async function exportClientActivityToExcel(
     { header: '№', width: 8 },
     { header: 'Mijoz nomi', width: 38 },
     { header: 'Qarzdorlik / Haqdorlik', width: 26 },
-    { header: "Oxirgi to'lov (sanasi, kimga va summasi)", width: 48 },
+    { header: "Oxirgi to'lov (sanasi, kimga va summasi)", width: 44 },
+    { header: 'Oxirgi mahsulot olish (sanasi va summasi)', width: 40 },
   ];
 
   // 1. Title Row (Row 1)
-  sheet.mergeCells('A1:D1');
+  sheet.mergeCells('A1:E1');
   const titleCell = sheet.getCell('A1');
   titleCell.value = `9-BLOK: MIJOZLAR FAOLLIGI (${new Date().toLocaleDateString('uz-UZ')})`;
   titleCell.font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -53,7 +58,7 @@ export async function exportClientActivityToExcel(
   sheet.getRow(1).height = 28;
 
   // 2. Subtitle / Filter Row (Row 2)
-  sheet.mergeCells('A2:D2');
+  sheet.mergeCells('A2:E2');
   const subCell = sheet.getCell('A2');
   subCell.value = `Filtr: ${filterTitle} | Jami mijozlar: ${rows.length} ta`;
   subCell.font = { name: 'Arial', size: 10, italic: true, color: { argb: 'FF334155' } };
@@ -91,6 +96,7 @@ export async function exportClientActivityToExcel(
   let totalDebt = 0;
   let totalAdvance = 0;
   let neverPaidCount = 0;
+  let neverBoughtCount = 0;
 
   rows.forEach((item, index) => {
     const rowNumber = 4 + index;
@@ -127,9 +133,33 @@ export async function exportClientActivityToExcel(
       neverPaidCount += 1;
     }
 
+    let lastProdText = 'Mahsulot olmagan';
+    const hasProd = Boolean(
+      item.lastProductDateYmd &&
+        ((item.lastProductAmountUsd !== null && item.lastProductAmountUsd !== undefined) ||
+          (item.lastProductQty !== null && item.lastProductQty !== undefined))
+    );
+    if (hasProd && item.lastProductDateYmd) {
+      const pDaysLabel =
+        item.daysSinceLastProduct === 0
+          ? 'Bugun'
+          : item.daysSinceLastProduct !== null && item.daysSinceLastProduct !== undefined
+          ? `${item.daysSinceLastProduct} kun oldin`
+          : '';
+      const pDateLine = pDaysLabel
+        ? `${formatDateDMY(item.lastProductDateYmd)} (${pDaysLabel})`
+        : formatDateDMY(item.lastProductDateYmd);
+      const qtyPart =
+        item.lastProductQty && item.lastProductQty > 0 ? `Miqdor: ${item.lastProductQty} ta | ` : '';
+      const amtPart = `Summa: ${formatMoney(item.lastProductAmountUsd || 0)}`;
+      lastProdText = `${pDateLine}\n${qtyPart}${amtPart}`;
+    } else {
+      neverBoughtCount += 1;
+    }
+
     const row = sheet.getRow(rowNumber);
-    row.values = [index + 1, clientText, balanceText, lastPayText];
-    row.height = item.location || item.lastPaymentDateYmd ? 32 : 22;
+    row.values = [index + 1, clientText, balanceText, lastPayText, lastProdText];
+    row.height = item.location || item.lastPaymentDateYmd || hasProd ? 32 : 22;
 
     for (let col = 1; col <= headers.length; col++) {
       const cell = row.getCell(col);
@@ -154,13 +184,21 @@ export async function exportClientActivityToExcel(
           debt > 0 ? 'FF9F1239' : adv > 0 ? 'FF065F46' : 'FF475569';
         cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: balanceColor } };
         cell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
-      } else {
+      } else if (col === 4) {
         const hasPay = Boolean(item.lastPaymentDateYmd && item.lastPaymentAmountUsd !== null);
         cell.font = {
           name: 'Arial',
           size: 10,
           bold: !hasPay,
           color: { argb: hasPay ? 'FF0F172A' : 'FF9F1239' },
+        };
+        cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+      } else {
+        cell.font = {
+          name: 'Arial',
+          size: 10,
+          bold: !hasProd,
+          color: { argb: hasProd ? 'FF0C4A6E' : 'FF475569' },
         };
         cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
       }
@@ -179,6 +217,7 @@ export async function exportClientActivityToExcel(
     `JAMI (${rows.length} ta mijoz)`,
     summaryBalance,
     `To'lov qilmagan: ${neverPaidCount} ta`,
+    `Mahsulot olmagan: ${neverBoughtCount} ta`,
   ];
   summaryRow.height = totalDebt > 0 && totalAdvance > 0 ? 32 : 24;
 

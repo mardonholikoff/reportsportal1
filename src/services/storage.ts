@@ -972,9 +972,20 @@ class StorageService {
     const clients = [...this.getClients()];
     if (clients.length === 0) return [];
 
-    const nowStr = new Date().toISOString();
-    const reconciled: Client[] = [];
-    let anyChanged = false;
+    const plans = this.getDailyPlans();
+    const recPlanClients = new Set<string>();
+    for (const p of plans) {
+      if (p && typeof p.id === 'string' && p.id.startsWith('plan_rec_') && p.clientId) {
+        recPlanClients.add(p.clientId);
+      }
+    }
+
+    const toEpochDay = (iso?: string): number | null => {
+      const ymd = String(iso || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+      const ms = Date.parse(`${ymd}T00:00:00Z`);
+      return Number.isFinite(ms) ? ms / 86400000 : null;
+    };
 
     for (let i = 0; i < clients.length; i++) {
       const c = clients[i];
@@ -982,8 +993,12 @@ class StorageService {
       if (typeof c.initialDebt !== 'number' || isNaN(c.initialDebt)) continue;
       if (!hasClientCreationLog(c)) continue;
 
-      // Safety guard: never auto-overwrite balance if duplicate same-date _prod/_fin logs exist across conflicting planIds
-      const seenLogPlanByTypeDate = new Map<string, Set<string>>();
+      const hasPlanRec =
+        recPlanClients.has(c.id) ||
+        (c.logs || []).some((l) => l && String((l as any).planId || '').startsWith('plan_rec_'));
+
+      // Check for duplicate or near-date (±2 day) conflicting _prod/_fin logs
+      const recentLogs: Array<{ kind: 'PROD' | 'FIN'; day: number; planId: string; amt: number }> = [];
       let hasConflictingDuplicateLogs = false;
       for (const l of c.logs || []) {
         if (!l) continue;
@@ -994,61 +1009,38 @@ class StorageService {
           (lid.endsWith('_fin') || l.purpose === 'payment') &&
           !lid.endsWith('_prod_overpay');
         if (!isProd && !isFin) continue;
-        const dKey = String(l.timestamp || '').slice(0, 10);
-        if (!dKey) continue;
-        const bucketKey = `${isProd ? 'PROD' : 'FIN'}__${dKey}`;
-        const set = seenLogPlanByTypeDate.get(bucketKey) || new Set<string>();
-        set.add(String((l as any).planId || 'NONE'));
-        seenLogPlanByTypeDate.set(bucketKey, set);
-        if (set.size > 1) {
-          const vals = Array.from(set);
-          if (vals.some((v) => v.startsWith('plan_rec_'))) {
-            hasConflictingDuplicateLogs = true;
-            break;
-          }
+        const day = toEpochDay(l.timestamp);
+        if (day === null) continue;
+        const kind = isProd ? 'PROD' : 'FIN';
+        const planId = String((l as any).planId || 'NONE');
+        const amt = Math.round((Number(l.amountChanged) || 0) * 100) / 100;
+        if (
+          recentLogs.some(
+            (prev) =>
+              prev.kind === kind &&
+              Math.abs(prev.day - day) <= 2 &&
+              (prev.planId !== planId || Math.abs(prev.amt - amt) < 0.05) &&
+              (prev.planId.startsWith('plan_rec_') || planId.startsWith('plan_rec_'))
+          )
+        ) {
+          hasConflictingDuplicateLogs = true;
+          break;
         }
-      }
-      if (hasConflictingDuplicateLogs) {
-        console.warn(
-          `[reconcile] Skipped auto-reconcile for ${c.name} (${c.id}) due to duplicate same-date plan_rec_ logs.`
-        );
-        continue;
+        recentLogs.push({ kind, day, planId, amt });
       }
 
       const expected = computeExpectedBalanceFromInitial(c, c.initialDebt);
       const actualNet = Math.round(((Number(c.currentDebt) || 0) - (Number(c.currentAdvance) || 0)) * 100) / 100;
 
       if (Math.abs(actualNet - expected.expectedNet) > 0.05) {
-        const nextLogs = Array.isArray(c.logs) ? [...c.logs] : [];
-        nextLogs.unshift({
-          id: `log_${Date.now()}_${i}_reconcile`,
-          clientId: c.id,
-          author: 'system',
-          timestamp: nowStr,
-          type: 'updated',
-          title: "Joriy balans dastlabki qarzga moslandi (avto)",
-          details: `Avtomatik tekshiruv: dastlabki qarz (${expected.initDebt} USD) va keyingi amaliyotlar (${expected.subsequentDelta >= 0 ? '+' : ''}${expected.subsequentDelta} USD) asosida joriy balans ${c.currentDebt || 0} USD dan ${expected.currentDebt} USD ga qayta hisoblandi.`,
-        });
-
-        const updatedClient: Client = {
-          ...c,
-          currentDebt: expected.currentDebt,
-          currentAdvance: expected.currentAdvance,
-          logs: nextLogs,
-          updatedAt: nowStr,
-          syncStatus: typeof navigator !== 'undefined' && navigator.onLine ? 'synced' : 'pending',
-        };
-        clients[i] = updatedClient;
-        reconciled.push(updatedClient);
-        anyChanged = true;
+        console.warn(
+          `[reconcile][audit-only] Drift detected for ${c.name} (${c.id}): stored=${actualNet}, expected=${expected.expectedNet}, hasPlanRec=${hasPlanRec}, hasConflictingDuplicateLogs=${hasConflictingDuplicateLogs}. Silent auto-overwrite disabled.`
+        );
       }
     }
 
-    if (anyChanged) {
-      this.saveClients(clients);
-    }
-
-    return reconciled;
+    // Never silently mutate client balances on startup — report drifts via warning logs only.
+    return [];
   }
 
   public addClientAuditLog(clientId: string, logItem: Omit<ClientAuditLog, 'id' | 'clientId' | 'timestamp'>): void {
@@ -1505,19 +1497,58 @@ class StorageService {
     };
 
     const existingIdxByClientDate = new Map<string, number>();
+    const canonicalEpochDaysByClient = new Map<string, number[]>();
+    const toYmdDay = (ymd?: string): number | null => {
+      const s = String(ymd || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+      const ms = Date.parse(`${s}T00:00:00Z`);
+      return Number.isFinite(ms) ? ms / 86400000 : null;
+    };
+    const registerCanonicalDay = (clientId: string, ymd?: string) => {
+      const day = toYmdDay(ymd);
+      if (day === null || !clientId) return;
+      const arr = canonicalEpochDaysByClient.get(clientId);
+      if (arr) arr.push(day);
+      else canonicalEpochDaysByClient.set(clientId, [day]);
+    };
     for (let i = 0; i < resultPlans.length; i++) {
       const p = resultPlans[i];
+      const isCanonical = !(typeof p.id === 'string' && p.id.startsWith('plan_rec_'));
       const pk = getPlanDateKey(p);
       if (pk) {
         const k1 = `${p.clientId}_${pk}`;
-        if (!existingIdxByClientDate.has(k1)) existingIdxByClientDate.set(k1, i);
+        const prevIdx = existingIdxByClientDate.get(k1);
+        if (
+          prevIdx === undefined ||
+          (isCanonical && String(resultPlans[prevIdx]?.id || '').startsWith('plan_rec_'))
+        ) {
+          existingIdxByClientDate.set(k1, i);
+        }
+        if (isCanonical) registerCanonicalDay(p.clientId, pk);
       }
       const ck = getClosedDateKey(p);
       if (ck && ck !== pk) {
         const k2 = `${p.clientId}_${ck}`;
-        if (!existingIdxByClientDate.has(k2)) existingIdxByClientDate.set(k2, i);
+        const prevIdx = existingIdxByClientDate.get(k2);
+        if (
+          prevIdx === undefined ||
+          (isCanonical && String(resultPlans[prevIdx]?.id || '').startsWith('plan_rec_'))
+        ) {
+          existingIdxByClientDate.set(k2, i);
+        }
+        if (isCanonical) registerCanonicalDay(p.clientId, ck);
+      }
+      if (isCanonical && p.createdAt) {
+        registerCanonicalDay(p.clientId, p.createdAt);
       }
     }
+    const hasCanonicalPlanWithinDays = (clientId: string, dateKey: string, maxDays: number): boolean => {
+      const targetDay = toYmdDay(dateKey);
+      if (targetDay === null) return false;
+      const days = canonicalEpochDaysByClient.get(clientId);
+      if (!days || days.length === 0) return false;
+      return days.some((d) => Math.abs(d - targetDay) <= maxDays);
+    };
 
     for (const client of clients) {
       if (!client || !client.id || !Array.isArray(client.logs) || client.logs.length === 0) {
@@ -1782,6 +1813,11 @@ class StorageService {
             };
             recoveredAny = true;
           }
+          continue;
+        }
+
+        // Prevent creating duplicate plan_rec_ clones when a canonical plan already exists within ±2 days
+        if (hasCanonicalPlanWithinDays(client.id, dateKey, 2)) {
           continue;
         }
 
@@ -2710,46 +2746,54 @@ class StorageService {
 
     plans[planIndex] = plan;
 
-    // Sync any duplicate plan entries for this client on the same dateKey so deduplication never reverts the edit
+    // Sync only true same-day duplicate plan entries for this client; never let a plan_rec_ clone overwrite a canonical plan on a different date
     const targetPlanDateKey = getPlanDateKey(plan);
+    const isCurrentPlanRec = plan.id.startsWith('plan_rec_');
     for (let i = 0; i < plans.length; i++) {
       if (i === planIndex) continue;
       const other = plans[i];
-      if (
-        other &&
-        other.clientId === plan.clientId &&
-        (getPlanDateKey(other) === targetPlanDateKey ||
-          getPlanDateKey(other) === effectiveDateKey ||
-          getClosedDateKey(other) === effectiveDateKey)
-      ) {
-        const updatedOther: DailyPlanItem = {
-          ...other,
-          status: plan.status,
-          isClosed: plan.isClosed,
-          closedWithoutAction: plan.closedWithoutAction,
-          completedAt: plan.completedAt,
-          lastExecutedBy: author,
-          lastExecutedAt: nowStr,
-          actionDone: plan.actionDone,
-          financialAction: plan.financialAction,
-          productsDelivered: plan.productsDelivered,
-          deliveryPayment: plan.deliveryPayment,
-          productsReturned: plan.productsReturned,
-          actionsHistory: plan.actionsHistory,
-          actionsCount: plan.actionsCount,
-          changeHistory: plan.changeHistory,
-        };
-        (updatedOther as any).cancelledProducts = (plan as any).cancelledProducts;
-        if (!plan.financialAction) delete updatedOther.financialAction;
-        if (!plan.productsDelivered) {
-          delete updatedOther.productsDelivered;
-          delete updatedOther.deliveryPayment;
-        }
-        if (wasClosed) {
-          (updatedOther as any).closedUpdatedAt = nowStr;
-        }
-        plans[i] = updatedOther;
+      if (!other || other.clientId !== plan.clientId) continue;
+      const otherPlanDateKey = getPlanDateKey(other);
+      const otherClosedDateKey = getClosedDateKey(other);
+      const isOtherCanonical = !String(other.id || '').startsWith('plan_rec_');
+      const isSameExactPlanDay =
+        Boolean(targetPlanDateKey && otherPlanDateKey === targetPlanDateKey) ||
+        Boolean(effectiveDateKey && otherPlanDateKey === effectiveDateKey && otherClosedDateKey === effectiveDateKey);
+      if (!isSameExactPlanDay) continue;
+      if (isCurrentPlanRec && isOtherCanonical && !hasFinancialOrProductOps) {
+        // Never wipe a canonical plan by cancelling a plan_rec_ duplicate clone
+        continue;
       }
+      if (isCurrentPlanRec && isOtherCanonical && otherPlanDateKey !== targetPlanDateKey) {
+        continue;
+      }
+      const updatedOther: DailyPlanItem = {
+        ...other,
+        status: plan.status,
+        isClosed: plan.isClosed,
+        closedWithoutAction: plan.closedWithoutAction,
+        completedAt: plan.completedAt,
+        lastExecutedBy: author,
+        lastExecutedAt: nowStr,
+        actionDone: plan.actionDone,
+        financialAction: plan.financialAction,
+        productsDelivered: plan.productsDelivered,
+        deliveryPayment: plan.deliveryPayment,
+        productsReturned: plan.productsReturned,
+        actionsHistory: plan.actionsHistory,
+        actionsCount: plan.actionsCount,
+        changeHistory: plan.changeHistory,
+      };
+      (updatedOther as any).cancelledProducts = (plan as any).cancelledProducts;
+      if (!plan.financialAction) delete updatedOther.financialAction;
+      if (!plan.productsDelivered) {
+        delete updatedOther.productsDelivered;
+        delete updatedOther.deliveryPayment;
+      }
+      if (wasClosed) {
+        (updatedOther as any).closedUpdatedAt = nowStr;
+      }
+      plans[i] = updatedOther;
     }
 
     this.saveDailyPlans(plans);
@@ -2768,13 +2812,10 @@ class StorageService {
         ? Math.max(0, Math.round(report.financialAction.amount * 100) / 100)
         : 0;
     if (newFinAmt > 0 || oldFinAmount > 0) {
-      // Oldin oldFinAmount mijoz qarzini kamaytirgan (-oldFinAmount), endi newFinAmt kamaytiradi (-newFinAmt)
-      const finDebtDelta = Math.round((oldFinAmount - newFinAmt) * 100) / 100;
-      currentNetDebt = Math.round((currentNetDebt + finDebtDelta) * 100) / 100;
-
-      const isSiblingPlanId = (logPid?: string) => {
-        if (!logPid) return true;
+      const isSiblingPlanId = (logPid: string | undefined, logDateKey: string) => {
         if (logPid === plan.id) return true;
+        if (!logPid) return true; // legacy log without planId — still constrained strictly by same date below
+        if (!targetPlanDateKey || logDateKey !== targetPlanDateKey) return false;
         return logPid.startsWith('plan_rec_') || plan.id.startsWith('plan_rec_');
       };
 
@@ -2794,20 +2835,22 @@ class StorageService {
           ) {
             return false;
           }
-          if (!isSiblingPlanId((l as any).planId)) return false;
           const lDate = toLocalDateKey(l.timestamp);
+          if (!isSiblingPlanId((l as any).planId, lDate)) return false;
           return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
         });
       }
-      if (paymentLogIdx === -1 && oldFinAmount > 0) {
-        paymentLogIdx = clientLogs.findIndex(
-          (l) =>
-            l.type === 'payment' &&
-            (l.id.endsWith('_fin') || l.purpose === 'payment') &&
-            !l.id.endsWith('_prod_overpay') &&
-            isSiblingPlanId((l as any).planId) &&
-            Math.abs((Number(l.amountChanged) || 0) - oldFinAmount) < 0.05
+
+      // Idempotency guard: if cancelling a plan_rec_ clone with no matching log on this plan/date, do not reverse client debt
+      const skipPhantomFinReversal = newFinAmt === 0 && oldFinAmount > 0 && paymentLogIdx === -1 && isCurrentPlanRec;
+      if (skipPhantomFinReversal) {
+        console.warn(
+          `[saveDailyPlanReport] Skipped phantom payment reversal (${oldFinAmount} USD) on ${plan.id} — no matching same-day log found.`
         );
+      } else {
+        // Oldin oldFinAmount mijoz qarzini kamaytirgan (-oldFinAmount), endi newFinAmt kamaytiradi (-newFinAmt)
+        const finDebtDelta = Math.round((oldFinAmount - newFinAmt) * 100) / 100;
+        currentNetDebt = Math.round((currentNetDebt + finDebtDelta) * 100) / 100;
       }
 
       if (newFinAmt > 0 && report.financialAction) {
@@ -2850,11 +2893,11 @@ class StorageService {
             planId: plan.id,
           } as any);
         }
-      } else if (paymentLogIdx !== -1) {
+      } else if (paymentLogIdx !== -1 && !skipPhantomFinReversal) {
         clientLogs.splice(paymentLogIdx, 1);
       }
 
-      if (oldFinAmount > 0 && newFinAmt !== oldFinAmount) {
+      if (oldFinAmount > 0 && newFinAmt !== oldFinAmount && !skipPhantomFinReversal) {
         const fmtOld = STORAGE_EN_US_MAX2_FMT.format(oldFinAmount);
         const fmtNew = STORAGE_EN_US_MAX2_FMT.format(newFinAmt);
         clientLogs.unshift({
@@ -2869,7 +2912,8 @@ class StorageService {
               : "Moliyaviy amaliyot (to'lov) tahrirlandi",
           details: `${author} tomonidan moliyaviy amaliyot o'zgartirildi: Oldingi to'lov: ${fmtOld} USD -> Yangi to'lov: ${fmtNew} USD (${report.financialAction?.methodLabel || "To'lov bekor qilindi"}).`,
           amountChanged: newFinAmt,
-        });
+          planId: plan.id,
+        } as any);
       }
     }
 
@@ -2879,43 +2923,78 @@ class StorageService {
       ? stampedDeliveredProducts.filter((p) => p.name.trim() !== '')
       : [];
     if (validProds.length > 0 || oldProducts.length > 0) {
-      // 1. If this plan already had oldProducts, restore oldProducts to warehouse first and remove them from client.products
-      if (oldProducts.length > 0) {
-        oldProducts.forEach((op) => {
-          if ((op.quantity || 0) > 0) {
-            this.restoreProductToWarehouseStockOnly(op.warehouseId, op.quantity, op.unit, op.name);
+      const isSiblingProdPlanId = (logPid: string | undefined, logDateKey: string) => {
+        if (logPid === plan.id) return true;
+        if (!logPid) return true; // legacy log without planId — still constrained strictly by same date below
+        if (!targetPlanDateKey || logDateKey !== targetPlanDateKey) return false;
+        return logPid.startsWith('plan_rec_') || plan.id.startsWith('plan_rec_');
+      };
+
+      let prodLogIdx = clientLogs.findIndex(
+        (l) =>
+          l.type === 'product_added' &&
+          (l.id.endsWith('_prod') || l.id.endsWith('_prod_edit') || l.purpose === 'product') &&
+          (l as any).planId === plan.id
+      );
+      if (prodLogIdx === -1) {
+        prodLogIdx = clientLogs.findIndex((l) => {
+          if (
+            l.type !== 'product_added' ||
+            (!l.id.endsWith('_prod') && !l.id.endsWith('_prod_edit') && l.purpose !== 'product')
+          ) {
+            return false;
           }
-          let removeIdx = updatedProducts.findIndex((cp) => cp.id && op.id && cp.id === op.id);
-          if (removeIdx === -1) {
-            removeIdx = updatedProducts.findIndex(
-              (cp) => cp.name === op.name && cp.unit === op.unit && cp.quantity === op.quantity
-            );
-          }
-          if (removeIdx === -1) {
-            removeIdx = updatedProducts.findIndex((cp) => cp.name === op.name);
-          }
-          if (removeIdx !== -1) {
-            updatedProducts.splice(removeIdx, 1);
-          }
+          const lDate = toLocalDateKey(l.timestamp);
+          if (!isSiblingProdPlanId((l as any).planId, lDate)) return false;
+          return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
         });
       }
 
-      const newProdIds = new Set(validProds.map((vp) => vp.id).filter(Boolean));
-      updatedProducts = [
-        ...validProds,
-        ...updatedProducts.filter((cp) => !cp.id || !newProdIds.has(cp.id)),
-      ];
-
-      // 2. Deduct new products from warehouse inventory
-      validProds.forEach((vp) => {
-        const whList = this.getWarehouseProducts();
-        const wh = vp.warehouseId
-          ? whList.find((w) => w.id === vp.warehouseId)
-          : whList.find((w) => isMatchingWarehouseProduct(w, vp, whList));
-        if (wh && (vp.quantity || 0) > 0) {
-          this.deductProductFromWarehouse(wh.id, vp.quantity, vp.unit);
+      // Idempotency guard: if cancelling a plan_rec_ clone with no matching product log on this plan/date, do not delete unrelated products or reverse debt
+      const skipPhantomProdReversal = validProds.length === 0 && oldProducts.length > 0 && prodLogIdx === -1 && isCurrentPlanRec;
+      if (skipPhantomProdReversal) {
+        console.warn(
+          `[saveDailyPlanReport] Skipped phantom product reversal on ${plan.id} — no matching same-day product log found.`
+        );
+      } else {
+        // 1. If this plan already had oldProducts, restore oldProducts to warehouse first and remove them from client.products
+        if (oldProducts.length > 0) {
+          oldProducts.forEach((op) => {
+            if ((op.quantity || 0) > 0) {
+              this.restoreProductToWarehouseStockOnly(op.warehouseId, op.quantity, op.unit, op.name);
+            }
+            let removeIdx = updatedProducts.findIndex((cp) => cp.id && op.id && cp.id === op.id);
+            if (removeIdx === -1) {
+              removeIdx = updatedProducts.findIndex(
+                (cp) => cp.name === op.name && cp.unit === op.unit && cp.quantity === op.quantity
+              );
+            }
+            if (removeIdx === -1) {
+              removeIdx = updatedProducts.findIndex((cp) => cp.name === op.name);
+            }
+            if (removeIdx !== -1) {
+              updatedProducts.splice(removeIdx, 1);
+            }
+          });
         }
-      });
+
+        const newProdIds = new Set(validProds.map((vp) => vp.id).filter(Boolean));
+        updatedProducts = [
+          ...validProds,
+          ...updatedProducts.filter((cp) => !cp.id || !newProdIds.has(cp.id)),
+        ];
+
+        // 2. Deduct new products from warehouse inventory
+        validProds.forEach((vp) => {
+          const whList = this.getWarehouseProducts();
+          const wh = vp.warehouseId
+            ? whList.find((w) => w.id === vp.warehouseId)
+            : whList.find((w) => isMatchingWarehouseProduct(w, vp, whList));
+          if (wh && (vp.quantity || 0) > 0) {
+            this.deductProductFromWarehouse(wh.id, vp.quantity, vp.unit);
+          }
+        });
+      }
 
       // 3. Calculate old vs new net debt effect
       const oldTotalValue = oldProducts.reduce(
@@ -2951,42 +3030,8 @@ class StorageService {
       const debtAdded = Math.max(0, Math.round(newNetDebtEffect * 100) / 100);
 
       const prodDebtDelta = Math.round((newNetDebtEffect - oldNetDebtEffect) * 100) / 100;
-      currentNetDebt = Math.round((currentNetDebt + prodDebtDelta) * 100) / 100;
-
-      const isSiblingProdPlanId = (logPid?: string) => {
-        if (!logPid) return true;
-        if (logPid === plan.id) return true;
-        return logPid.startsWith('plan_rec_') || plan.id.startsWith('plan_rec_');
-      };
-
-      let prodLogIdx = clientLogs.findIndex(
-        (l) =>
-          l.type === 'product_added' &&
-          (l.id.endsWith('_prod') || l.id.endsWith('_prod_edit') || l.purpose === 'product') &&
-          (l as any).planId === plan.id
-      );
-      if (prodLogIdx === -1) {
-        prodLogIdx = clientLogs.findIndex((l) => {
-          if (
-            l.type !== 'product_added' ||
-            (!l.id.endsWith('_prod') && !l.id.endsWith('_prod_edit') && l.purpose !== 'product')
-          ) {
-            return false;
-          }
-          if (!isSiblingProdPlanId((l as any).planId)) return false;
-          const lDate = toLocalDateKey(l.timestamp);
-          return (planDatePrefix && lDate === planDatePrefix) || oldDateKeys.has(lDate);
-        });
-      }
-      if (prodLogIdx === -1 && oldProducts.length > 0) {
-        const oldExpectedDebtAdded = Math.max(0, Math.round(oldNetDebtEffect * 100) / 100);
-        prodLogIdx = clientLogs.findIndex(
-          (l) =>
-            l.type === 'product_added' &&
-            (l.id.endsWith('_prod') || l.id.endsWith('_prod_edit') || l.purpose === 'product') &&
-            isSiblingProdPlanId((l as any).planId) &&
-            Math.abs((Number(l.amountChanged) || 0) - oldExpectedDebtAdded) < 0.05
-        );
+      if (!skipPhantomProdReversal) {
+        currentNetDebt = Math.round((currentNetDebt + prodDebtDelta) * 100) / 100;
       }
 
       if (validProds.length > 0) {
@@ -3036,7 +3081,7 @@ class StorageService {
             planId: plan.id,
           } as any);
         }
-      } else if (prodLogIdx !== -1) {
+      } else if (prodLogIdx !== -1 && !skipPhantomProdReversal) {
         clientLogs.splice(prodLogIdx, 1);
       }
 
@@ -3079,11 +3124,11 @@ class StorageService {
         } else {
           clientLogs.unshift(overLogData);
         }
-      } else if (overpayLogIdx !== -1) {
+      } else if (overpayLogIdx !== -1 && !skipPhantomProdReversal) {
         clientLogs.splice(overpayLogIdx, 1);
       }
 
-      if (oldProducts.length > 0 && (validProds.length === 0 || prodDebtDelta !== 0)) {
+      if (oldProducts.length > 0 && (validProds.length === 0 || prodDebtDelta !== 0) && !skipPhantomProdReversal) {
         const oldProdSumStr = oldProducts.map((p) => `${p.name} (${p.quantity} ${p.unit})`).join(', ');
         const newProdSumStr =
           validProds.length > 0
@@ -3101,7 +3146,8 @@ class StorageService {
               : "Sotilgan mahsulotlar / to'lov turi o'zgartirildi",
           details: `${author} tomonidan mahsulot amaliyoti o'zgartirildi. Oldin: ${oldProdSumStr} -> Yangi: ${newProdSumStr}.`,
           amountChanged: Math.abs(prodDebtDelta),
-        });
+          planId: plan.id,
+        } as any);
       }
     }
 

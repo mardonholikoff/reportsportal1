@@ -460,12 +460,36 @@ function renderYukXatiCanvases(
   pages: HTMLCanvasElement[];
   stitchedPngCanvas: HTMLCanvasElement;
 } {
-  const PAGE_W = 1240;
-  const PAGE_H = 1754; // A4 @ 150 DPI
-  const MARGIN = 64;
-  const CONTENT_W = PAGE_W - MARGIN * 2; // 1112
-  const BOTTOM_LIMIT = PAGE_H - 72;
+  // Compact half-A4 (A5 portrait) dimensions for clean 2-up A4 landscape printing
+  const PAGE_W = 840;
+  const PAGE_H = 1188;
+  const MARGIN_X = 32;
+  const MARGIN_Y = 28;
+  const CONTENT_W = PAGE_W - MARGIN_X * 2; // 776
+  const BOTTOM_LIMIT = PAGE_H - 30;
   const FONT_FAMILY = 'Arial, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
+
+  // Light-blue invoice palette
+  const BLUE_BORDER = '#4A9FD8';
+  const BLUE_TITLE = '#1E6FA8';
+  const BLUE_HEADER_BG = '#E3F2FD';
+  const BLUE_SUB_BG = '#F4FAFF';
+  const BLUE_SECTION_BG = '#EBF5FF';
+  const BLUE_RET_ROW_BG = '#FAFDFF';
+  const TEXT_DARK = '#0F2942';
+  const DISCOUNT_RED = '#B42318';
+
+  // 6 columns summing exactly to CONTENT_W = 776
+  const COL_WIDTHS = [40, 358, 82, 60, 112, 124]; // 40+358+82+60+112+124 = 776
+  const MERGED_LABEL_W = COL_WIDTHS[0] + COL_WIDTHS[1]; // 398
+  const MERGED_MID_W = COL_WIDTHS[2] + COL_WIDTHS[3] + COL_WIDTHS[4]; // 254
+  const COL_HEADERS = ['№', 'Наименование', 'Количество', 'Шт', 'Цена', 'Сумма'];
+
+  const colX = (index: number): number => {
+    let x = MARGIN_X;
+    for (let i = 0; i < index; i++) x += COL_WIDTHS[i];
+    return x;
+  };
 
   const pages: HTMLCanvasElement[] = [];
 
@@ -481,7 +505,7 @@ function renderYukXatiCanvases(
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, PAGE_W, PAGE_H);
     pages.push(canvas);
-    return { canvas, ctx, y: MARGIN };
+    return { canvas, ctx, y: MARGIN_Y };
   };
 
   let { ctx, y } = createPage();
@@ -495,281 +519,447 @@ function renderYukXatiCanvases(
     }
   };
 
-  // --- TOP HEADER: YUK XATI № <random> + Sana + Mijoz nomi ---
-  ctx.fillStyle = '#0F172A';
-  ctx.font = `bold 32px ${FONT_FAMILY}`;
-  ctx.textBaseline = 'top';
-  ctx.textAlign = 'left';
-  ctx.fillText(`YUK XATI № ${data.docNumber}`, MARGIN, y);
+  const drawTableHeader = () => {
+    const headerH = 34;
+    ctx.fillStyle = BLUE_HEADER_BG;
+    ctx.fillRect(MARGIN_X, y, CONTENT_W, headerH);
+    ctx.strokeStyle = BLUE_BORDER;
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(MARGIN_X, y, CONTENT_W, headerH);
 
-  ctx.font = `bold 20px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#334155';
-  const topMetaText = `Sana: ${data.dateFormatted}   |   Mijoz: ${data.clientName}`;
-  const metaLines = wrapTextLines(ctx, topMetaText, CONTENT_W - 24);
-  y += 46;
+    ctx.fillStyle = TEXT_DARK;
+    ctx.font = `bold 12px ${FONT_FAMILY}`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
 
-  // Header info box
-  const metaBoxH = metaLines.length * 28 + 20;
-  ctx.fillStyle = '#F8FAFC';
-  ctx.fillRect(MARGIN, y, CONTENT_W, metaBoxH);
-  ctx.strokeStyle = '#000000';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(MARGIN, y, CONTENT_W, metaBoxH);
+    let x = MARGIN_X;
+    COL_HEADERS.forEach((label, idx) => {
+      if (idx > 0) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + headerH);
+        ctx.strokeStyle = BLUE_BORDER;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.fillText(label, x + COL_WIDTHS[idx] / 2, y + headerH / 2);
+      x += COL_WIDTHS[idx];
+    });
+    y += headerH;
+  };
 
-  ctx.fillStyle = '#000000';
-  ctx.font = `bold 20px ${FONT_FAMILY}`;
-  metaLines.forEach((line, i) => {
-    ctx.fillText(line, MARGIN + 14, y + 12 + i * 28);
-  });
-  y += metaBoxH + 26;
-
-  // Helper to draw a bordered table
-  const drawTable = (
-    sectionTitle: string,
-    cols: Array<{ header: string; width: number; align: 'left' | 'center' | 'right' }>,
-    rows: string[][],
-    footerRows?: string[][]
+  const drawGridRow = (
+    cells: string[],
+    opts?: {
+      minH?: number;
+      bg?: string;
+      boldLast?: boolean;
+      firstColColor?: string;
+      aligns?: Array<'left' | 'center' | 'right'>;
+    }
   ) => {
-    const drawTitleAndHeader = () => {
-      ctx.fillStyle = '#000000';
-      ctx.font = `bold 19px ${FONT_FAMILY}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(sectionTitle, MARGIN, y);
-      y += 28;
+    const aligns: Array<'left' | 'center' | 'right'> = opts?.aligns ?? [
+      'center',
+      'left',
+      'center',
+      'center',
+      'right',
+      'right',
+    ];
+    ctx.font = `11.5px ${FONT_FAMILY}`;
+    const cellLines = cells.map((text, idx) =>
+      text ? wrapTextLines(ctx, text, COL_WIDTHS[idx] - 12) : ['']
+    );
+    const maxLines = Math.max(1, ...cellLines.map((l) => l.length));
+    const lineH = 15;
+    const rowH = Math.max(opts?.minH ?? 28, maxLines * lineH + 10);
 
-      const headerH = 44;
-      ctx.fillStyle = '#1E293B';
-      ctx.fillRect(MARGIN, y, CONTENT_W, headerH);
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(MARGIN, y, CONTENT_W, headerH);
-
-      let x = MARGIN;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = `bold 16px ${FONT_FAMILY}`;
-      ctx.textBaseline = 'middle';
-      cols.forEach((col, cIdx) => {
-        if (cIdx > 0) {
-          ctx.beginPath();
-          ctx.moveTo(x, y);
-          ctx.lineTo(x, y + headerH);
-          ctx.strokeStyle = '#000000';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
-        ctx.textAlign = col.align;
-        const textX =
-          col.align === 'center'
-            ? x + col.width / 2
-            : col.align === 'right'
-            ? x + col.width - 10
-            : x + 10;
-        ctx.fillText(col.header, textX, y + headerH / 2);
-        x += col.width;
-      });
-      y += headerH;
-    };
-
-    ensureSpace(88);
-    drawTitleAndHeader();
-
-    rows.forEach((rowCells, rIdx) => {
-      ctx.font = `15px ${FONT_FAMILY}`;
-      const cellLines = rowCells.map((val, cIdx) =>
-        wrapTextLines(ctx, val, cols[cIdx].width - 20)
-      );
-      const maxLines = Math.max(...cellLines.map((l) => l.length));
-      const rowH = Math.max(38, maxLines * 21 + 16);
-
-      ensureSpace(rowH, () => {
-        drawTitleAndHeader();
-      });
-
-      ctx.fillStyle = rIdx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
-      ctx.fillRect(MARGIN, y, CONTENT_W, rowH);
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(MARGIN, y, CONTENT_W, rowH);
-
-      let x = MARGIN;
-      ctx.fillStyle = '#000000';
-      ctx.textBaseline = 'top';
-      cellLines.forEach((lines, cIdx) => {
-        const col = cols[cIdx];
-        if (cIdx > 0) {
-          ctx.beginPath();
-          ctx.moveTo(x, y);
-          ctx.lineTo(x, y + rowH);
-          ctx.strokeStyle = '#000000';
-          ctx.lineWidth = 1.2;
-          ctx.stroke();
-        }
-        ctx.font =
-          cIdx === 0 || cIdx === cols.length - 1
-            ? `bold 15px ${FONT_FAMILY}`
-            : `15px ${FONT_FAMILY}`;
-        ctx.textAlign = col.align;
-        const textX =
-          col.align === 'center'
-            ? x + col.width / 2
-            : col.align === 'right'
-            ? x + col.width - 10
-            : x + 10;
-        const startY = y + Math.max(8, (rowH - lines.length * 21) / 2);
-        lines.forEach((ln, lIdx) => {
-          ctx.fillText(ln, textX, startY + lIdx * 21);
-        });
-        x += col.width;
-      });
-
-      y += rowH;
+    ensureSpace(rowH, () => {
+      drawTableHeader();
     });
 
-    if (footerRows && footerRows.length > 0) {
-      footerRows.forEach((footerRow, fIdx) => {
-        const footH = 42;
-        ensureSpace(footH, () => {
-          drawTitleAndHeader();
-        });
-        ctx.fillStyle = fIdx === 0 ? '#E2E8F0' : '#F1F5F9';
-        ctx.fillRect(MARGIN, y, CONTENT_W, footH);
-        ctx.strokeStyle = '#000000';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(MARGIN, y, CONTENT_W, footH);
+    ctx.fillStyle = opts?.bg ?? '#FFFFFF';
+    ctx.fillRect(MARGIN_X, y, CONTENT_W, rowH);
+    ctx.strokeStyle = BLUE_BORDER;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(MARGIN_X, y, CONTENT_W, rowH);
 
-        let x = MARGIN;
-        ctx.fillStyle = '#000000';
-        ctx.font = `bold 16px ${FONT_FAMILY}`;
-        ctx.textBaseline = 'middle';
-        footerRow.forEach((val, cIdx) => {
-          const col = cols[cIdx];
-          if (cIdx > 0) {
-            ctx.beginPath();
-            ctx.moveTo(x, y);
-            ctx.lineTo(x, y + footH);
-            ctx.strokeStyle = '#000000';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-          }
-          if (val) {
-            ctx.textAlign = col.align;
-            const textX =
-              col.align === 'center'
-                ? x + col.width / 2
-                : col.align === 'right'
-                ? x + col.width - 10
-                : x + 10;
-            ctx.fillText(val, textX, y + footH / 2);
-          }
-          x += col.width;
+    let x = MARGIN_X;
+    ctx.textBaseline = 'top';
+    cellLines.forEach((lines, idx) => {
+      if (idx > 0) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + rowH);
+        ctx.strokeStyle = BLUE_BORDER;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+      const isEmpty = !cells[idx];
+      if (!isEmpty) {
+        if (idx === 0) {
+          ctx.fillStyle = opts?.firstColColor ?? BLUE_TITLE;
+          ctx.font = `600 11.5px ${FONT_FAMILY}`;
+        } else if (idx === 5 && opts?.boldLast !== false) {
+          ctx.fillStyle = TEXT_DARK;
+          ctx.font = `bold 11.5px ${FONT_FAMILY}`;
+        } else {
+          ctx.fillStyle = TEXT_DARK;
+          ctx.font = `11.5px ${FONT_FAMILY}`;
+        }
+        const align = aligns[idx];
+        ctx.textAlign = align;
+        const textX =
+          align === 'center'
+            ? x + COL_WIDTHS[idx] / 2
+            : align === 'right'
+            ? x + COL_WIDTHS[idx] - 6
+            : x + 6;
+        const startY = y + Math.max(5, (rowH - lines.length * lineH) / 2);
+        lines.forEach((ln, lIdx) => {
+          ctx.fillText(ln, textX, startY + lIdx * lineH);
         });
-        y += footH;
+      }
+      x += COL_WIDTHS[idx];
+    });
+
+    y += rowH;
+  };
+
+  const drawMergedSummaryRow = (
+    label: string,
+    amountText: string,
+    opts?: {
+      bg?: string;
+      amountColor?: string;
+      minH?: number;
+      fontSize?: number;
+      keepEmptyGrid?: boolean;
+      middleText?: string;
+    }
+  ) => {
+    const fontSize = opts?.fontSize ?? 12;
+    const lineH = fontSize + 4;
+    ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
+    const labelLines = wrapTextLines(ctx, label, MERGED_LABEL_W - 16);
+    ctx.font = `11.5px ${FONT_FAMILY}`;
+    const midLines = opts?.middleText
+      ? wrapTextLines(ctx, opts.middleText, MERGED_MID_W - 14)
+      : [];
+    ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
+    const amtLines = wrapTextLines(ctx, amountText, COL_WIDTHS[5] - 12);
+    const maxLines = Math.max(1, labelLines.length, midLines.length, amtLines.length);
+    const rowH = Math.max(opts?.minH ?? 30, maxLines * lineH + 10);
+
+    ensureSpace(rowH, () => {
+      drawTableHeader();
+    });
+
+    ctx.fillStyle = opts?.bg ?? BLUE_HEADER_BG;
+    ctx.fillRect(MARGIN_X, y, CONTENT_W, rowH);
+    ctx.strokeStyle = BLUE_BORDER;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(MARGIN_X, y, CONTENT_W, rowH);
+
+    // Divider after merged col1+col2
+    const divAfterLabel = MARGIN_X + MERGED_LABEL_W;
+    ctx.beginPath();
+    ctx.moveTo(divAfterLabel, y);
+    ctx.lineTo(divAfterLabel, y + rowH);
+    ctx.strokeStyle = BLUE_BORDER;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    if (opts?.middleText !== undefined) {
+      const divBeforeSum = colX(5);
+      ctx.beginPath();
+      ctx.moveTo(divBeforeSum, y);
+      ctx.lineTo(divBeforeSum, y + rowH);
+      ctx.strokeStyle = BLUE_BORDER;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    } else if (opts?.keepEmptyGrid !== false) {
+      for (let c = 3; c <= 5; c++) {
+        const cx = colX(c);
+        ctx.beginPath();
+        ctx.moveTo(cx, y);
+        ctx.lineTo(cx, y + rowH);
+        ctx.strokeStyle = BLUE_BORDER;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+    }
+
+    // Label text
+    ctx.fillStyle = TEXT_DARK;
+    ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const labelStartY = y + Math.max(5, (rowH - labelLines.length * lineH) / 2);
+    labelLines.forEach((ln, idx) => {
+      ctx.fillText(ln, MARGIN_X + 8, labelStartY + idx * lineH);
+    });
+
+    // Optional middle cell text (for To'lov payment type)
+    if (opts?.middleText && midLines.length > 0) {
+      ctx.fillStyle = TEXT_DARK;
+      ctx.font = `500 11px ${FONT_FAMILY}`;
+      ctx.textAlign = 'left';
+      const midStartY = y + Math.max(5, (rowH - midLines.length * 15) / 2);
+      midLines.forEach((ln, idx) => {
+        ctx.fillText(ln, divAfterLabel + 8, midStartY + idx * 15);
       });
     }
 
-    y += 28;
+    // Amount text in Сумма column
+    ctx.fillStyle = opts?.amountColor ?? TEXT_DARK;
+    ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
+    ctx.textAlign = 'right';
+    const amtStartY = y + Math.max(5, (rowH - amtLines.length * lineH) / 2);
+    amtLines.forEach((ln, idx) => {
+      ctx.fillText(ln, MARGIN_X + CONTENT_W - 6, amtStartY + idx * lineH);
+    });
+
+    y += rowH;
   };
 
-  // --- TABLE 1: PRODUCTS (Always 5 columns: NO "Chegirma" column) ---
-  const prodCols: Array<{ header: string; width: number; align: 'left' | 'center' | 'right' }> = [
-    { header: '№', width: 58, align: 'center' },
-    { header: 'Mahsulot nomi', width: 589, align: 'left' },
-    { header: 'Dona', width: 135, align: 'center' },
-    { header: 'Dona narxi', width: 155, align: 'right' },
-    { header: 'Umumiy narx', width: 175, align: 'right' },
-  ];
+  const drawFullSpanRow = (title: string, bg: string) => {
+    const rowH = 26;
+    ensureSpace(rowH, () => {
+      drawTableHeader();
+    });
+    ctx.fillStyle = bg;
+    ctx.fillRect(MARGIN_X, y, CONTENT_W, rowH);
+    ctx.strokeStyle = BLUE_BORDER;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(MARGIN_X, y, CONTENT_W, rowH);
 
-  const prodRows =
-    data.products.length > 0
-      ? data.products.map((p) => [
-          String(p.index),
-          variant === 'standard' ? p.standardName : p.name,
-          p.qtyDisplay,
-          formatMoney(p.unitPrice),
-          formatMoney(p.baseTotal),
-        ])
-      : [['—', 'Ushbu kunda mahsulot berilmagan', '—', '—', '—']];
+    ctx.fillStyle = BLUE_TITLE;
+    ctx.font = `bold 11.5px ${FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, MARGIN_X + 8, y + rowH / 2);
+    y += rowH;
+  };
 
-  const hasDiscount = data.totalDiscountAmount > 0;
-  const prodFooterRows =
-    data.products.length > 0
-      ? hasDiscount
-        ? [
-            ['', 'JAMI:', '', '', formatMoney(data.totalBasePrice)],
-            ['', 'Chegirma:', '', '', `-${formatMoney(data.totalDiscountAmount)}`],
-            ['', 'YAKUNIY SUMMA:', '', '', formatMoney(data.totalDiscountedPrice)],
-          ]
-        : [['', 'JAMI:', '', '', formatMoney(data.totalBasePrice)]]
-      : undefined;
+  // --- HEADER: Centered Накладная ---
+  ctx.fillStyle = BLUE_TITLE;
+  ctx.font = `bold 28px ${FONT_FAMILY}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText('Накладная', PAGE_W / 2, y);
+  y += 42;
 
-  drawTable('1. Mahsulotlar', prodCols, prodRows, prodFooterRows);
+  // --- ROW: Left "№ <random>" underlined | Right "<date>" underlined ---
+  const lineY = y + 22;
+  ctx.font = `bold 15px ${FONT_FAMILY}`;
+  ctx.textBaseline = 'bottom';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = BLUE_TITLE;
+  const noPrefix = '№';
+  ctx.fillText(noPrefix, MARGIN_X, lineY - 3);
+  const noPrefixW = ctx.measureText(noPrefix).width;
 
-  // --- TABLE 2 (OPTIONAL): RETURNED PRODUCTS ---
+  const docStartX = MARGIN_X + noPrefixW + 6;
+  const docLineW = 165;
+  ctx.fillStyle = TEXT_DARK;
+  ctx.fillText(data.docNumber, docStartX + 6, lineY - 3);
+  ctx.beginPath();
+  ctx.moveTo(docStartX, lineY);
+  ctx.lineTo(docStartX + docLineW, lineY);
+  ctx.strokeStyle = BLUE_BORDER;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  const dateLineW = 165;
+  const dateStartX = MARGIN_X + CONTENT_W - dateLineW;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = TEXT_DARK;
+  ctx.fillText(data.dateFormatted, dateStartX + dateLineW / 2, lineY - 3);
+  ctx.beginPath();
+  ctx.moveTo(dateStartX, lineY);
+  ctx.lineTo(dateStartX + dateLineW, lineY);
+  ctx.strokeStyle = BLUE_BORDER;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  y = lineY + 14;
+
+  // --- ROW: Покупатель + client name underlined ---
+  ctx.font = `bold 14.5px ${FONT_FAMILY}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const buyerLabel = 'Покупатель';
+  const buyerLabelW = ctx.measureText(buyerLabel).width;
+  const nameStartX = MARGIN_X + buyerLabelW + 10;
+  const nameMaxW = MARGIN_X + CONTENT_W - nameStartX;
+
+  ctx.fillStyle = BLUE_TITLE;
+  ctx.fillText(buyerLabel, MARGIN_X, y);
+
+  ctx.fillStyle = TEXT_DARK;
+  const clientLines = wrapTextLines(ctx, data.clientName, nameMaxW - 10);
+  clientLines.forEach((ln, idx) => {
+    const ly = y + idx * 20;
+    ctx.fillText(ln, nameStartX + 4, ly);
+    ctx.beginPath();
+    ctx.moveTo(nameStartX, ly + 19);
+    ctx.lineTo(MARGIN_X + CONTENT_W, ly + 19);
+    ctx.strokeStyle = BLUE_BORDER;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  });
+  y += clientLines.length * 20 + 14;
+
+  // --- MAIN COMPACT 6-COLUMN TABLE ---
+  drawTableHeader();
+
+  // 1. Sold products
+  data.products.forEach((p, idx) => {
+    drawGridRow(
+      [
+        String(idx + 1),
+        variant === 'standard' ? p.standardName : p.name,
+        formatNumber(p.quantity),
+        formatNumber(p.quantity),
+        formatMoney(p.unitPrice),
+        formatMoney(p.baseTotal),
+      ],
+      { minH: 27 }
+    );
+  });
+
+  // 2. Mahsulot qaytdi ABOVE Итого
   const hasReturns = data.returnedProducts.length > 0;
   if (hasReturns) {
-    const retCols: Array<{ header: string; width: number; align: 'left' | 'center' | 'right' }> = [
-      { header: '№', width: 58, align: 'center' },
-      { header: 'Mahsulot nomi', width: 589, align: 'left' },
-      { header: 'Soni', width: 135, align: 'center' },
-      { header: 'Har biri narxi', width: 155, align: 'right' },
-      { header: 'Umumiy narxi', width: 175, align: 'right' },
-    ];
-    const retRows = data.returnedProducts.map((r) => [
-      String(r.index),
-      variant === 'standard' ? r.standardName : r.name,
-      r.qtyDisplay,
-      formatMoney(r.unitPrice),
-      formatMoney(r.totalPrice),
-    ]);
-    const retFooterRows = [['', 'JAMI QAYTGAN:', '', '', formatMoney(data.totalReturnedPrice)]];
-    drawTable('2. Qaytgan mahsulotlar', retCols, retRows, retFooterRows);
+    drawFullSpanRow('Mahsulot qaytdi', BLUE_SECTION_BG);
+    data.returnedProducts.forEach((r) => {
+      drawGridRow(
+        [
+          String(r.index),
+          variant === 'standard' ? r.standardName : r.name,
+          formatNumber(r.quantity),
+          formatNumber(r.quantity),
+          formatMoney(r.unitPrice),
+          formatMoney(r.totalPrice),
+        ],
+        { minH: 27, bg: BLUE_RET_ROW_BG }
+      );
+    });
+    drawMergedSummaryRow('Jami qaytgan', formatMoney(data.totalReturnedPrice), {
+      bg: BLUE_SUB_BG,
+      minH: 28,
+      fontSize: 11.5,
+    });
   }
 
-  // --- TABLE 2/3: PAYMENTS ---
-  const payCols: Array<{ header: string; width: number; align: 'left' | 'center' | 'right' }> = [
-    { header: '№', width: 70, align: 'center' },
-    { header: "To'lov turi", width: 692, align: 'left' },
-    { header: "To'lov summasi", width: 350, align: 'right' },
-  ];
+  // 3. To'lov ABOVE Итого
+  const hasPayments = data.payments.length > 0;
+  if (hasPayments) {
+    data.payments.forEach((pay) => {
+      const midText =
+        pay.amountUzs && pay.amountUzs > 0
+          ? `${pay.typeLabel} (${formatNumber(pay.amountUzs)} so'm)`
+          : pay.typeLabel;
+      drawMergedSummaryRow("To'lov", formatMoney(pay.amount), {
+        bg: '#FFFFFF',
+        middleText: midText,
+        minH: 28,
+        fontSize: 11.5,
+      });
+    });
+    drawMergedSummaryRow("Jami to'lov", formatMoney(data.totalPayments), {
+      bg: BLUE_SUB_BG,
+      minH: 28,
+      fontSize: 11.5,
+    });
+  }
 
-  const payRows =
-    data.payments.length > 0
-      ? data.payments.map((pay) => [
-          String(pay.index),
-          pay.typeLabel,
-          pay.amountUzs && pay.amountUzs > 0
-            ? `${formatMoney(pay.amount)} (${formatNumber(pay.amountUzs)} so'm)`
-            : formatMoney(pay.amount),
-        ])
-      : [['—', "Ushbu kunda to'lov qilinmagan", '0 USD']];
+  // 4. Compact blank filler rows up to default 18 total rows
+  const usedRows =
+    data.products.length +
+    (hasReturns ? data.returnedProducts.length + 2 : 0) +
+    (hasPayments ? data.payments.length + 1 : 0);
+  const fillerCount = Math.max(0, 18 - usedRows);
+  for (let i = 0; i < fillerCount; i++) {
+    drawGridRow([String(usedRows + i + 1), '', '', '', '', ''], { minH: 26 });
+  }
 
-  const payFooterRows =
-    data.payments.length > 0
-      ? [['', "JAMI TO'LOV:", formatMoney(data.totalPayments)]]
-      : undefined;
+  // 5. Merged row: Итого
+  drawMergedSummaryRow('Итого', formatMoney(data.totalBasePrice), {
+    bg: BLUE_HEADER_BG,
+    minH: 30,
+    fontSize: 12,
+  });
 
-  drawTable(`${hasReturns ? '3' : '2'}. To'lovlar`, payCols, payRows, payFooterRows);
+  // 6. Optional discount rows
+  if (data.totalDiscountAmount > 0) {
+    drawMergedSummaryRow('Chegirma', `-${formatMoney(data.totalDiscountAmount)}`, {
+      bg: BLUE_SUB_BG,
+      amountColor: DISCOUNT_RED,
+      minH: 28,
+      fontSize: 11.5,
+    });
+    drawMergedSummaryRow(
+      'Chegirmadan keyingi summa',
+      formatMoney(data.totalDiscountedPrice),
+      {
+        bg: BLUE_HEADER_BG,
+        minH: 30,
+        fontSize: 12,
+      }
+    );
+  }
 
-  // --- BOTTOM: QOLDIQ ---
-  const debtLabelText = getYukXatiDebtText(data);
-  const debtBoxH = 56;
-  ensureSpace(debtBoxH + 10);
-  ctx.fillStyle = data.currentDebt > 0 ? '#FFF1F2' : '#ECFDF5';
-  ctx.fillRect(MARGIN, y, CONTENT_W, debtBoxH);
-  ctx.strokeStyle = '#000000';
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(MARGIN, y, CONTENT_W, debtBoxH);
+  // 7. Final row: Hozirgi qoldiq
+  const debtValueText = data.currentDebt > 0 ? formatMoney(data.currentDebt) : '0 USD';
+  drawMergedSummaryRow('Hozirgi qoldiq', debtValueText, {
+    bg: BLUE_HEADER_BG,
+    minH: 34,
+    fontSize: 13,
+  });
 
-  ctx.fillStyle = '#000000';
-  ctx.font = `bold 22px ${FONT_FAMILY}`;
+  // --- SIGNATURES ROW: Left Покупатель(подпись) | Right Продавец(подпись) ---
+  const sigBlockH = 56;
+  ensureSpace(sigBlockH);
+  y += 32;
+
+  const sigBaselineY = y + 14;
+  ctx.font = `bold 13px ${FONT_FAMILY}`;
+  ctx.textBaseline = 'bottom';
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(debtLabelText, MARGIN + 18, y + debtBoxH / 2);
-  y += debtBoxH;
 
-  // Build tightly-cropped stitched single PNG canvas for crisp Telegram / PNG sharing
-  const lastPageHeight = Math.min(PAGE_H, Math.max(260, y + MARGIN));
+  const leftLabel = 'Покупатель(подпись)';
+  ctx.fillStyle = BLUE_TITLE;
+  ctx.fillText(leftLabel, MARGIN_X, sigBaselineY);
+  const leftLabelW = ctx.measureText(leftLabel).width;
+  const leftLineStart = MARGIN_X + leftLabelW + 8;
+  const leftLineEnd = MARGIN_X + CONTENT_W / 2 - 22;
+  ctx.beginPath();
+  ctx.moveTo(leftLineStart, sigBaselineY);
+  ctx.lineTo(Math.max(leftLineStart + 65, leftLineEnd), sigBaselineY);
+  ctx.strokeStyle = BLUE_BORDER;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const rightLabel = 'Продавец(подпись)';
+  const rightAreaStart = MARGIN_X + CONTENT_W / 2 + 12;
+  ctx.fillStyle = BLUE_TITLE;
+  ctx.fillText(rightLabel, rightAreaStart, sigBaselineY);
+  const rightLabelW = ctx.measureText(rightLabel).width;
+  const rightLineStart = rightAreaStart + rightLabelW + 8;
+  const rightLineEnd = MARGIN_X + CONTENT_W;
+  ctx.beginPath();
+  ctx.moveTo(rightLineStart, sigBaselineY);
+  ctx.lineTo(Math.max(rightLineStart + 65, rightLineEnd), sigBaselineY);
+  ctx.strokeStyle = BLUE_BORDER;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  y = sigBaselineY + 8;
+
+  // Tightly-cropped single compact PNG canvas for Telegram / mobile sharing
+  const lastPageHeight = Math.min(PAGE_H, Math.max(220, y + MARGIN_Y));
   const sliceHeights = pages.map((_, idx) =>
     idx < pages.length - 1 ? BOTTOM_LIMIT : lastPageHeight
   );
@@ -792,6 +982,47 @@ function renderYukXatiCanvases(
   return { pages, stitchedPngCanvas };
 }
 
+function composeTwoUpLandscapeCanvas(halfCanvas: HTMLCanvasElement): HTMLCanvasElement {
+  const LAND_W = 1754; // A4 landscape @ 150 DPI
+  const LAND_H = 1240;
+  const HALF_W = LAND_W / 2; // 877
+  const PAD = 18;
+
+  const land = document.createElement('canvas');
+  land.width = LAND_W;
+  land.height = LAND_H;
+  const ctx = land.getContext('2d')!;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, LAND_W, LAND_H);
+
+  // Fit halfCanvas cleanly inside each half while keeping aspect ratio
+  const maxW = HALF_W - PAD * 2;
+  const maxH = LAND_H - PAD * 2;
+  const scale = Math.min(maxW / halfCanvas.width, maxH / halfCanvas.height);
+  const drawW = halfCanvas.width * scale;
+  const drawH = halfCanvas.height * scale;
+  const offsetX = (HALF_W - drawW) / 2;
+  const offsetY = PAD;
+
+  // Left half copy
+  ctx.drawImage(halfCanvas, offsetX, offsetY, drawW, drawH);
+  // Right half copy
+  ctx.drawImage(halfCanvas, HALF_W + offsetX, offsetY, drawW, drawH);
+
+  // Subtle dashed light-blue cut line in the middle
+  ctx.save();
+  ctx.setLineDash([8, 6]);
+  ctx.strokeStyle = '#93C5FD';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(HALF_W, 12);
+  ctx.lineTo(HALF_W, LAND_H - 12);
+  ctx.stroke();
+  ctx.restore();
+
+  return land;
+}
+
 function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
@@ -810,17 +1041,19 @@ export async function generateYukXatiVariantAssets(
 ): Promise<GeneratedYukXatiAssets> {
   const { pages, stitchedPngCanvas } = renderYukXatiCanvases(data, variant);
 
+  // A4 landscape PDF with 2 compact Накладная copies side-by-side (left half + right half)
   const doc = new jsPDF({
-    orientation: 'portrait',
+    orientation: 'landscape',
     unit: 'mm',
     format: 'a4',
     compress: true,
   });
 
-  pages.forEach((canvas, idx) => {
+  pages.forEach((halfCanvas, idx) => {
     if (idx > 0) doc.addPage();
-    const imgData = canvas.toDataURL('image/png');
-    doc.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+    const twoUpCanvas = composeTwoUpLandscapeCanvas(halfCanvas);
+    const imgData = twoUpCanvas.toDataURL('image/png');
+    doc.addImage(imgData, 'PNG', 0, 0, 297, 210, undefined, 'FAST');
   });
 
   const variantTag = variant === 'standard' ? '1' : '2';
