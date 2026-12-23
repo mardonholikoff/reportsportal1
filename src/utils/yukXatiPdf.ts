@@ -455,18 +455,22 @@ function wrapTextLines(
 
 function renderYukXatiCanvases(
   data: YukXatiData,
-  variant: YukXatiVariant
+  variant: YukXatiVariant,
+  mode: 'pdf' | 'png' = 'pdf'
 ): {
   pages: HTMLCanvasElement[];
   stitchedPngCanvas: HTMLCanvasElement;
 } {
-  // Compact half-A4 (A5 portrait) dimensions for clean 2-up A4 landscape printing
-  const PAGE_W = 840;
-  const PAGE_H = 1188;
-  const MARGIN_X = 32;
-  const MARGIN_Y = 28;
-  const CONTENT_W = PAGE_W - MARGIN_X * 2; // 776
-  const BOTTOM_LIMIT = PAGE_H - 30;
+  const isPng = mode === 'png';
+  // PDF: compact half-A4 (A5 portrait) dimensions for clean 2-up A4 landscape printing
+  // PNG: narrower full-frame vertical receipt proportion rendered at 2x for crisp sharing
+  const SCALE = isPng ? 2 : 1;
+  const PAGE_W = isPng ? 580 : 840;
+  const PAGE_H = isPng ? 2600 : 1188;
+  const MARGIN_X = isPng ? 16 : 32;
+  const MARGIN_Y = isPng ? 18 : 28;
+  const CONTENT_W = PAGE_W - MARGIN_X * 2; // 548 (PNG) | 776 (PDF)
+  const BOTTOM_LIMIT = PAGE_H - (isPng ? 22 : 30);
   const FONT_FAMILY = 'Arial, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
 
   // Light-blue invoice palette
@@ -479,10 +483,12 @@ function renderYukXatiCanvases(
   const TEXT_DARK = '#0F2942';
   const DISCOUNT_RED = '#000000';
 
-  // 6 columns summing exactly to CONTENT_W = 776
-  const COL_WIDTHS = [40, 358, 82, 60, 112, 124]; // 40+358+82+60+112+124 = 776
-  const MERGED_LABEL_W = COL_WIDTHS[0] + COL_WIDTHS[1]; // 398
-  const MERGED_MID_W = COL_WIDTHS[2] + COL_WIDTHS[3] + COL_WIDTHS[4]; // 254
+  // 6 columns summing exactly to CONTENT_W
+  const COL_WIDTHS = isPng
+    ? [32, 224, 58, 44, 90, 100] // sum = 548
+    : [40, 358, 82, 60, 112, 124]; // sum = 776
+  const MERGED_LABEL_W = COL_WIDTHS[0] + COL_WIDTHS[1];
+  const MERGED_MID_W = COL_WIDTHS[2] + COL_WIDTHS[3] + COL_WIDTHS[4];
   const COL_HEADERS = ['№', 'Наименование', 'Кол-во', 'Шт', 'Цена', 'Сумма'];
 
   const colX = (index: number): number => {
@@ -499,9 +505,10 @@ function renderYukXatiCanvases(
     y: number;
   } => {
     const canvas = document.createElement('canvas');
-    canvas.width = PAGE_W;
-    canvas.height = PAGE_H;
+    canvas.width = PAGE_W * SCALE;
+    canvas.height = PAGE_H * SCALE;
     const ctx = canvas.getContext('2d')!;
+    if (SCALE !== 1) ctx.scale(SCALE, SCALE);
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, PAGE_W, PAGE_H);
     pages.push(canvas);
@@ -520,7 +527,7 @@ function renderYukXatiCanvases(
   };
 
   const drawTableHeader = () => {
-    const headerH = 34;
+    const headerH = isPng ? 30 : 34;
     ctx.fillStyle = BLUE_HEADER_BG;
     ctx.fillRect(MARGIN_X, y, CONTENT_W, headerH);
     ctx.strokeStyle = BLUE_BORDER;
@@ -528,7 +535,7 @@ function renderYukXatiCanvases(
     ctx.strokeRect(MARGIN_X, y, CONTENT_W, headerH);
 
     ctx.fillStyle = TEXT_DARK;
-    ctx.font = `bold 12px ${FONT_FAMILY}`;
+    ctx.font = `bold ${isPng ? 10.5 : 12}px ${FONT_FAMILY}`;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
 
@@ -566,13 +573,15 @@ function renderYukXatiCanvases(
       'right',
       'right',
     ];
-    ctx.font = `11.5px ${FONT_FAMILY}`;
+    const bodyFont = isPng ? 10.5 : 11.5;
+    const cellPadX = isPng ? 4 : 6;
+    ctx.font = `${bodyFont}px ${FONT_FAMILY}`;
     const cellLines = cells.map((text, idx) =>
-      text ? wrapTextLines(ctx, text, COL_WIDTHS[idx] - 12) : ['']
+      text ? wrapTextLines(ctx, text, COL_WIDTHS[idx] - cellPadX * 2) : ['']
     );
     const maxLines = Math.max(1, ...cellLines.map((l) => l.length));
-    const lineH = 15;
-    const rowH = Math.max(opts?.minH ?? 28, maxLines * lineH + 10);
+    const lineH = isPng ? 14 : 15;
+    const rowH = Math.max(opts?.minH ?? (isPng ? 26 : 28), maxLines * lineH + (isPng ? 8 : 10));
 
     ensureSpace(rowH, () => {
       drawTableHeader();
@@ -599,13 +608,13 @@ function renderYukXatiCanvases(
       if (!isEmpty) {
         if (idx === 0) {
           ctx.fillStyle = opts?.firstColColor ?? BLUE_TITLE;
-          ctx.font = `600 11.5px ${FONT_FAMILY}`;
+          ctx.font = `600 ${bodyFont}px ${FONT_FAMILY}`;
         } else if (idx === 5 && opts?.boldLast !== false) {
           ctx.fillStyle = TEXT_DARK;
-          ctx.font = `bold 11.5px ${FONT_FAMILY}`;
+          ctx.font = `bold ${bodyFont}px ${FONT_FAMILY}`;
         } else {
           ctx.fillStyle = TEXT_DARK;
-          ctx.font = `11.5px ${FONT_FAMILY}`;
+          ctx.font = `${bodyFont}px ${FONT_FAMILY}`;
         }
         const align = aligns[idx];
         ctx.textAlign = align;
@@ -613,9 +622,9 @@ function renderYukXatiCanvases(
           align === 'center'
             ? x + COL_WIDTHS[idx] / 2
             : align === 'right'
-            ? x + COL_WIDTHS[idx] - 6
-            : x + 6;
-        const startY = y + Math.max(5, (rowH - lines.length * lineH) / 2);
+            ? x + COL_WIDTHS[idx] - cellPadX
+            : x + cellPadX;
+        const startY = y + Math.max(4, (rowH - lines.length * lineH) / 2);
         lines.forEach((ln, lIdx) => {
           ctx.fillText(ln, textX, startY + lIdx * lineH);
         });
@@ -638,18 +647,18 @@ function renderYukXatiCanvases(
       middleText?: string;
     }
   ) => {
-    const fontSize = opts?.fontSize ?? 12;
+    const fontSize = isPng ? Math.max(10.5, (opts?.fontSize ?? 12) - 1) : (opts?.fontSize ?? 12);
     const lineH = fontSize + 4;
     ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
-    const labelLines = wrapTextLines(ctx, label, MERGED_LABEL_W - 16);
-    ctx.font = `11.5px ${FONT_FAMILY}`;
+    const labelLines = wrapTextLines(ctx, label, MERGED_LABEL_W - 14);
+    ctx.font = `${isPng ? 10.5 : 11.5}px ${FONT_FAMILY}`;
     const midLines = opts?.middleText
-      ? wrapTextLines(ctx, opts.middleText, MERGED_MID_W - 14)
+      ? wrapTextLines(ctx, opts.middleText, MERGED_MID_W - 12)
       : [];
     ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
-    const amtLines = wrapTextLines(ctx, amountText, COL_WIDTHS[5] - 12);
+    const amtLines = wrapTextLines(ctx, amountText, COL_WIDTHS[5] - (isPng ? 8 : 12));
     const maxLines = Math.max(1, labelLines.length, midLines.length, amtLines.length);
-    const rowH = Math.max(opts?.minH ?? 30, maxLines * lineH + 10);
+    const rowH = Math.max(opts?.minH ?? (isPng ? 28 : 30), maxLines * lineH + (isPng ? 8 : 10));
 
     ensureSpace(rowH, () => {
       drawTableHeader();
@@ -695,19 +704,20 @@ function renderYukXatiCanvases(
     ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    const labelStartY = y + Math.max(5, (rowH - labelLines.length * lineH) / 2);
+    const labelStartY = y + Math.max(4, (rowH - labelLines.length * lineH) / 2);
     labelLines.forEach((ln, idx) => {
-      ctx.fillText(ln, MARGIN_X + 8, labelStartY + idx * lineH);
+      ctx.fillText(ln, MARGIN_X + (isPng ? 6 : 8), labelStartY + idx * lineH);
     });
 
     // Optional middle cell text (for To'lov payment type)
     if (opts?.middleText && midLines.length > 0) {
       ctx.fillStyle = TEXT_DARK;
-      ctx.font = `500 11px ${FONT_FAMILY}`;
+      ctx.font = `500 ${isPng ? 10 : 11}px ${FONT_FAMILY}`;
       ctx.textAlign = 'left';
-      const midStartY = y + Math.max(5, (rowH - midLines.length * 15) / 2);
+      const midLineH = isPng ? 14 : 15;
+      const midStartY = y + Math.max(4, (rowH - midLines.length * midLineH) / 2);
       midLines.forEach((ln, idx) => {
-        ctx.fillText(ln, divAfterLabel + 8, midStartY + idx * 15);
+        ctx.fillText(ln, divAfterLabel + (isPng ? 6 : 8), midStartY + idx * midLineH);
       });
     }
 
@@ -715,9 +725,9 @@ function renderYukXatiCanvases(
     ctx.fillStyle = opts?.amountColor ?? TEXT_DARK;
     ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
     ctx.textAlign = 'right';
-    const amtStartY = y + Math.max(5, (rowH - amtLines.length * lineH) / 2);
+    const amtStartY = y + Math.max(4, (rowH - amtLines.length * lineH) / 2);
     amtLines.forEach((ln, idx) => {
-      ctx.fillText(ln, MARGIN_X + CONTENT_W - 6, amtStartY + idx * lineH);
+      ctx.fillText(ln, MARGIN_X + CONTENT_W - (isPng ? 4 : 6), amtStartY + idx * lineH);
     });
 
     y += rowH;
@@ -744,15 +754,15 @@ function renderYukXatiCanvases(
 
   // --- HEADER: Centered Накладная ---
   ctx.fillStyle = BLUE_TITLE;
-  ctx.font = `bold 28px ${FONT_FAMILY}`;
+  ctx.font = `bold ${isPng ? 24 : 28}px ${FONT_FAMILY}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.fillText('Накладная', PAGE_W / 2, y);
-  y += 42;
+  y += isPng ? 36 : 42;
 
   // --- ROW: Left "№ <random>" underlined | Right "<date>" underlined ---
-  const lineY = y + 22;
-  ctx.font = `bold 15px ${FONT_FAMILY}`;
+  const lineY = y + (isPng ? 20 : 22);
+  ctx.font = `bold ${isPng ? 13 : 15}px ${FONT_FAMILY}`;
   ctx.textBaseline = 'bottom';
   ctx.textAlign = 'left';
   ctx.fillStyle = BLUE_TITLE;
@@ -761,7 +771,7 @@ function renderYukXatiCanvases(
   const noPrefixW = ctx.measureText(noPrefix).width;
 
   const docStartX = MARGIN_X + noPrefixW + 6;
-  const docLineW = 165;
+  const docLineW = isPng ? 130 : 165;
   ctx.fillStyle = TEXT_DARK;
   ctx.fillText(data.docNumber, docStartX + 6, lineY - 3);
   ctx.beginPath();
@@ -771,7 +781,7 @@ function renderYukXatiCanvases(
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  const dateLineW = 165;
+  const dateLineW = isPng ? 130 : 165;
   const dateStartX = MARGIN_X + CONTENT_W - dateLineW;
   ctx.textAlign = 'center';
   ctx.fillStyle = TEXT_DARK;
@@ -783,10 +793,10 @@ function renderYukXatiCanvases(
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  y = lineY + 14;
+  y = lineY + (isPng ? 12 : 14);
 
   // --- ROW: Покупатель + client name underlined ---
-  ctx.font = `bold 14.5px ${FONT_FAMILY}`;
+  ctx.font = `bold ${isPng ? 12.5 : 14.5}px ${FONT_FAMILY}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   const buyerLabel = 'Покупатель';
@@ -921,12 +931,12 @@ function renderYukXatiCanvases(
   });
 
   // --- SIGNATURES ROW: Left Покупатель(подпись) | Right Продавец(подпись) ---
-  const sigBlockH = 56;
+  const sigBlockH = isPng ? 48 : 56;
   ensureSpace(sigBlockH);
-  y += 32;
+  y += isPng ? 26 : 32;
 
   const sigBaselineY = y + 14;
-  ctx.font = `bold 13px ${FONT_FAMILY}`;
+  ctx.font = `bold ${isPng ? 11.5 : 13}px ${FONT_FAMILY}`;
   ctx.textBaseline = 'bottom';
   ctx.textAlign = 'left';
 
@@ -934,73 +944,51 @@ function renderYukXatiCanvases(
   ctx.fillStyle = BLUE_TITLE;
   ctx.fillText(leftLabel, MARGIN_X, sigBaselineY);
   const leftLabelW = ctx.measureText(leftLabel).width;
-  const leftLineStart = MARGIN_X + leftLabelW + 8;
-  const leftLineEnd = MARGIN_X + CONTENT_W / 2 - 22;
+  const leftLineStart = MARGIN_X + leftLabelW + (isPng ? 6 : 8);
+  const leftLineEnd = MARGIN_X + CONTENT_W / 2 - (isPng ? 10 : 22);
   ctx.beginPath();
   ctx.moveTo(leftLineStart, sigBaselineY);
-  ctx.lineTo(Math.max(leftLineStart + 65, leftLineEnd), sigBaselineY);
+  ctx.lineTo(Math.max(leftLineStart + (isPng ? 35 : 65), leftLineEnd), sigBaselineY);
   ctx.strokeStyle = BLUE_BORDER;
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
   const rightLabel = 'Продавец(подпись)';
-  const rightAreaStart = MARGIN_X + CONTENT_W / 2 + 12;
+  const rightAreaStart = MARGIN_X + CONTENT_W / 2 + (isPng ? 6 : 12);
   ctx.fillStyle = BLUE_TITLE;
   ctx.fillText(rightLabel, rightAreaStart, sigBaselineY);
   const rightLabelW = ctx.measureText(rightLabel).width;
-  const rightLineStart = rightAreaStart + rightLabelW + 8;
+  const rightLineStart = rightAreaStart + rightLabelW + (isPng ? 6 : 8);
   const rightLineEnd = MARGIN_X + CONTENT_W;
   ctx.beginPath();
   ctx.moveTo(rightLineStart, sigBaselineY);
-  ctx.lineTo(Math.max(rightLineStart + 65, rightLineEnd), sigBaselineY);
+  ctx.lineTo(Math.max(rightLineStart + (isPng ? 35 : 65), rightLineEnd), sigBaselineY);
   ctx.strokeStyle = BLUE_BORDER;
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
   y = sigBaselineY + 8;
 
-  // Tightly-cropped raw invoice canvas first
+  // Tightly-cropped full-frame canvas (narrower & crisp 2x when mode === 'png')
   const lastPageHeight = Math.min(PAGE_H, Math.max(220, y + MARGIN_Y));
   const sliceHeights = pages.map((_, idx) =>
     idx < pages.length - 1 ? BOTTOM_LIMIT : lastPageHeight
   );
   const totalPngHeight = sliceHeights.reduce((acc, h) => acc + h, 0);
 
-  const rawCanvas = document.createElement('canvas');
-  rawCanvas.width = PAGE_W;
-  rawCanvas.height = totalPngHeight;
-  const rawCtx = rawCanvas.getContext('2d')!;
-  rawCtx.fillStyle = '#FFFFFF';
-  rawCtx.fillRect(0, 0, PAGE_W, totalPngHeight);
-
-  let destY = 0;
-  pages.forEach((pageCanvas, idx) => {
-    const sh = sliceHeights[idx];
-    rawCtx.drawImage(pageCanvas, 0, 0, PAGE_W, sh, 0, destY, PAGE_W, sh);
-    destY += sh;
-  });
-
-  // Compact framed PNG for sharing: narrower invoice centered inside clean white margins
-  // Keep native 1:1 resolution so thin blue grid lines and numbers stay crisp
-  const padX = 210;
-  const padY = 120;
-  const outW = PAGE_W + padX * 2;
-  const outH = Math.max(1180, totalPngHeight + padY * 2);
-  const offsetX = padX;
-  const offsetY = Math.round((outH - totalPngHeight) / 2);
-
   const stitchedPngCanvas = document.createElement('canvas');
-  stitchedPngCanvas.width = outW;
-  stitchedPngCanvas.height = outH;
+  stitchedPngCanvas.width = PAGE_W * SCALE;
+  stitchedPngCanvas.height = Math.round(totalPngHeight * SCALE);
   const pngCtx = stitchedPngCanvas.getContext('2d')!;
   pngCtx.fillStyle = '#FFFFFF';
-  pngCtx.fillRect(0, 0, outW, outH);
-  pngCtx.drawImage(rawCanvas, offsetX, offsetY);
+  pngCtx.fillRect(0, 0, stitchedPngCanvas.width, stitchedPngCanvas.height);
 
-  // Subtle thin hairline frame around the compact invoice
-  pngCtx.strokeStyle = '#CBD5E1';
-  pngCtx.lineWidth = 1.5;
-  pngCtx.strokeRect(offsetX - 1, offsetY - 1, PAGE_W + 2, totalPngHeight + 2);
+  let destYPx = 0;
+  pages.forEach((pageCanvas, idx) => {
+    const shPx = Math.round(sliceHeights[idx] * SCALE);
+    pngCtx.drawImage(pageCanvas, 0, 0, PAGE_W * SCALE, shPx, 0, destYPx, PAGE_W * SCALE, shPx);
+    destYPx += shPx;
+  });
 
   return { pages, stitchedPngCanvas };
 }
@@ -1062,7 +1050,8 @@ export async function generateYukXatiVariantAssets(
   data: YukXatiData,
   variant: YukXatiVariant
 ): Promise<GeneratedYukXatiAssets> {
-  const { pages, stitchedPngCanvas } = renderYukXatiCanvases(data, variant);
+  const { pages } = renderYukXatiCanvases(data, variant, 'pdf');
+  const { stitchedPngCanvas } = renderYukXatiCanvases(data, variant, 'png');
 
   // A4 landscape PDF with 2 compact Накладная copies side-by-side (left half + right half)
   const doc = new jsPDF({
