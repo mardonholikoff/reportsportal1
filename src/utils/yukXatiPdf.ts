@@ -11,6 +11,7 @@ import {
   resolveProductStandardDisplayName,
   resolveProductSecondaryDisplayName,
 } from './yukXatiCatalog';
+import { getPlanBalanceSnapshot } from './planBalanceSnapshot';
 
 export type YukXatiVariant = 'standard' | 'secondary';
 
@@ -62,6 +63,7 @@ export interface YukXatiData {
   currentDebt: number;
   currentAdvance: number;
   debtBeforeSale: number;
+  exchangeRate?: number;
 }
 
 export interface GeneratedYukXatiAssets {
@@ -106,6 +108,17 @@ export function generateUniqueYukXatiNumber(): string {
   return fallback;
 }
 
+function getStableYukXatiNumberFromKey(seed: string): string {
+  const s = seed || 'default';
+  let hash = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    hash ^= s.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const num = 100000 + (Math.abs(hash) % 900000);
+  return String(num);
+}
+
 export function extractYukXatiData(
   plans: DailyPlanItem[],
   client: Client | undefined,
@@ -115,7 +128,12 @@ export function extractYukXatiData(
   const firstPlan = plans[0];
   const clientName = client?.name || firstPlan?.clientName || "Noma'lum mijoz";
   const clientId = client?.id || firstPlan?.clientId || '';
-  const docNumber = generateUniqueYukXatiNumber();
+  const persistedDocNumber = plans
+    .map((p) => (typeof p?.yukXatiNumber === 'string' ? p.yukXatiNumber.trim() : ''))
+    .find(Boolean);
+  const docNumber =
+    persistedDocNumber ||
+    getStableYukXatiNumberFromKey(firstPlan?.id || `${clientId}_${dateKey}`);
 
   const rawProducts: ProductItem[] = [];
   const rawReturnedProducts: Array<{
@@ -156,18 +174,26 @@ export function extractYukXatiData(
       rawReturnedProducts.push(...plan.productsReturned);
     }
 
+    let localRate: number | undefined;
+    const captureRate = (r?: number) => {
+      if (!localRate && typeof r === 'number' && r >= 1) localRate = r;
+    };
+
     const pushFinancial = (
       fa?: {
         method?: string;
         methodLabel: string;
         amount: number;
         amountUzs?: number;
-        splits?: Array<{ methodLabel: string; amount: number; amountUzs?: number }>;
+        exchangeRate?: number;
+        splits?: Array<{ methodLabel: string; amount: number; amountUzs?: number; exchangeRate?: number }>;
       }
     ) => {
       if (!fa || !fa.amount || fa.amount <= 0) return;
+      captureRate(fa.exchangeRate);
       if (fa.splits && fa.splits.length > 0) {
         fa.splits.forEach((sp) => {
+          captureRate(sp.exchangeRate);
           if (sp.amount > 0) {
             rawPayments.push({
               typeLabel: sp.methodLabel || "To'lov",
@@ -187,8 +213,10 @@ export function extractYukXatiData(
 
     const pushDeliveryPayment = (dp?: DeliveryPaymentInfo) => {
       if (!dp || !dp.paidAmount || dp.paidAmount <= 0) return;
+      captureRate(dp.exchangeRate);
       if (dp.splits && dp.splits.length > 0) {
         dp.splits.forEach((sp) => {
+          captureRate(sp.exchangeRate);
           if (sp.amount > 0) {
             rawPayments.push({
               typeLabel: `Mahsulot to'lovi (${sp.methodLabel})`,
@@ -224,6 +252,9 @@ export function extractYukXatiData(
       history.forEach((a) => pushDeliveryPayment(a.deliveryPayment));
     } else {
       pushDeliveryPayment(plan.deliveryPayment);
+    }
+    if (localRate) {
+      (rawPayments as any)._exchangeRate = (rawPayments as any)._exchangeRate || localRate;
     }
   });
 
@@ -312,8 +343,27 @@ export function extractYukXatiData(
     };
   });
 
-  const curDebt = round2(client?.currentDebt || 0);
-  const curAdvance = round2(client?.currentAdvance || 0);
+  let curDebt = round2(client?.currentDebt || 0);
+  let curAdvance = round2(client?.currentAdvance || 0);
+
+  const closedPlans = plans.filter((p) => Boolean(p && (p.isClosed || p.status === 'yopildi')));
+  if (plans.length > 0 && closedPlans.length === plans.length) {
+    const latestClosed = [...closedPlans].sort((a, b) => {
+      const tA = new Date(
+        (a as any).closedUpdatedAt || (a as any).closedDisplayDate || a.closedAt || a.createdAt || 0
+      ).getTime();
+      const tB = new Date(
+        (b as any).closedUpdatedAt || (b as any).closedDisplayDate || b.closedAt || b.createdAt || 0
+      ).getTime();
+      return (Number.isFinite(tB) ? tB : 0) - (Number.isFinite(tA) ? tA : 0);
+    })[0];
+    if (latestClosed) {
+      const snap = getPlanBalanceSnapshot(latestClosed, client);
+      curDebt = round2(snap.debt);
+      curAdvance = round2(snap.advance);
+    }
+  }
+
   const netDebtAfter = round2(curDebt - curAdvance);
   const netDebtBefore = round2(netDebtAfter - totalDiscountedPrice + totalReturnedPrice + totalPayments);
   const debtBeforeSale = netDebtBefore > 0 ? netDebtBefore : 0;
@@ -335,6 +385,7 @@ export function extractYukXatiData(
     currentDebt: curDebt,
     currentAdvance: curAdvance,
     debtBeforeSale,
+    exchangeRate: (rawPayments as any)._exchangeRate,
   };
 }
 
@@ -844,20 +895,17 @@ function renderYukXatiCanvases(
 
   y = lineY + (isPng ? 8 : 10);
 
-  // --- ROW: Долг до продажи directly under № ---
-  ctx.font = `bold ${isPng ? 11.5 : 13}px ${FONT_FAMILY}`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  const prevDebtLabel = 'Долг до продажи:';
-  ctx.fillStyle = BLUE_TITLE;
-  ctx.fillText(prevDebtLabel, MARGIN_X, y);
-  const prevDebtLabelW = ctx.measureText(prevDebtLabel).width;
-  ctx.fillStyle = TEXT_DARK;
-  const prevDebtVal = data.debtBeforeSale > 0 ? formatMoney(data.debtBeforeSale) : '0 USD';
-  ctx.fillText(prevDebtVal, MARGIN_X + prevDebtLabelW + 6, y);
-  y += isPng ? 20 : 22;
+  // --- Exchange rate under date (right-aligned) if payment used a kurs ---
+  if (data.exchangeRate && data.exchangeRate >= 1) {
+    ctx.font = `bold ${isPng ? 11 : 12.5}px ${FONT_FAMILY}`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = BLUE_TITLE;
+    ctx.fillText(`$1 = ${formatNumber(data.exchangeRate)} so'm`, MARGIN_X + CONTENT_W, y);
+    y += isPng ? 18 : 20;
+  }
 
-  // --- ROW: Покупатель + client name underlined ---
+  // --- ROW: Покупатель + client name underlined (ABOVE Долг до продажи) ---
   ctx.font = `bold ${isPng ? 12.5 : 14.5}px ${FONT_FAMILY}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
@@ -881,7 +929,20 @@ function renderYukXatiCanvases(
     ctx.lineWidth = 1.6;
     ctx.stroke();
   });
-  y += clientLines.length * 20 + 14;
+  y += clientLines.length * 20 + (isPng ? 8 : 10);
+
+  // --- ROW: Долг до продажи directly under Покупатель ---
+  ctx.font = `bold ${isPng ? 11.5 : 13}px ${FONT_FAMILY}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const prevDebtLabel = 'Долг до продажи:';
+  ctx.fillStyle = BLUE_TITLE;
+  ctx.fillText(prevDebtLabel, MARGIN_X, y);
+  const prevDebtLabelW = ctx.measureText(prevDebtLabel).width;
+  ctx.fillStyle = TEXT_DARK;
+  const prevDebtVal = data.debtBeforeSale > 0 ? formatMoney(data.debtBeforeSale) : '0 USD';
+  ctx.fillText(prevDebtVal, MARGIN_X + prevDebtLabelW + 6, y);
+  y += isPng ? 22 : 24;
 
   // --- MAIN COMPACT 6-COLUMN TABLE ---
   drawTableHeader();

@@ -7,6 +7,7 @@ import {
 import { getPlanSoldProductsData, storageService } from '../services/storage';
 import { getAgentDisplayName } from './format';
 import { ProductNameVariant, resolveProductItemDisplayName } from './productNameVariant';
+import { getPlanBalanceSnapshot } from './planBalanceSnapshot';
 
 export function formatPhoneList(phones?: string[]): string {
   if (!phones || phones.length === 0) return '—';
@@ -223,8 +224,9 @@ export async function exportPlansDetailedToExcel(
         ? [region, district, landmark].filter(Boolean).join(', ')
         : client?.address || plan.clientAddress || '—';
 
-    const currentDebt = client?.currentDebt || 0;
-    const currentAdvance = client?.currentAdvance || 0;
+    const balSnap = getPlanBalanceSnapshot(plan, client);
+    const currentDebt = balSnap.debt;
+    const currentAdvance = balSnap.advance;
     const plannedAmt = plan.plannedAmount && plan.plannedAmount > 0 ? plan.plannedAmount : 0;
 
     totalCurrentDebt += currentDebt;
@@ -678,13 +680,14 @@ export async function exportAgentActivePlanToExcel(
       .join('\n');
 
     const lastOps = lastOpsByClientId.get(plan.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
+    const balSnap = getPlanBalanceSnapshot(plan, client, lastOps.currentDebt, lastOps.currentAdvance);
 
     const debtLines: string[] = [];
-    if (lastOps.currentDebt > 0) {
-      debtLines.push(formatMoney(lastOps.currentDebt));
+    if (balSnap.debt > 0) {
+      debtLines.push(formatMoney(balSnap.debt));
     }
-    if (lastOps.currentAdvance > 0) {
-      debtLines.push(`Haqdorlik: ${formatMoney(lastOps.currentAdvance)}`);
+    if (balSnap.advance > 0) {
+      debtLines.push(`Haqdorlik: ${formatMoney(balSnap.advance)}`);
     }
     if (debtLines.length === 0) {
       debtLines.push('0');

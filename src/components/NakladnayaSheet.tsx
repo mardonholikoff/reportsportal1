@@ -36,19 +36,28 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
         </div>
       </div>
 
-      {/* Долг до продажи directly under № */}
-      <div className="flex items-baseline gap-1.5 mb-1.5 sm:mb-2 text-[9.5px] sm:text-xs">
-        <span className="font-semibold text-[#1E6FA8] shrink-0">Долг до продажи:</span>
-        <span className="font-mono font-bold text-[#0F2942]">
-          {data.debtBeforeSale > 0 ? formatMoney(data.debtBeforeSale) : '0 USD'}
-        </span>
-      </div>
+      {/* Optional exchange rate directly under the right-aligned date */}
+      {data.exchangeRate && data.exchangeRate >= 1 && (
+        <div className="flex justify-end mb-1.5 sm:mb-2 text-[9.5px] sm:text-xs">
+          <span className="font-mono font-bold text-[#1E6FA8]">
+            $1 = {formatNumber(data.exchangeRate)} so&apos;m
+          </span>
+        </div>
+      )}
 
-      {/* Buyer row */}
-      <div className="flex items-baseline gap-1 sm:gap-1.5 mb-2 sm:mb-2.5 text-[9.5px] sm:text-xs">
+      {/* Buyer row (above Долг до продажи) */}
+      <div className="flex items-baseline gap-1 sm:gap-1.5 mb-1.5 sm:mb-2 text-[9.5px] sm:text-xs">
         <span className="font-semibold text-[#1E6FA8] shrink-0">Покупатель</span>
         <span className="flex-1 min-w-0 border-b-[1.5px] border-[#4A9FD8] px-0.5 sm:px-1 pb-0.5 font-bold text-[#0F2942] break-words">
           {data.clientName}
+        </span>
+      </div>
+
+      {/* Долг до продажи directly under Покупатель */}
+      <div className="flex items-baseline gap-1.5 mb-2 sm:mb-2.5 text-[9.5px] sm:text-xs">
+        <span className="font-semibold text-[#1E6FA8] shrink-0">Долг до продажи:</span>
+        <span className="font-mono font-bold text-[#0F2942]">
+          {data.debtBeforeSale > 0 ? formatMoney(data.debtBeforeSale) : '0 USD'}
         </span>
       </div>
 

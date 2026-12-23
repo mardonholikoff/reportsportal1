@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { guardOfflineMutation } from '../utils/offlineGuard';
 import {
@@ -12,7 +12,7 @@ import {
   DeliveryPaymentInfo,
   DeliveryPaymentType,
 } from '../types';
-import { formatMoney, formatDateDMY } from '../utils/format';
+import { formatMoney, formatDateDMY, formatNumber } from '../utils/format';
 import { NakladnayaSheet } from './NakladnayaSheet';
 import {
   storageService,
@@ -36,8 +36,10 @@ import {
 import { matchesWarehouseProductSearch } from '../utils/searchMatch';
 import {
   X,
+  ArrowLeft,
   CreditCard,
   Package,
+  Pencil,
   Trash2,
   FileCheck,
   Lock,
@@ -56,8 +58,10 @@ import {
 } from 'lucide-react';
 import { YukXatiData, extractYukXatiData } from '../utils/yukXatiPdf';
 import {
+  FIVE_PAYMENT_METHODS,
   MahsulotSubView,
   MahsulotTabView,
+  PaymentMethodEntryModal,
   PaymentMethodsBlock,
   getPaymentMethodLabel,
   isUsdPaymentMethod,
@@ -92,6 +96,7 @@ interface Props {
         unitPrice?: number;
         warehouseId?: string;
       }>;
+      replaceReturnedProducts?: boolean;
       reportNote?: string;
     },
     closeAfterSave?: boolean,
@@ -454,6 +459,16 @@ export const ExecutePlanModal: React.FC<Props> = ({
   // POS Navigation State
   const [activeTab, setActiveTab] = useState<PosTab>('mahsulot');
   const [mahsulotSubView, setMahsulotSubView] = useState<MahsulotSubView>('menu');
+  const [tolovSection, setTolovSection] = useState<'menu' | 'general' | 'delivery'>('menu');
+  const [directPaymentEdit, setDirectPaymentEdit] = useState<{
+    section: 'general' | 'delivery';
+    methodId: FinancialMethodType;
+  } | null>(null);
+  const initStateRef = useRef<{
+    wasOpen: boolean;
+    clientId: string | null;
+    wasClosed: boolean;
+  }>({ wasOpen: false, clientId: null, wasClosed: false });
   const [discountInputMode, setDiscountInputMode] = useState<'percent' | 'amount'>('percent');
   const [showDatePicker, setShowDatePicker] = useState(false);
 
@@ -517,6 +532,10 @@ export const ExecutePlanModal: React.FC<Props> = ({
       return '12800';
     }
   });
+  const [exchangeRateLockedBy, setExchangeRateLockedBy] = useState<{
+    section: 'general' | 'delivery';
+    methodId: FinancialMethodType;
+  } | null>(null);
   const [paymentNote, setPaymentNote] = useState('');
 
   // Block 2: Products delivered & Mahsulot uchun to'lov
@@ -525,7 +544,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
   const [orderDiscountPercent, setOrderDiscountPercent] = useState<number | ''>('');
   const [orderDiscountAmount, setOrderDiscountAmount] = useState<number | ''>('');
   const [deliveryPayMode, setDeliveryPayMode] = useState<'full' | 'partial' | 'qarzga'>('full');
-  const [selectedDeliveryMethods, setSelectedDeliveryMethods] = useState<FinancialMethodType[]>(['naqd_valyuta']);
+  const [selectedDeliveryMethods, setSelectedDeliveryMethods] = useState<FinancialMethodType[]>([]);
   const [deliveryAmountsUsd, setDeliveryAmountsUsd] = useState<Partial<Record<FinancialMethodType, number | ''>>>(
     () => createEmptyMethodAmounts()
   );
@@ -636,6 +655,12 @@ export const ExecutePlanModal: React.FC<Props> = ({
     setSelectedPaymentMethods(methods);
     setMethodAmountsUsd(nextUsd);
     setMethodAmountsUzs(nextUzs);
+    const firstNonUsd = methods.find(
+      (m) => !isUsdPaymentMethod(m) && Number(nextUzs[m] || 0) > 0
+    );
+    if (firstNonUsd) {
+      setExchangeRateLockedBy((prev) => prev || { section: 'general', methodId: firstNonUsd });
+    }
 
     if (fa.note) {
       const parts = fa.note.split(' | ');
@@ -738,10 +763,41 @@ export const ExecutePlanModal: React.FC<Props> = ({
     setSelectedDeliveryMethods(methods.length > 0 ? methods : ['naqd_valyuta']);
     setDeliveryAmountsUsd(nextUsd);
     setDeliveryAmountsUzs(nextUzs);
+    const firstNonUsd = methods.find(
+      (m) => !isUsdPaymentMethod(m) && Number(nextUzs[m] || 0) > 0
+    );
+    if (firstNonUsd) {
+      setExchangeRateLockedBy((prev) => prev || { section: 'delivery', methodId: firstNonUsd });
+    }
   };
 
-  // Reset form when modal opens
+  // Reset form ONLY when modal opens, switches client, or transitions from closed -> reopened
+  // (never on background Firestore sync ticks while already editing!)
   useEffect(() => {
+    if (!isOpen || !planItem) {
+      initStateRef.current = { wasOpen: false, clientId: null, wasClosed: false };
+      return;
+    }
+
+    const reopenedNow = Boolean(planItem.reopenedAt && !planItem.closedAt);
+    const isClosedNow = !reopenedNow && Boolean(planItem.isClosed || planItem.status === 'yopildi');
+    const prev = initStateRef.current;
+
+    const shouldReset =
+      !prev.wasOpen ||
+      prev.clientId !== planItem.clientId ||
+      (prev.wasClosed && !isClosedNow);
+
+    if (!shouldReset) {
+      return;
+    }
+
+    initStateRef.current = {
+      wasOpen: true,
+      clientId: planItem.clientId,
+      wasClosed: isClosedNow,
+    };
+
     if (isOpen && planItem) {
       let savedRate = 12800;
       try {
@@ -753,6 +809,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
       setActiveTab(initialEditFinancialAction && !initialEditSoldProducts ? 'tolov' : 'mahsulot');
       setMahsulotSubView('menu');
+      setTolovSection('menu');
+      setDirectPaymentEdit(null);
       setShowDatePicker(false);
       setDiscountInputMode('percent');
       setActionDone(planItem.actionDone || planItem.plannedAction || 'joyiga borildi');
@@ -763,6 +821,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
       setSelectedPaymentMethods([]);
       setMethodAmountsUsd(createEmptyMethodAmounts());
       setMethodAmountsUzs(createEmptyMethodAmounts());
+      setExchangeRateLockedBy(null);
       setPaymentNote('');
 
       setIsEditingSoldProducts(false);
@@ -770,7 +829,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
       setOrderDiscountPercent('');
       setOrderDiscountAmount('');
       setDeliveryPayMode('full');
-      setSelectedDeliveryMethods(['naqd_valyuta']);
+      setSelectedDeliveryMethods([]);
       setDeliveryAmountsUsd(createEmptyMethodAmounts());
       setDeliveryAmountsUzs(createEmptyMethodAmounts());
 
@@ -810,9 +869,37 @@ export const ExecutePlanModal: React.FC<Props> = ({
           setIsPlannedActionConfirmed(true);
           setActiveTab('tolov');
         }
+
+        if (Array.isArray(planItem.productsReturned) && planItem.productsReturned.length > 0) {
+          const loadedReturns: ExtraReturnItem[] = planItem.productsReturned
+            .filter((r) => (r.quantity || 0) > 0)
+            .map((r, rIdx) => {
+              const qty = Number(r.quantity) || 0;
+              const unitPrice = Number(r.unitPrice) || 0;
+              return {
+                id: r.productId || `saved_ret_${rIdx}_${Date.now()}`,
+                warehouseId: r.warehouseId || '',
+                name: r.name || 'Mahsulot',
+                unit: r.unit || 'dona',
+                quantity: qty,
+                unitPrice,
+                totalPrice: Math.round(qty * unitPrice * 100) / 100,
+              };
+            });
+          setExtraReturns(loadedReturns);
+          if (loadedReturns.length > 0) setIsPlannedActionConfirmed(true);
+        }
       }
     }
-  }, [isOpen, planItem?.id, initialEditSoldProducts, initialEditFinancialAction, userRole]);
+  }, [
+    isOpen,
+    planItem?.id,
+    planItem?.isClosed,
+    planItem?.reopenedAt,
+    initialEditSoldProducts,
+    initialEditFinancialAction,
+    userRole,
+  ]);
 
   useEffect(() => {
     setSubmitError(null);
@@ -854,13 +941,61 @@ export const ExecutePlanModal: React.FC<Props> = ({
     }
   };
 
+  const lockExchangeRateOwner = (
+    section: 'general' | 'delivery',
+    methodId: FinancialMethodType
+  ) => {
+    setExchangeRateLockedBy((prev) => prev || { section, methodId });
+  };
+
+  const isMethodRateLocked = (
+    section: 'general' | 'delivery',
+    methodId: FinancialMethodType
+  ): boolean => {
+    if (!exchangeRateLockedBy) return false;
+    return (
+      exchangeRateLockedBy.section !== section ||
+      exchangeRateLockedBy.methodId !== methodId
+    );
+  };
+
+  const exchangeRateLockedLabel = exchangeRateLockedBy
+    ? getPaymentMethodLabel(exchangeRateLockedBy.methodId)
+    : undefined;
+
+  const releaseRateLockIfOwner = (
+    section: 'general' | 'delivery',
+    removedMethodId: FinancialMethodType | null,
+    nextGeneralMethods: FinancialMethodType[],
+    nextDeliveryMethods: FinancialMethodType[]
+  ) => {
+    setExchangeRateLockedBy((prev) => {
+      if (!prev) return null;
+      const isOwnerRemoved =
+        prev.section === section &&
+        (removedMethodId === null || prev.methodId === removedMethodId);
+      if (!isOwnerRemoved) return prev;
+      const nextGenUzs = nextGeneralMethods.find(
+        (m) => !isUsdPaymentMethod(m) && Number(methodAmountsUzs[m] || 0) > 0
+      );
+      if (nextGenUzs) return { section: 'general', methodId: nextGenUzs };
+      const nextDelUzs = nextDeliveryMethods.find(
+        (m) => !isUsdPaymentMethod(m) && Number(deliveryAmountsUzs[m] || 0) > 0
+      );
+      if (nextDelUzs) return { section: 'delivery', methodId: nextDelUzs };
+      return null;
+    });
+  };
+
   // Block 1 handlers
   const handleTogglePaymentMethod = (methodId: FinancialMethodType) => {
     setSelectedPaymentMethods((prev) => {
       if (prev.includes(methodId)) {
+        const nextGen = prev.filter((id) => id !== methodId);
         setMethodAmountsUsd((old) => ({ ...old, [methodId]: '' }));
         setMethodAmountsUzs((old) => ({ ...old, [methodId]: '' }));
-        return prev.filter((id) => id !== methodId);
+        releaseRateLockIfOwner('general', methodId, nextGen, selectedDeliveryMethods);
+        return nextGen;
       }
       return [...prev, methodId];
     });
@@ -1047,45 +1182,26 @@ export const ExecutePlanModal: React.FC<Props> = ({
     [rawBaseDeliveredSum, totalDeliveredSum, orderDiscountPercent]
   );
 
-  // Sync full payment amount when mode is 'full' with 1 active method
+  // Clear delivery payment entries when full discount or full credit (qarzga) mode is active
+  // (never silently overwrite amounts entered by the agent)
   useEffect(() => {
     if (isFullDeliveryDiscount || deliveryPayMode === 'qarzga') {
       setDeliveryAmountsUsd(createEmptyMethodAmounts());
       setDeliveryAmountsUzs(createEmptyMethodAmounts());
-      return;
+      setSelectedDeliveryMethods([]);
+      releaseRateLockIfOwner('delivery', null, selectedPaymentMethods, []);
     }
-    if (deliveryPayMode === 'full' && selectedDeliveryMethods.length === 1) {
-      const mId = selectedDeliveryMethods[0];
-      const nextUsd = createEmptyMethodAmounts();
-      const nextUzs = createEmptyMethodAmounts();
-      if (totalDeliveredSum > 0) {
-        if (isUsdPaymentMethod(mId)) {
-          nextUsd[mId] = totalDeliveredSum;
-        } else {
-          const uzsVal = Math.round(totalDeliveredSum * numExchangeRate);
-          nextUzs[mId] = uzsVal;
-          nextUsd[mId] = Math.round((uzsVal / numExchangeRate) * 100) / 100;
-        }
-      }
-      setDeliveryAmountsUsd(nextUsd);
-      setDeliveryAmountsUzs(nextUzs);
-    }
-  }, [
-    totalDeliveredSum,
-    deliveryPayMode,
-    selectedDeliveryMethods.length,
-    selectedDeliveryMethods[0],
-    numExchangeRate,
-    isFullDeliveryDiscount,
-  ]);
+  }, [isFullDeliveryDiscount, deliveryPayMode]);
 
   // Block 2 payment handlers
   const handleToggleDeliveryMethod = (methodId: FinancialMethodType) => {
     setSelectedDeliveryMethods((prev) => {
       if (prev.includes(methodId)) {
+        const nextDel = prev.filter((id) => id !== methodId);
         setDeliveryAmountsUsd((old) => ({ ...old, [methodId]: '' }));
         setDeliveryAmountsUzs((old) => ({ ...old, [methodId]: '' }));
-        return prev.filter((id) => id !== methodId);
+        releaseRateLockIfOwner('delivery', methodId, selectedPaymentMethods, nextDel);
+        return nextDel;
       }
       if (prev.length >= 1 && deliveryPayMode === 'full') {
         setDeliveryPayMode('partial');
@@ -1397,12 +1513,59 @@ export const ExecutePlanModal: React.FC<Props> = ({
         copy[item.existingIndex] = built;
         return copy;
       }
+      // Add mode: accumulate quantity if same product + unit + unitPrice already exists, else prepend new row
+      const matchIdx = prev.findIndex(
+        (p) =>
+          p.warehouseId === item.wh.id &&
+          p.unit === item.unit &&
+          Math.abs((p.originalUnitPrice ?? p.unitPrice ?? 0) - item.unitPrice) < 0.001
+      );
+      if (matchIdx !== -1) {
+        const existing = prev[matchIdx];
+        const nextQty = Math.round(((existing.quantity || 0) + item.qty) * 1000) / 1000;
+        const copy = [...prev];
+        copy[matchIdx] = {
+          ...existing,
+          quantity: nextQty,
+          unitPrice: item.unitPrice,
+          originalUnitPrice: item.unitPrice,
+          discountPercent: 0,
+          discountAmount: 0,
+          totalPrice: Math.round(nextQty * item.unitPrice * 100) / 100,
+        };
+        return copy;
+      }
       return [built, ...prev];
     });
   };
 
   const handleRemoveDeliveredItem = (index: number) => {
     setProducts((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleUpdateDeliveredDirect = (
+    index: number,
+    qty: number,
+    unitPrice: number,
+    unit: string
+  ) => {
+    setIsPlannedActionConfirmed(true);
+    setProducts((prev) =>
+      prev.map((p, i) => {
+        if (i !== index) return p;
+        const total = Math.round(qty * unitPrice * 100) / 100;
+        return {
+          ...p,
+          unit,
+          quantity: qty,
+          unitPrice,
+          originalUnitPrice: unitPrice,
+          discountPercent: 0,
+          discountAmount: 0,
+          totalPrice: total,
+        };
+      })
+    );
   };
 
   const handleSaveDeliveredReturn = (productId: string, qty: number) => {
@@ -1440,6 +1603,28 @@ export const ExecutePlanModal: React.FC<Props> = ({
       return [built, ...prev];
     });
     setIsPlannedActionConfirmed(true);
+  };
+
+  const handleUpdatePreDbDirect = (
+    id: string,
+    qty: number,
+    unitPrice: number,
+    unit: string
+  ) => {
+    setIsPlannedActionConfirmed(true);
+    setExtraReturns((prev) =>
+      prev.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              unit,
+              quantity: qty,
+              unitPrice,
+              totalPrice: Math.round(qty * unitPrice * 100) / 100,
+            }
+          : r
+      )
+    );
   };
 
   const handleRemovePreDbReturn = (id: string) => {
@@ -1517,8 +1702,12 @@ export const ExecutePlanModal: React.FC<Props> = ({
       : 0;
     const prodDebtDelta = Math.round((newProdNetDebtEffect - oldProdNetDebtEffect) * 100) / 100;
 
+    const oldReturnVal = (planItem?.productsReturned || []).reduce(
+      (sum, r) => sum + Math.max(0, (Number(r.quantity) || 0) * (Number(r.unitPrice) || 0)),
+      0
+    );
     const returnVal = hasReturns && totalReturnValue > 0 ? Math.round(totalReturnValue * 100) / 100 : 0;
-    const returnDebtDelta = returnVal > 0 ? -returnVal : 0;
+    const returnDebtDelta = Math.round((oldReturnVal - returnVal) * 100) / 100;
 
     const totalNetDebtDelta =
       Math.round((finDebtDelta + prodDebtDelta + returnDebtDelta) * 100) / 100;
@@ -1539,6 +1728,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
       projectedAdvance,
     };
   }, [
+    planItem?.productsReturned,
     currentClientDebt,
     currentClientAdvance,
     existingFinancialData,
@@ -1816,13 +2006,14 @@ export const ExecutePlanModal: React.FC<Props> = ({
     const hasDraftReturns = productsReturned.length > 0;
 
     let previewPlan: DailyPlanItem = planItem;
-    if (hasDraftPayment || hasDraftProducts || hasDraftReturns) {
+    const hasSavedReturns = Boolean(planItem.productsReturned && planItem.productsReturned.length > 0);
+    if (hasDraftPayment || hasDraftProducts || hasDraftReturns || hasSavedReturns) {
       const mergedHistory = (planItem.actionsHistory || []).map((entry) => ({
         ...entry,
         financialAction: hasDraftPayment ? undefined : entry.financialAction,
         productsDelivered: hasDraftProducts ? undefined : entry.productsDelivered,
         deliveryPayment: hasDraftProducts ? undefined : entry.deliveryPayment,
-        productsReturned: hasDraftReturns ? undefined : entry.productsReturned,
+        productsReturned: undefined,
       }));
       previewPlan = {
         ...planItem,
@@ -1830,7 +2021,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
         financialAction: hasDraftPayment ? financialData : planItem.financialAction,
         productsDelivered: hasDraftProducts ? validProducts : planItem.productsDelivered,
         deliveryPayment: hasDraftProducts ? deliveryPayData : planItem.deliveryPayment,
-        productsReturned: hasDraftReturns ? productsReturned : planItem.productsReturned,
+        productsReturned: productsReturned.length > 0 ? productsReturned : undefined,
       };
     }
 
@@ -1872,11 +2063,15 @@ export const ExecutePlanModal: React.FC<Props> = ({
     const { validProducts, productsReturned } = buildFormProductsAndReturns();
     const { financialData, deliveryPayData } = buildFinancialAndDeliveryPay(validProducts);
 
+    const hasExistingReturns = Boolean(
+      planItem.productsReturned && planItem.productsReturned.length > 0
+    );
     const hasFinancialOrProducts =
       Boolean(financialData) || validProducts.length > 0 || productsReturned.length > 0;
     const isClearingExistingOps =
       (hasExistingFinancialAction && !financialData) ||
-      (hasExistingSoldProducts && validProducts.length === 0);
+      (hasExistingSoldProducts && validProducts.length === 0) ||
+      (hasExistingReturns && productsReturned.length === 0);
 
     const hasAnyActionOrData =
       isPlannedActionConfirmed ||
@@ -1932,7 +2127,8 @@ export const ExecutePlanModal: React.FC<Props> = ({
         financialAction: financialData,
         productsDelivered: validProducts.length > 0 ? validProducts : undefined,
         deliveryPayment: validProducts.length > 0 ? deliveryPayData : undefined,
-        productsReturned: productsReturned.length > 0 ? productsReturned : undefined,
+        productsReturned,
+        replaceReturnedProducts: true,
         reportNote: reportNote.trim(),
       },
       closeAfterSave,
@@ -1972,6 +2168,76 @@ export const ExecutePlanModal: React.FC<Props> = ({
   const isClosed = !isReopenedActive && Boolean(planItem.isClosed || planItem.status === 'yopildi');
   const isAgentClosedReadOnly = isClosed && userRole !== 'admin';
   const mahsulotBadgeCount = validProductsList.length + totalReturnCount;
+
+  // Closed plan clicked -> show Yuk xati directly with Qayta ochish button at the bottom
+  if (isClosed) {
+    const effectiveClosedDateKey =
+      getClosedDateKey(planItem) || getPlanDateKey(planItem) || getTodayDateStr();
+    const closedYukXatiData = extractYukXatiData(
+      [planItem],
+      resolvedClient || undefined,
+      effectiveClosedDateKey,
+      actualWarehouseProducts
+    );
+    return (
+      <div className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center p-0 sm:p-4 bg-black/65 backdrop-blur-xs overflow-hidden">
+        <div className="relative w-full h-[100dvh] sm:h-[90dvh] sm:max-h-[860px] sm:max-w-4xl bg-white rounded-none sm:rounded-3xl shadow-2xl border-0 sm:border sm:border-neutral-200 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div className="shrink-0 px-4 py-3 bg-neutral-900 text-white flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <FileText className="w-4 h-4 text-rose-400 shrink-0" />
+              <span className="font-bold text-sm sm:text-base truncate">
+                {hasSavedPlanActions
+                  ? `Yuk xati № ${closedYukXatiData.docNumber}`
+                  : planItem.clientName}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-9 h-9 rounded-xl hover:bg-neutral-700 text-neutral-300 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+              aria-label="Yopish"
+              title="Yopish"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 sm:p-6 bg-[#F4FAFF]">
+            {hasSavedPlanActions ? (
+              <NakladnayaSheet data={closedYukXatiData} variant="standard" />
+            ) : (
+              <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center p-6 space-y-2">
+                <Lock className="w-8 h-8 text-amber-600" />
+                <div className="text-base font-extrabold text-neutral-900">
+                  {planItem.clientName}
+                </div>
+                <p className="text-xs text-neutral-600 max-w-sm">
+                  Ushbu reja amal bajarilmasdan yopilgan.
+                  {planItem.reportNote ? ` Izoh: ${planItem.reportNote}` : ''}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {onQuickReopen && (
+            <div className="shrink-0 px-4 py-3 bg-white border-t border-neutral-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (guardOfflineMutation('Rejani qayta ochish')) return;
+                  onQuickReopen(planItem.id);
+                }}
+                className="w-full sm:w-auto px-5 py-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Qayta ochish</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -2049,10 +2315,13 @@ export const ExecutePlanModal: React.FC<Props> = ({
                 getMaxQtyInUnit={getMaxQtyInUnit}
                 getSellingPriceForUnit={getWarehouseSellingPriceForUnit}
                 onSaveDeliveredItem={handleSaveDeliveredItem}
+                onUpdateDeliveredDirect={handleUpdateDeliveredDirect}
                 onRemoveDeliveredItem={handleRemoveDeliveredItem}
                 onSaveDeliveredReturn={handleSaveDeliveredReturn}
                 onSavePreDbReturn={handleSavePreDbReturn}
+                onUpdatePreDbDirect={handleUpdatePreDbDirect}
                 onRemovePreDbReturn={handleRemovePreDbReturn}
+                onRequestConfirmDelete={(opts) => setConfirmDeleteAction(opts)}
                 totalDeliveredSum={totalDeliveredSum}
                 totalReturnValue={totalReturnValue}
                 totalReturnCount={totalReturnCount}
@@ -2060,233 +2329,553 @@ export const ExecutePlanModal: React.FC<Props> = ({
             )}
 
             {/* TAB 2: TO'LOV */}
-            {activeTab === 'tolov' && (
-              <div className="space-y-4">
-                {/* BLOCK 1: Shunchaki to'lov */}
-                <div className="rounded-2xl bg-white border border-neutral-200 p-4 space-y-3 shadow-2xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-base font-extrabold font-display text-neutral-900">
-                        Shunchaki to&apos;lov
-                      </h3>
-                      <p className="text-[11px] text-neutral-500">
-                        Bir nechta to&apos;lov turini birdaniga tanlash mumkin
-                      </p>
+            {activeTab === 'tolov' && (() => {
+              const generalEntries = FIVE_PAYMENT_METHODS.filter((m) => {
+                const usdVal = Number(methodAmountsUsd[m.id] || 0);
+                const uzsVal = Number(methodAmountsUzs[m.id] || 0);
+                return m.isUsd ? usdVal > 0 : uzsVal > 0 || usdVal > 0;
+              });
+              const deliveryEntries =
+                hasProducts && deliveryPayMode !== 'qarzga'
+                  ? FIVE_PAYMENT_METHODS.filter((m) => {
+                      const usdVal = Number(deliveryAmountsUsd[m.id] || 0);
+                      const uzsVal = Number(deliveryAmountsUzs[m.id] || 0);
+                      return m.isUsd ? usdVal > 0 : uzsVal > 0 || usdVal > 0;
+                    })
+                  : [];
+
+              if (tolovSection === 'menu') {
+                return (
+                  <div className="space-y-4">
+                    {/* 2 clean collapsible/closed main buttons (never stay selected) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <button
+                        type="button"
+                        onClick={() => setTolovSection('general')}
+                        className="group relative flex flex-col items-start justify-between gap-4 p-5 rounded-2xl bg-gradient-to-br from-emerald-600 to-emerald-700 hover:from-emerald-700 hover:to-emerald-800 text-white shadow-md transition active:scale-[0.99] cursor-pointer text-left min-h-[130px]"
+                      >
+                        <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center">
+                          <Wallet className="w-6 h-6 text-white" />
+                        </div>
+                        <div>
+                          <div className="text-lg font-extrabold font-display leading-snug">
+                            Shunchaki to&apos;lov
+                          </div>
+                          <div className="text-xs text-emerald-100 mt-1">
+                            {generalEntries.length > 0
+                              ? `${generalEntries.length} ta to'lov • ${formatMoney(totalPaymentUsd)}`
+                              : "Qarz yoki avans uchun to'lov qo'shish"}
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setTolovSection('delivery')}
+                        className="group relative flex flex-col items-start justify-between gap-4 p-5 rounded-2xl bg-gradient-to-br from-sky-600 to-blue-700 hover:from-sky-700 hover:to-blue-800 text-white shadow-md transition active:scale-[0.99] cursor-pointer text-left min-h-[130px]"
+                      >
+                        <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center">
+                          <CreditCard className="w-6 h-6 text-white" />
+                        </div>
+                        <div>
+                          <div className="text-lg font-extrabold font-display leading-snug">
+                            Mahsulot uchun to&apos;lov
+                          </div>
+                          <div className="text-xs text-sky-100 mt-1">
+                            {!hasProducts
+                              ? "Avval Mahsulot bo'limidan mahsulot tanlang"
+                              : deliveryPayMode === 'qarzga'
+                              ? `To'liq nasiya • ${formatMoney(totalDeliveredSum)}`
+                              : deliveryEntries.length > 0
+                              ? `${deliveryEntries.length} ta to'lov • ${formatMoney(totalDeliveryPaidUsd)}`
+                              : `${formatMoney(totalDeliveredSum)} uchun to'lov`}
+                          </div>
+                        </div>
+                      </button>
                     </div>
-                    {totalPaymentUsd > 0 && (
-                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-mono text-sm font-extrabold text-emerald-700">
-                        {formatMoney(totalPaymentUsd)}
-                      </span>
-                    )}
-                  </div>
 
-                  <PaymentMethodsBlock
-                    title="Shunchaki to'lov"
-                    selectedMethods={selectedPaymentMethods}
-                    amountsUsd={methodAmountsUsd}
-                    amountsUzs={methodAmountsUzs}
-                    exchangeRateStr={splitExchangeRate}
-                    numExchangeRate={numExchangeRate}
-                    disabled={isAgentClosedReadOnly}
-                    onToggleMethod={handleTogglePaymentMethod}
-                    onUsdChange={handleMethodUsdChange}
-                    onUzsChange={handleMethodUzsChange}
-                    onExchangeRateChange={handleExchangeRateChange}
-                    totalUsd={totalPaymentUsd}
-                  />
-                </div>
-
-                {/* BLOCK 2: Mahsulot uchun to'lov */}
-                <div className="rounded-2xl bg-white border border-neutral-200 p-4 space-y-3.5 shadow-2xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-base font-extrabold font-display text-neutral-900">
-                        Mahsulot uchun to&apos;lov
-                      </h3>
-                      <p className="text-[11px] text-neutral-500">
-                        {hasProducts
-                          ? `${validProductsList.length} ta tanlangan mahsulot uchun`
-                          : "Avval Mahsulot bo'limidan mahsulot tanlang"}
-                      </p>
-                    </div>
-                    {hasProducts && (
-                      <span className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 font-mono text-sm font-extrabold text-rose-700">
-                        {formatMoney(totalDeliveredSum)}
-                      </span>
-                    )}
-                  </div>
-
-                  {!hasProducts ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('mahsulot');
-                        setMahsulotSubView('deliver');
-                      }}
-                      className="w-full py-3 rounded-xl border border-dashed border-rose-300 bg-rose-50/40 text-xs font-bold text-rose-700 hover:bg-rose-50 cursor-pointer"
-                    >
-                      Mahsulot berish bo&apos;limiga o&apos;tish
-                    </button>
-                  ) : (
-                    <>
-                      {/* 3 mode buttons: To'liq to'lov, Qisman to'lov, To'liq nasiya */}
-                      <div className="grid grid-cols-3 gap-2">
-                        {(
-                          [
-                            { id: 'full', label: "To'liq to'lov" },
-                            { id: 'partial', label: "Qisman to'lov" },
-                            { id: 'qarzga', label: "To'liq nasiya" },
-                          ] as const
-                        ).map((opt) => {
-                          const active = deliveryPayMode === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              disabled={isAgentClosedReadOnly}
-                              onClick={() => {
-                                setDeliveryPayMode(opt.id);
-                                if (
-                                  opt.id !== 'qarzga' &&
-                                  selectedDeliveryMethods.length === 0
-                                ) {
-                                  setSelectedDeliveryMethods(['naqd_valyuta']);
-                                }
-                              }}
-                              className={`py-2.5 px-2 rounded-xl border text-xs font-extrabold transition cursor-pointer min-h-[44px] leading-tight ${
-                                active
-                                  ? opt.id === 'qarzga'
-                                    ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
-                                    : opt.id === 'partial'
-                                    ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
-                                    : 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
-                                  : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100'
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* To'liq to'lov or Qisman to'lov: show total + inline discount + 5 payment methods */}
-                      {deliveryPayMode !== 'qarzga' ? (
-                        <div className="space-y-3">
-                          {/* Total value + inline discount (% or $) */}
-                          <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <div>
-                                <div className="text-[11px] font-bold text-neutral-500">
-                                  Mahsulotlar umumiy qiymati
+                    {/* Compact list: Shunchaki to'lovlar (matching Mahsulot tab lists) */}
+                    {generalEntries.length > 0 && (
+                      <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-extrabold text-emerald-900">
+                            Shunchaki to&apos;lovlar ({generalEntries.length})
+                          </span>
+                          <span className="font-mono font-extrabold text-emerald-700">
+                            {formatMoney(totalPaymentUsd)}
+                          </span>
+                        </div>
+                        <div className="divide-y divide-emerald-100">
+                          {generalEntries.map((m) => {
+                            const usdVal = Number(methodAmountsUsd[m.id] || 0);
+                            const uzsVal = Number(methodAmountsUzs[m.id] || 0);
+                            const dispUsd = m.isUsd
+                              ? usdVal
+                              : usdVal > 0
+                              ? usdVal
+                              : uzsVal > 0 && numExchangeRate >= 1
+                              ? Math.round((uzsVal / numExchangeRate) * 100) / 100
+                              : 0;
+                            return (
+                              <div
+                                key={m.id}
+                                className="py-2.5 flex items-center justify-between gap-2 flex-wrap text-xs"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-bold text-neutral-900 truncate">
+                                    {m.label}
+                                  </div>
+                                  <div className="text-[11px] font-mono text-emerald-700 font-bold mt-0.5">
+                                    {m.isUsd
+                                      ? formatMoney(dispUsd)
+                                      : `${formatNumber(uzsVal)} so'm • ${formatMoney(dispUsd)}`}
+                                  </div>
                                 </div>
-                                <div className="flex items-baseline gap-2">
-                                  <span className="font-mono text-lg font-extrabold text-neutral-900">
-                                    {formatMoney(totalDeliveredSum)}
-                                  </span>
-                                  {totalDeliveredSum < rowDiscountedDeliveredSum && (
-                                    <span className="font-mono text-xs text-neutral-400 line-through">
-                                      {formatMoney(rowDiscountedDeliveredSum)}
-                                    </span>
+                                {!isAgentClosedReadOnly && (
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setDirectPaymentEdit({
+                                          section: 'general',
+                                          methodId: m.id,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-neutral-200 hover:border-emerald-400 text-[11px] font-bold text-neutral-700 hover:text-emerald-700 cursor-pointer min-h-[32px]"
+                                    >
+                                      <Pencil className="w-3 h-3" />
+                                      <span>Tahrirlash</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setConfirmDeleteAction({
+                                          title: "To'lovni olib tashlash",
+                                          description: `Rostdan ham "${m.label}" to'lovini olib tashlamoqchimisiz?`,
+                                          confirmLabel: "Olib tashlash",
+                                          onConfirm: () => {
+                                            if (m.isUsd) handleMethodUsdChange(m.id, '');
+                                            else handleMethodUzsChange(m.id, '');
+                                            if (selectedPaymentMethods.includes(m.id)) {
+                                              handleTogglePaymentMethod(m.id);
+                                            }
+                                          },
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-100 text-[11px] font-bold text-rose-700 cursor-pointer min-h-[32px]"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      <span>Olib tashlash</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Compact list: Mahsulot uchun to'lovlar (matching Mahsulot tab lists) */}
+                    {hasProducts && (deliveryPayMode === 'qarzga' || deliveryEntries.length > 0) && (
+                      <div className="rounded-2xl border border-sky-200 bg-sky-50/40 p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-extrabold text-sky-900">
+                            Mahsulot uchun to&apos;lov
+                            {deliveryEntries.length > 0 ? ` (${deliveryEntries.length})` : ''}
+                          </span>
+                          <span className="font-mono font-extrabold text-sky-800">
+                            {deliveryPayMode === 'qarzga'
+                              ? `Nasiya: ${formatMoney(totalDeliveredSum)}`
+                              : formatMoney(totalDeliveryPaidUsd)}
+                          </span>
+                        </div>
+                        {deliveryPayMode === 'qarzga' ? (
+                          <div className="py-1 flex items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-rose-700">
+                              To&apos;liq nasiya (qarzga yozilgan)
+                            </span>
+                            {!isAgentClosedReadOnly && (
+                              <button
+                                type="button"
+                                onClick={() => setTolovSection('delivery')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-neutral-200 hover:border-sky-400 text-[11px] font-bold text-neutral-700 hover:text-sky-700 cursor-pointer min-h-[32px]"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Tahrirlash</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-sky-100">
+                            {deliveryEntries.map((m) => {
+                              const usdVal = Number(deliveryAmountsUsd[m.id] || 0);
+                              const uzsVal = Number(deliveryAmountsUzs[m.id] || 0);
+                              const dispUsd = m.isUsd
+                                ? usdVal
+                                : usdVal > 0
+                                ? usdVal
+                                : uzsVal > 0 && numExchangeRate >= 1
+                                ? Math.round((uzsVal / numExchangeRate) * 100) / 100
+                                : 0;
+                              return (
+                                <div
+                                  key={m.id}
+                                  className="py-2.5 flex items-center justify-between gap-2 flex-wrap text-xs"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="font-bold text-neutral-900 truncate">
+                                      {m.label}
+                                    </div>
+                                    <div className="text-[11px] font-mono text-sky-800 font-bold mt-0.5">
+                                      {m.isUsd
+                                        ? formatMoney(dispUsd)
+                                        : `${formatNumber(uzsVal)} so'm • ${formatMoney(dispUsd)}`}
+                                    </div>
+                                  </div>
+                                  {!isAgentClosedReadOnly && (
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setDirectPaymentEdit({
+                                            section: 'delivery',
+                                            methodId: m.id,
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-neutral-200 hover:border-sky-400 text-[11px] font-bold text-neutral-700 hover:text-sky-700 cursor-pointer min-h-[32px]"
+                                      >
+                                        <Pencil className="w-3 h-3" />
+                                        <span>Tahrirlash</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setConfirmDeleteAction({
+                                            title: "To'lovni olib tashlash",
+                                            description: `Rostdan ham "${m.label}" to'lovini olib tashlamoqchimisiz?`,
+                                            confirmLabel: "Olib tashlash",
+                                            onConfirm: () => {
+                                              if (m.isUsd) handleDeliveryMethodUsdChange(m.id, '');
+                                              else handleDeliveryMethodUzsChange(m.id, '');
+                                              if (selectedDeliveryMethods.includes(m.id)) {
+                                                handleToggleDeliveryMethod(m.id);
+                                              }
+                                            },
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-100 text-[11px] font-bold text-rose-700 cursor-pointer min-h-[32px]"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        <span>Olib tashlash</span>
+                                      </button>
+                                    </div>
                                   )}
                                 </div>
+                              );
+                            })}
+                            {remainingDeliveryDebtUsd > 0 && (
+                              <div className="pt-2 flex items-center justify-between text-[11px] font-bold text-amber-800">
+                                <span>Nasiya qoldig&apos;i:</span>
+                                <span className="font-mono">{formatMoney(remainingDeliveryDebtUsd)}</span>
                               </div>
-
-                              {/* Inline discount toggle + input */}
-                              <div className="flex items-center gap-1.5">
-                                <div className="inline-flex rounded-lg border border-neutral-200 bg-white overflow-hidden">
-                                  <button
-                                    type="button"
-                                    disabled={isAgentClosedReadOnly}
-                                    onClick={() => setDiscountInputMode('percent')}
-                                    className={`px-2 py-1.5 text-xs font-bold cursor-pointer flex items-center gap-0.5 ${
-                                      discountInputMode === 'percent'
-                                        ? 'bg-neutral-900 text-white'
-                                        : 'text-neutral-600'
-                                    }`}
-                                    title="Foizda chegirma"
-                                  >
-                                    <Percent className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isAgentClosedReadOnly}
-                                    onClick={() => setDiscountInputMode('amount')}
-                                    className={`px-2 py-1.5 text-xs font-bold cursor-pointer flex items-center gap-0.5 ${
-                                      discountInputMode === 'amount'
-                                        ? 'bg-neutral-900 text-white'
-                                        : 'text-neutral-600'
-                                    }`}
-                                    title="Summada chegirma ($)"
-                                  >
-                                    <DollarSign className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                                <input
-                                  type="number"
-                                  inputMode="decimal"
-                                  step="any"
-                                  min="0"
-                                  disabled={isAgentClosedReadOnly}
-                                  placeholder={discountInputMode === 'percent' ? 'Chegirma %' : 'Chegirma $'}
-                                  value={
-                                    discountInputMode === 'percent'
-                                      ? orderDiscountPercent === ''
-                                        ? ''
-                                        : orderDiscountPercent
-                                      : orderDiscountAmount === ''
-                                      ? ''
-                                      : orderDiscountAmount
-                                  }
-                                  onChange={(e) =>
-                                    discountInputMode === 'percent'
-                                      ? handleOrderDiscountPercentChange(e.target.value)
-                                      : handleOrderDiscountAmountChange(e.target.value)
-                                  }
-                                  className="w-28 px-2.5 py-1.5 rounded-lg bg-white border border-neutral-300 focus:border-rose-500 font-mono text-sm font-bold outline-none"
-                                />
-                              </div>
-                            </div>
+                            )}
                           </div>
+                        )}
+                      </div>
+                    )}
 
-                          {isFullDeliveryDiscount ? (
-                            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center gap-2">
-                              <CheckCircle2 className="w-4 h-4 shrink-0" />
-                              <span>100% chegirma berildi — to&apos;lanadigan summa 0 $.</span>
+                    {directPaymentEdit && (
+                      <PaymentMethodEntryModal
+                        title={
+                          directPaymentEdit.section === 'general'
+                            ? "Shunchaki to'lov"
+                            : "Mahsulot uchun to'lov"
+                        }
+                        methodId={directPaymentEdit.methodId}
+                        mode="edit"
+                        selectedMethods={
+                          directPaymentEdit.section === 'general'
+                            ? selectedPaymentMethods
+                            : selectedDeliveryMethods
+                        }
+                        amountsUsd={
+                          directPaymentEdit.section === 'general'
+                            ? methodAmountsUsd
+                            : deliveryAmountsUsd
+                        }
+                        amountsUzs={
+                          directPaymentEdit.section === 'general'
+                            ? methodAmountsUzs
+                            : deliveryAmountsUzs
+                        }
+                        exchangeRateStr={splitExchangeRate}
+                        numExchangeRate={numExchangeRate}
+                        isRateLocked={isMethodRateLocked(
+                          directPaymentEdit.section,
+                          directPaymentEdit.methodId
+                        )}
+                        rateLockedLabel={exchangeRateLockedLabel}
+                        remainingUsd={
+                          directPaymentEdit.section === 'delivery'
+                            ? remainingDeliveryDebtUsd
+                            : undefined
+                        }
+                        onToggleMethod={
+                          directPaymentEdit.section === 'general'
+                            ? handleTogglePaymentMethod
+                            : handleToggleDeliveryMethod
+                        }
+                        onUsdChange={
+                          directPaymentEdit.section === 'general'
+                            ? handleMethodUsdChange
+                            : handleDeliveryMethodUsdChange
+                        }
+                        onUzsChange={
+                          directPaymentEdit.section === 'general'
+                            ? handleMethodUzsChange
+                            : handleDeliveryMethodUzsChange
+                        }
+                        onExchangeRateChange={handleExchangeRateChange}
+                        onLockExchangeRate={() =>
+                          lockExchangeRateOwner(
+                            directPaymentEdit.section,
+                            directPaymentEdit.methodId
+                          )
+                        }
+                        onRequestConfirmDelete={(opts) => setConfirmDeleteAction(opts)}
+                        onClose={() => setDirectPaymentEdit(null)}
+                      />
+                    )}
+                  </div>
+                );
+              }
+
+              if (tolovSection === 'general') {
+                return (
+                  <div className="space-y-3">
+                    <div className="sticky -top-4 sm:-top-5 z-20 -mx-4 sm:-mx-5 px-4 sm:px-5 pt-4 sm:pt-5 pb-3 bg-neutral-50/95 backdrop-blur-xs border-b border-neutral-200/80 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setTolovSection('menu')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold cursor-pointer min-h-[40px]"
+                      >
+                        <ArrowLeft className="w-4 h-4" />
+                        <span>Ortga</span>
+                      </button>
+                      <span className="text-sm font-extrabold text-neutral-900">
+                        Shunchaki to&apos;lov
+                      </span>
+                    </div>
+
+                    <div className="rounded-2xl bg-white border border-neutral-200 p-4 space-y-3 shadow-2xs">
+                      <PaymentMethodsBlock
+                        title="Shunchaki to'lov"
+                        selectedMethods={selectedPaymentMethods}
+                        amountsUsd={methodAmountsUsd}
+                        amountsUzs={methodAmountsUzs}
+                        exchangeRateStr={splitExchangeRate}
+                        numExchangeRate={numExchangeRate}
+                        disabled={isAgentClosedReadOnly}
+                        onToggleMethod={handleTogglePaymentMethod}
+                        onUsdChange={handleMethodUsdChange}
+                        onUzsChange={handleMethodUzsChange}
+                        onExchangeRateChange={handleExchangeRateChange}
+                        isMethodRateLocked={(mId) => isMethodRateLocked('general', mId)}
+                        rateLockedLabel={exchangeRateLockedLabel}
+                        onLockExchangeRate={(mId) => lockExchangeRateOwner('general', mId)}
+                        totalUsd={totalPaymentUsd}
+                        onRequestConfirmDelete={(opts) => setConfirmDeleteAction(opts)}
+                      />
+                    </div>
+                  </div>
+                );
+              }
+
+              // tolovSection === 'delivery'
+              return (
+                <div className="space-y-3">
+                  <div className="sticky -top-4 sm:-top-5 z-20 -mx-4 sm:-mx-5 px-4 sm:px-5 pt-4 sm:pt-5 pb-3 bg-neutral-50/95 backdrop-blur-xs border-b border-neutral-200/80 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTolovSection('menu')}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold cursor-pointer min-h-[40px]"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>Ortga</span>
+                    </button>
+                    <span className="text-sm font-extrabold text-neutral-900">
+                      Mahsulot uchun to&apos;lov
+                    </span>
+                  </div>
+
+                  <div className="rounded-2xl bg-white border border-neutral-200 p-4 space-y-3.5 shadow-2xs">
+                    {!hasProducts ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('mahsulot');
+                          setMahsulotSubView('deliver');
+                        }}
+                        className="w-full py-3 rounded-xl border border-dashed border-rose-300 bg-rose-50/40 text-xs font-bold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                      >
+                        Mahsulot berish bo&apos;limiga o&apos;tish
+                      </button>
+                    ) : (
+                      <>
+                        {/* 3 mode buttons: To'liq to'lov, Qisman to'lov, To'liq nasiya */}
+                        <div className="grid grid-cols-3 gap-2">
+                          {(
+                            [
+                              { id: 'full', label: "To'liq to'lov" },
+                              { id: 'partial', label: "Qisman to'lov" },
+                              { id: 'qarzga', label: "To'liq nasiya" },
+                            ] as const
+                          ).map((opt) => {
+                            const active = deliveryPayMode === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                disabled={isAgentClosedReadOnly}
+                                onClick={() => setDeliveryPayMode(opt.id)}
+                                className={`py-2.5 px-2 rounded-xl border text-xs font-extrabold transition cursor-pointer min-h-[44px] leading-tight ${
+                                  active
+                                    ? opt.id === 'qarzga'
+                                      ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                                      : opt.id === 'partial'
+                                      ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
+                                      : 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                                    : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {deliveryPayMode !== 'qarzga' ? (
+                          <div className="space-y-3">
+                            {/* Total value + inline discount (% or $) */}
+                            <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 space-y-2.5">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <div>
+                                  <div className="text-[11px] font-bold text-neutral-500">
+                                    Mahsulotlar umumiy qiymati
+                                  </div>
+                                  <div className="flex items-baseline gap-2">
+                                    <span className="font-mono text-lg font-extrabold text-neutral-900">
+                                      {formatMoney(totalDeliveredSum)}
+                                    </span>
+                                    {totalDeliveredSum < rowDiscountedDeliveredSum && (
+                                      <span className="font-mono text-xs text-neutral-400 line-through">
+                                        {formatMoney(rowDiscountedDeliveredSum)}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <div className="inline-flex rounded-lg border border-neutral-200 bg-white overflow-hidden">
+                                    <button
+                                      type="button"
+                                      disabled={isAgentClosedReadOnly}
+                                      onClick={() => setDiscountInputMode('percent')}
+                                      className={`px-2 py-1.5 text-xs font-bold cursor-pointer flex items-center gap-0.5 ${
+                                        discountInputMode === 'percent'
+                                          ? 'bg-neutral-900 text-white'
+                                          : 'text-neutral-600'
+                                      }`}
+                                      title="Foizda chegirma"
+                                    >
+                                      <Percent className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isAgentClosedReadOnly}
+                                      onClick={() => setDiscountInputMode('amount')}
+                                      className={`px-2 py-1.5 text-xs font-bold cursor-pointer flex items-center gap-0.5 ${
+                                        discountInputMode === 'amount'
+                                          ? 'bg-neutral-900 text-white'
+                                          : 'text-neutral-600'
+                                      }`}
+                                      title="Summada chegirma ($)"
+                                    >
+                                      <DollarSign className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                  <input
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="any"
+                                    min="0"
+                                    disabled={isAgentClosedReadOnly}
+                                    placeholder={discountInputMode === 'percent' ? 'Chegirma %' : 'Chegirma $'}
+                                    value={
+                                      discountInputMode === 'percent'
+                                        ? orderDiscountPercent === ''
+                                          ? ''
+                                          : orderDiscountPercent
+                                        : orderDiscountAmount === ''
+                                        ? ''
+                                        : orderDiscountAmount
+                                    }
+                                    onChange={(e) =>
+                                      discountInputMode === 'percent'
+                                        ? handleOrderDiscountPercentChange(e.target.value)
+                                        : handleOrderDiscountAmountChange(e.target.value)
+                                    }
+                                    className="w-28 px-2.5 py-1.5 rounded-lg bg-white border border-neutral-300 focus:border-rose-500 font-mono text-sm font-bold outline-none"
+                                  />
+                                </div>
+                              </div>
                             </div>
-                          ) : (
-                            <PaymentMethodsBlock
-                              title="Mahsulot uchun to'lov"
-                              selectedMethods={selectedDeliveryMethods}
-                              amountsUsd={deliveryAmountsUsd}
-                              amountsUzs={deliveryAmountsUzs}
-                              exchangeRateStr={splitExchangeRate}
-                              numExchangeRate={numExchangeRate}
-                              disabled={isAgentClosedReadOnly}
-                              onToggleMethod={handleToggleDeliveryMethod}
-                              onUsdChange={handleDeliveryMethodUsdChange}
-                              onUzsChange={handleDeliveryMethodUzsChange}
-                              onExchangeRateChange={handleExchangeRateChange}
-                              totalUsd={totalDeliveryPaidUsd}
-                              targetUsd={totalDeliveredSum}
-                              remainingUsd={remainingDeliveryDebtUsd}
-                            />
-                          )}
-                        </div>
-                      ) : (
-                        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 text-sm">
-                          <span className="font-bold text-rose-800">
-                            To&apos;liq nasiya (qarzga yoziladi):
-                          </span>
-                          <span className="font-mono font-extrabold text-rose-700 text-base">
-                            {formatMoney(totalDeliveredSum)}
-                          </span>
-                        </div>
-                      )}
-                    </>
-                  )}
+
+                            {isFullDeliveryDiscount ? (
+                              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center gap-2">
+                                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                <span>100% chegirma berildi — to&apos;lanadigan summa 0 $.</span>
+                              </div>
+                            ) : (
+                              <PaymentMethodsBlock
+                                title="Mahsulot uchun to'lov"
+                                selectedMethods={selectedDeliveryMethods}
+                                amountsUsd={deliveryAmountsUsd}
+                                amountsUzs={deliveryAmountsUzs}
+                                exchangeRateStr={splitExchangeRate}
+                                numExchangeRate={numExchangeRate}
+                                disabled={isAgentClosedReadOnly}
+                                onToggleMethod={handleToggleDeliveryMethod}
+                                onUsdChange={handleDeliveryMethodUsdChange}
+                                onUzsChange={handleDeliveryMethodUzsChange}
+                                onExchangeRateChange={handleExchangeRateChange}
+                                isMethodRateLocked={(mId) => isMethodRateLocked('delivery', mId)}
+                                rateLockedLabel={exchangeRateLockedLabel}
+                                onLockExchangeRate={(mId) => lockExchangeRateOwner('delivery', mId)}
+                                totalUsd={totalDeliveryPaidUsd}
+                                targetUsd={totalDeliveredSum}
+                                remainingUsd={remainingDeliveryDebtUsd}
+                                onRequestConfirmDelete={(opts) => setConfirmDeleteAction(opts)}
+                              />
+                            )}
+                          </div>
+                        ) : (
+                          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 text-sm">
+                            <span className="font-bold text-rose-800">
+                              To&apos;liq nasiya (qarzga yoziladi):
+                            </span>
+                            <span className="font-mono font-extrabold text-rose-700 text-base">
+                              {formatMoney(totalDeliveredSum)}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* TAB 3: NAKLADNOY */}
             {activeTab === 'nakladnoy' && (

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AuthUser } from '../types';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { storageService } from '../services/storage';
@@ -58,10 +58,34 @@ export const Navbar: React.FC<Props> = ({
 }) => {
   const isOnline = useOnlineStatus();
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() =>
     storageService.getLastSyncedTime()
   );
   const displayName = getAgentDisplayName(user.username);
+
+  useEffect(() => {
+    if (!showUserMenu) return;
+    const handleOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (userMenuRef.current && target && !userMenuRef.current.contains(target)) {
+        setShowUserMenu(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowUserMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showUserMenu]);
 
   useEffect(() => {
     const refreshSyncTime = (ev?: Event) => {
@@ -204,7 +228,7 @@ export const Navbar: React.FC<Props> = ({
           </button>
 
           {/* User profile / Logout dropdown */}
-          <div className="relative">
+          <div className="relative" ref={userMenuRef}>
             <button
               onClick={() => setShowUserMenu(!showUserMenu)}
               className="flex items-center gap-1.5 p-1 sm:px-1.5 lg:px-2.5 sm:py-1.5 rounded-xl border border-neutral-200 hover:border-rose-200 hover:bg-rose-50/50 transition-colors text-neutral-800 text-xs font-medium min-h-[38px] sm:min-h-[42px] lg:min-h-[44px] justify-center cursor-pointer shrink-0"
@@ -221,12 +245,6 @@ export const Navbar: React.FC<Props> = ({
 
             {showUserMenu && (
               <>
-                {/* Backdrop overlay */}
-                <div
-                  className="fixed inset-0 z-40 bg-black/20 backdrop-blur-2xs"
-                  onClick={() => setShowUserMenu(false)}
-                />
-
                 {/* Dropdown Menu: Fixed on mobile, absolute on desktop */}
                 <div className="fixed sm:absolute top-14 sm:top-full right-2 sm:right-0 mt-1.5 w-64 rounded-2xl bg-white shadow-2xl border border-rose-100 p-3 z-50 animate-in fade-in zoom-in-95 duration-100 space-y-2.5">
                   <button

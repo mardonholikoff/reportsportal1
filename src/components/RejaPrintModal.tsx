@@ -7,8 +7,8 @@ import {
   formatDateDMY,
   formatMoney,
   getAgentDisplayName,
-  getClientLogNetDelta,
 } from '../utils/format';
+import { getPlanBalanceSnapshot } from '../utils/planBalanceSnapshot';
 import { storageService } from '../services/storage';
 import { requestExportVariant } from '../utils/exportVariantPrompt';
 import {
@@ -283,71 +283,7 @@ function getPlanBalanceAtDisplay(
   client: Client | undefined,
   lastOps: ClientLastOperationsInfo
 ): { isClosed: boolean; debt: number; advance: number } {
-  const isClosed = Boolean(item.isClosed || item.status === 'yopildi');
-  if (!isClosed) {
-    return {
-      isClosed: false,
-      debt: lastOps.currentDebt,
-      advance: lastOps.currentAdvance,
-    };
-  }
-
-  if (item.closedClientDebt !== undefined || item.closedClientAdvance !== undefined) {
-    return {
-      isClosed: true,
-      debt: Math.round(Math.max(0, Number(item.closedClientDebt) || 0) * 100) / 100,
-      advance: Math.round(Math.max(0, Number(item.closedClientAdvance) || 0) * 100) / 100,
-    };
-  }
-
-  if (!client) {
-    return {
-      isClosed: true,
-      debt: lastOps.currentDebt,
-      advance: lastOps.currentAdvance,
-    };
-  }
-
-  const closeRaw =
-    (item as any).closedDisplayDate ||
-    item.closedAt ||
-    (item.planDate ? `${item.planDate}T23:59:59.999` : item.createdAt);
-  const closeDateKey =
-    (item as any).lastClosedDateKey ||
-    (item.closedAt ? String(item.closedAt).slice(0, 10) : '') ||
-    (item.planDate ? String(item.planDate).slice(0, 10) : '');
-  const closeMs = closeRaw ? new Date(closeRaw).getTime() : NaN;
-
-  if (!Number.isFinite(closeMs) || !Array.isArray(client.logs) || client.logs.length === 0) {
-    return {
-      isClosed: true,
-      debt: lastOps.currentDebt,
-      advance: lastOps.currentAdvance,
-    };
-  }
-
-  let laterDelta = 0;
-  for (const log of client.logs) {
-    if (!log) continue;
-    if ((log as any).planId && (log as any).planId === item.id) continue;
-    const logMs = log.timestamp ? new Date(log.timestamp).getTime() : NaN;
-    if (!Number.isFinite(logMs)) continue;
-    const logDateKey = String(log.timestamp).slice(0, 10);
-    const isStrictlyLaterDay = Boolean(closeDateKey && logDateKey && logDateKey > closeDateKey);
-    const isLaterOnDiffPlan =
-      Boolean((log as any).planId && (log as any).planId !== item.id) && logMs > closeMs;
-    if (isStrictlyLaterDay || isLaterOnDiffPlan || (!closeDateKey && logMs > closeMs)) {
-      laterDelta += getClientLogNetDelta(log);
-    }
-  }
-
-  const currentNet = Math.round(((client.currentDebt || 0) - (client.currentAdvance || 0)) * 100) / 100;
-  const netAtClose = Math.round((currentNet - laterDelta) * 100) / 100;
-  return {
-    isClosed: true,
-    debt: netAtClose > 0 ? netAtClose : 0,
-    advance: netAtClose < 0 ? Math.round(Math.abs(netAtClose) * 100) / 100 : 0,
-  };
+  return getPlanBalanceSnapshot(item, client, lastOps.currentDebt, lastOps.currentAdvance);
 }
 
 function wrapCanvasText(

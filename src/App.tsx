@@ -2194,6 +2194,7 @@ export default function App() {
         unitPrice?: number;
         warehouseId?: string;
       }>;
+      replaceReturnedProducts?: boolean;
       reportNote?: string;
     },
     closeAfterSave?: boolean,
@@ -2612,7 +2613,11 @@ export default function App() {
       return;
     }
     if (success) {
+      // 1. Darhol lokal React holatini yangilaymiz
       const freshPlans = storageService.getDailyPlans();
+      setDailyPlans([...freshPlans]);
+      setClients([...storageService.getClients()]);
+
       const updatedPlan = freshPlans.find((p) => p.id === planItemId);
       if (updatedPlan) {
         const targetDate = getPlanDateKey(updatedPlan);
@@ -2660,8 +2665,6 @@ export default function App() {
           ? `Mijoz rejasi bajarilmasdan yopildi. Sabab: ${reason}`
           : `Mijoz bo'yicha reja bajarib yopildi. Sabab: ${reason}`
       );
-      setDailyPlans([...storageService.getActive24hPlans()]);
-      setClients([...storageService.getClients()]);
     }
   };
 
@@ -2682,8 +2685,8 @@ export default function App() {
     );
     if (reopenedItems.length > 0) {
       // 1. Darhol lokal React holatini va localStorage'ni faol rejalarga yangilaymiz
-      setDailyPlans(storageService.getActive24hPlans());
-      setClients(storageService.getClients());
+      setDailyPlans([...storageService.getActive24hPlans()]);
+      setClients([...storageService.getClients()]);
 
       // 2. Firestore'ga barcha ochilgan rejalarni bitta atomic writeBatch bilan yozamiz
       await syncPlansBulkToFirestore(reopenedItems);

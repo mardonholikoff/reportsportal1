@@ -161,11 +161,12 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
   const [tempNote, setTempNote] = useState('');
   const [highlightedPlanId, setHighlightedPlanId] = useState<string | null>(null);
 
-  // Date filter state: 'today_active' (default: faqat bugungi faol rejalar) | 'all_open' (hamma ochiq rejalar) | 'all' | 'today' | 'yesterday' | 'custom'
+  // Date filter state: 'all_open' (hamma ochiq rejalar) | 'all' | 'today' (default) | 'yesterday' | 'custom'
   const [dateFilter, setDateFilter] = useState<
-    'today_active' | 'all_open' | 'all' | 'today' | 'yesterday' | 'custom'
-  >('today_active');
+    'all_open' | 'all' | 'today' | 'yesterday' | 'custom'
+  >('today');
   const [customDate, setCustomDate] = useState<string>('');
+  const [visibleCount, setVisibleCount] = useState<number>(40);
 
   // Closure type sub-filter: 'all' | 'done_closed' (Bajarib yopilgan) | 'undone_closed' (Bajarilmasdan yopilgan)
   const [closureTypeFilter, setClosureTypeFilter] = useState<'all' | 'done_closed' | 'undone_closed'>('all');
@@ -327,14 +328,12 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
     const yesterdayStr = getYesterdayDateStr();
 
     return validPlans.filter((p) => {
-      const isOpen = !p.isClosed && p.status !== 'yopildi';
       const pDate = getPlanDateKey(p);
       const pClosedDate = getClosedDateKey(p);
       const effectiveDate = pClosedDate || pDate || (p.planDate || p.createdAt || '').slice(0, 10);
       const matchesTarget = (target: string) =>
         effectiveDate === target || pDate === target || pClosedDate === target;
 
-      if (dateFilter === 'today_active') return isOpen && matchesTarget(todayStr);
       if (dateFilter === 'today') return matchesTarget(todayStr);
       if (dateFilter === 'yesterday') return matchesTarget(yesterdayStr);
       if (dateFilter === 'custom' && customDate) return matchesTarget(customDate);
@@ -408,6 +407,16 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
     [displayedPlans]
   );
 
+  useEffect(() => {
+    setVisibleCount(40);
+  }, [dateFilter, customDate, closureTypeFilter, paymentFilter]);
+
+  const visiblePlans = useMemo(
+    () => displayedPlans.slice(0, visibleCount),
+    [displayedPlans, visibleCount]
+  );
+  const remainingPlansCount = Math.max(0, displayedPlans.length - visiblePlans.length);
+
   // Toggle selection for any plan item
   const toggleSelectPlanItem = (id: string, e?: React.MouseEvent | React.ChangeEvent) => {
     if (e) e.stopPropagation();
@@ -426,12 +435,16 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
     }
   };
 
-  // Reopen single / bulk handlers
-  const handleOpenReopenSingle = (item: DailyPlanItem, e: React.MouseEvent) => {
+  // Reopen single (instant 1-tap, matching ExecutePlanModal) / bulk handlers
+  const handleQuickReopenSingle = (item: DailyPlanItem, e: React.MouseEvent) => {
     e.stopPropagation();
     if (guardOfflineMutation('Rejani qayta ochish')) return;
-    setReopenModalTargetIds([item.id]);
-    setReopenReason('');
+    if (!onReopenPlanItems) return;
+    onReopenPlanItems([item.id], 'Hisob-kitobga tuzatish kiritish uchun');
+    setSelectedPlanIds((prev) => prev.filter((id) => id !== item.id));
+    if (closureTypeFilter !== 'all') {
+      setClosureTypeFilter('all');
+    }
   };
 
   const handleOpenReopenBulk = () => {
@@ -532,23 +545,22 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
     setTempNote('');
   };
 
-  const handleOpenConfirmClose = (item: DailyPlanItem) => {
+  const handleQuickCloseSingle = (item: DailyPlanItem, e: React.MouseEvent) => {
+    e.stopPropagation();
     if (guardOfflineMutation('Rejani yopish')) return;
-    setConfirmCloseItem(item);
-    setConfirmCloseDate(
+    if (!onClosePlanItem) return;
+    const closeDate =
       getClosedDateKey(item) ||
-        (item as any).lastClosedDateKey ||
-        getPlanDateKey(item) ||
-        getTodayDateStr()
-    );
+      (item as any).lastClosedDateKey ||
+      getPlanDateKey(item) ||
+      getTodayDateStr();
     const hasActions =
       Boolean(item.actionDone) || Boolean(item.actionsHistory && item.actionsHistory.length > 0);
-    setCloseWithoutActionFlag(!hasActions);
     const defaultReason = hasActions
       ? "Hisob-kitob va amallar to'liq yakunlandi"
       : "Do'kon yopiq / Mijoz joyida yo'q";
-    setCloseReason(defaultReason);
-    setSelectedPresetReason(defaultReason);
+    onClosePlanItem(item.id, defaultReason, !hasActions, closeDate);
+    setSelectedPlanIds((prev) => prev.filter((id) => id !== item.id));
   };
 
   const handleExecuteClose = () => {
@@ -590,7 +602,10 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
 
         {/* Export & Create Plan Buttons */}
         <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto sm:flex sm:items-center sm:gap-2">
-          {(displayedPlans.length > 0 || validPlans.length > 0) && (
+          {(dateFilter === 'today' ||
+            dateFilter === 'yesterday' ||
+            (dateFilter === 'custom' && Boolean(customDate))) &&
+            (displayedPlans.length > 0 || validPlans.length > 0) && (
             <>
               <button
                 type="button"
@@ -677,7 +692,12 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
             disabled={!isOnline}
             title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Reja tuzish'}
             className={`flex items-center justify-center gap-1.5 bg-rose-700 hover:bg-rose-800 active:bg-rose-900 text-white px-3 py-1.5 rounded-xl text-[11.5px] sm:text-sm font-bold shadow-xs transition min-h-[36px] sm:min-h-[38px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
-              displayedPlans.length === 0 && validPlans.length === 0 ? 'col-span-2 sm:col-span-1' : ''
+              (displayedPlans.length === 0 && validPlans.length === 0) ||
+              dateFilter === 'all' ||
+              dateFilter === 'all_open' ||
+              (dateFilter === 'custom' && !customDate)
+                ? 'col-span-2 sm:col-span-1'
+                : ''
             }`}
           >
             <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] shrink-0" />
@@ -690,23 +710,6 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
       <div className="px-3 sm:px-4 py-2 sm:py-2.5 bg-rose-50/30 border-b border-rose-100 space-y-2 text-xs">
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2">
           <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto sm:flex sm:items-center sm:flex-wrap">
-            {/* Bugungi faol rejalar (Default) */}
-            <button
-              type="button"
-              onClick={() => {
-                setDateFilter('today_active');
-                setClosureTypeFilter('all');
-              }}
-              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer min-h-[36px] sm:min-h-[32px] leading-tight text-center ${
-                dateFilter === 'today_active'
-                  ? 'bg-rose-700 text-white border-rose-700 shadow-2xs'
-                  : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Bugungi faol rejalar</span>
-            </button>
-
             {/* Hamma ochiq rejalar (aniq sanaga oid emas, barcha yopilmagan rejalar) */}
             <button
               type="button"
@@ -729,17 +732,14 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
               type="button"
               onClick={() => setActiveFilterModal('date')}
               className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer min-h-[36px] sm:min-h-[32px] leading-tight text-center ${
-                activeFilterModal === 'date' ||
-                (dateFilter !== 'today_active' && dateFilter !== 'all_open')
+                activeFilterModal === 'date' || dateFilter !== 'all_open'
                   ? 'bg-rose-700 text-white border-rose-700 shadow-2xs'
                   : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
               }`}
             >
               <Calendar className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">
-                {dateFilter === 'today_active'
-                  ? 'Sana: Bugun (faol)'
-                  : dateFilter === 'all_open'
+                {dateFilter === 'all_open'
                   ? 'Sana: Hamma ochiq'
                   : dateFilter === 'all'
                   ? 'Sana: Barchasi'
@@ -872,14 +872,12 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                 ? "Bajarib yopilgan mijozlar mavjud emas"
                 : closureTypeFilter === 'undone_closed'
                 ? "Bajarilmasdan yopilgan mijozlar mavjud emas"
-                : dateFilter === 'today_active'
-                ? "Bugungi faol rejalar mavjud emas"
                 : dateFilter === 'all_open'
                 ? "Ochiq rejalar mavjud emas"
                 : "Rejalashtirilgan mijozlar yo'q"}
             </h3>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {dateFilter === 'today_active' && allOpenPlansCount > 0 && (
+              {dateFilter === 'today' && allOpenPlansCount > 0 && (
                 <button
                   type="button"
                   onClick={() => setDateFilter('all_open')}
@@ -939,7 +937,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-black">
-                  {displayedPlans.map((item, idx) => {
+                  {visiblePlans.map((item, idx) => {
                     const isClosed = item.isClosed || item.status === 'yopildi';
                     const isDone = item.status === 'bajarildi';
                     const isEditingThisNote = editingNoteId === item.id;
@@ -1260,7 +1258,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                   </span>
 
                                   {/* Payment / Credit type badge */}
-                                  {item.deliveryPayment && (
+                                  {item.deliveryPayment && !(isClosed && (item.deliveryPayment.paymentType === 'qarzga' || debtAmount > 0)) && (
                                     <span
                                       className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${
                                         item.deliveryPayment.paymentType === 'qarzga'
@@ -1279,42 +1277,36 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                 {(() => {
                                   const soldData = getPlanSoldProductsData(item);
                                   if (soldData.productsDelivered.length === 0) return null;
-                                  return (
-                                    <div className="space-y-1">
-                                      <div className="space-y-0.5">
-                                        {soldData.productsDelivered.map((p, pIdx) => (
-                                          <div
-                                            key={p.id || pIdx}
-                                            className="text-[11px] text-neutral-800 font-medium leading-snug whitespace-normal break-words flex items-start gap-1"
-                                          >
-                                            <Package className="w-3 h-3 text-rose-700 shrink-0 mt-0.5" />
-                                            <span className="min-w-0">
-                                              <strong className="font-mono text-rose-900">{p.quantity} {p.unit}</strong>{' '}
-                                              {p.name}
-                                            </span>
-                                          </div>
-                                        ))}
+
+                                  const totalSoldVal = soldData.productsDelivered.reduce(
+                                    (s, p) =>
+                                      s +
+                                      (p.totalPrice !== undefined
+                                        ? p.totalPrice
+                                        : (p.quantity || 0) * (p.unitPrice || 0)),
+                                    0
+                                  );
+                                  const creditVal =
+                                    soldData.deliveryPayment?.debtAmount && soldData.deliveryPayment.debtAmount > 0
+                                      ? soldData.deliveryPayment.debtAmount
+                                      : debtAmount > 0
+                                      ? debtAmount
+                                      : soldData.deliveryPayment?.paymentType === 'qarzga'
+                                      ? totalSoldVal
+                                      : 0;
+                                  if (creditVal > 0) {
+                                    return (
+                                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-800">
+                                        <span>Qarzga berilgan mahsulot qiymati:</span>
+                                        <span className="font-mono font-extrabold">
+                                          {formatMoney(creditVal)}
+                                        </span>
                                       </div>
-                                      {!isClosed && (
-                                        <button
-                                          type="button"
-                                          disabled={!isOnline}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (guardOfflineMutation('Sotilgan mahsulotlarni tahrirlash')) return;
-                                            onOpenExecuteModal(item, true);
-                                          }}
-                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-bold transition cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
-                                          title={
-                                            !isOnline
-                                              ? OFFLINE_READ_ONLY_MESSAGE
-                                              : "Sotilgan mahsulotlarga va to'lov turiga o'zgartirish kiritish yoki bekor qilish"
-                                          }
-                                        >
-                                          <Edit3 className="w-2.5 h-2.5" />
-                                          <span>Mahsulotga o'zgartirish kiritish</span>
-                                        </button>
-                                      )}
+                                    );
+                                  }
+                                  return (
+                                    <div className="text-[11px] font-bold text-emerald-800">
+                                      Berilgan mahsulot qiymati: <span className="font-mono">{formatMoney(totalSoldVal)}</span>
                                     </div>
                                   );
                                 })()}
@@ -1460,12 +1452,12 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                     <button
                                       type="button"
                                       disabled={!isOnline}
-                                      onClick={(e) => handleOpenReopenSingle(item, e)}
+                                      onClick={(e) => handleQuickReopenSingle(item, e)}
                                       className="px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold transition flex items-center gap-1 cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
                                       title={
                                         !isOnline
                                           ? OFFLINE_READ_ONLY_MESSAGE
-                                          : 'Yopilgan mijozni izoh bilan qayta ochish'
+                                          : 'Yopilgan mijozni darhol qayta ochish'
                                       }
                                     >
                                       <Unlock className="w-3 h-3" />
@@ -1491,9 +1483,9 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                 <button
                                   type="button"
                                   disabled={!isOnline}
-                                  onClick={() => handleOpenConfirmClose(item)}
+                                  onClick={(e) => handleQuickCloseSingle(item, e)}
                                   className="px-2.5 py-1 rounded-lg border border-rose-300 hover:bg-rose-50 text-rose-800 text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
-                                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Oxirgi marta yopish'}
+                                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Darhol yopish'}
                                 >
                                   <Lock className="w-3 h-3 text-rose-700" />
                                   <span>Yopish</span>
@@ -1512,7 +1504,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
 
             {/* Mobile Compact Cards View: Shows ONLY client name, plan date & note */}
             <div className="block md:hidden space-y-2">
-              {displayedPlans.map((item, idx) => {
+              {visiblePlans.map((item, idx) => {
                 const isClosed = item.isClosed || item.status === 'yopildi';
                 const isSelected = selectedPlanIds.includes(item.id);
                 const isHighlighted =
@@ -1568,7 +1560,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                             type="button"
                             disabled={!isOnline}
                             title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Yopish'}
-                            onClick={() => handleOpenConfirmClose(item)}
+                            onClick={(e) => handleQuickCloseSingle(item, e)}
                             className="px-2.5 py-1 rounded-lg border border-rose-300 text-rose-800 text-[11px] font-bold cursor-pointer hover:bg-rose-50 flex items-center gap-1 shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
                           >
                             <Lock className="w-3 h-3 text-rose-700" />
@@ -1590,7 +1582,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                             <button
                               type="button"
                               disabled={!isOnline}
-                              onClick={(e) => handleOpenReopenSingle(item, e)}
+                              onClick={(e) => handleQuickReopenSingle(item, e)}
                               className="px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold cursor-pointer flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed"
                               title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Qayta ochish'}
                             >
@@ -1624,53 +1616,7 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                       </span>
                     </div>
 
-                    {/* Sold Products on Mobile (Compact, full product names) */}
-                    {!isClosed && (() => {
-                      const soldData = getPlanSoldProductsData(item);
-                      if (soldData.productsDelivered.length === 0) return null;
-                      return (
-                        <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-50/60 border border-indigo-100 space-y-1">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-[10px] font-bold text-indigo-900 flex items-center gap-1">
-                              <Package className="w-3 h-3 text-indigo-700 shrink-0" />
-                              <span>Sotilgan ({soldData.productsDelivered.length} ta):</span>
-                            </span>
-                            {!isClosed && (
-                              <button
-                                type="button"
-                                disabled={!isOnline}
-                                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : "O'zgartirish"}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (guardOfflineMutation('Sotilgan mahsulotlarni tahrirlash')) return;
-                                  onOpenExecuteModal(item, true);
-                                }}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-700 hover:bg-rose-800 text-white text-[9.5px] font-bold cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
-                              >
-                                <Edit3 className="w-2.5 h-2.5" />
-                                <span>O&apos;zgartirish</span>
-                              </button>
-                            )}
-                          </div>
-                          <div className="space-y-0.5">
-                            {soldData.productsDelivered.map((p, pIdx) => (
-                              <div
-                                key={p.id || pIdx}
-                                className="text-[11px] leading-snug text-neutral-900 whitespace-normal break-words flex items-start justify-between gap-2 bg-white/85 px-2 py-1 rounded border border-indigo-100/80"
-                              >
-                                <span className="font-medium flex-1 min-w-0 break-words">
-                                  {p.name}
-                                </span>
-                                <span className="font-mono font-bold text-rose-900 shrink-0 whitespace-nowrap text-[10.5px]">
-                                  {p.quantity} {p.unit}
-                                  {p.totalPrice > 0 ? ` · ${formatMoney(p.totalPrice)}` : ''}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })()}
+                    {/* Plan Note end */}
 
                     {/* Returned Products on Mobile (Compact, full product names) */}
                     {item.productsReturned && item.productsReturned.length > 0 && (
@@ -1696,6 +1642,18 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                 );
               })}
             </div>
+
+            {remainingPlansCount > 0 && (
+              <div className="mt-3 flex flex-col sm:flex-row items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + 50)}
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold shadow-xs cursor-pointer transition"
+                >
+                  Ko&apos;proq ko&apos;rsatish ({visiblePlans.length} / {displayedPlans.length}) — yana {Math.min(50, remainingPlansCount)} ta
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -2147,7 +2105,6 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
               {activeFilterModal === 'date' && (
                 <>
                   {[
-                    { key: 'today_active' as const, label: 'Bugungi faol' },
                     { key: 'all_open' as const, label: `Hamma ochiq rejalar (${allOpenPlansCount})` },
                     { key: 'all' as const, label: 'Barcha sanalar' },
                     { key: 'today' as const, label: 'Bugun' },

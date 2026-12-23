@@ -2351,6 +2351,7 @@ class StorageService {
         unitPrice?: number;
         warehouseId?: string;
       }>;
+      replaceReturnedProducts?: boolean;
       reportNote?: string;
     },
     targetDate?: string,
@@ -2418,6 +2419,7 @@ class StorageService {
     const existingSold = getPlanSoldProductsData(plan);
     const oldProducts = existingSold.productsDelivered || [];
     const oldDeliveryPayment = existingSold.deliveryPayment;
+    const oldReturns = Array.isArray(plan.productsReturned) ? [...plan.productsReturned] : [];
 
     const stampedDeliveredProducts = report.productsDelivered
       ? report.productsDelivered
@@ -2488,6 +2490,31 @@ class StorageService {
     } else if (!hasFinancialOrProductOps && !wasClosed) {
       delete plan.completedAt;
     }
+    if (hasFinancialOrProductOps && !plan.yukXatiNumber) {
+      const existingNumbers = new Set<string>();
+      for (const p of plans) {
+        if (typeof p?.yukXatiNumber === 'string' && p.yukXatiNumber.trim()) {
+          existingNumbers.add(p.yukXatiNumber.trim());
+        }
+      }
+      let assigned = '';
+      for (let attempt = 0; attempt < 40; attempt++) {
+        let rawNum = 0;
+        if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+          const buf = new Uint32Array(1);
+          crypto.getRandomValues(buf);
+          rawNum = 100000 + (buf[0] % 900000);
+        } else {
+          rawNum = 100000 + Math.floor(Math.random() * 900000);
+        }
+        const cand = String(rawNum);
+        if (!existingNumbers.has(cand)) {
+          assigned = cand;
+          break;
+        }
+      }
+      plan.yukXatiNumber = assigned || String(100000 + (Date.now() % 900000));
+    }
     if (hasDateShift && effectiveDateKey) {
       plan.planDate = effectiveDateKey;
     }
@@ -2517,7 +2544,13 @@ class StorageService {
             }))
         : undefined;
 
-    if (stampedReturnedProducts && stampedReturnedProducts.length > 0) {
+    if (report.replaceReturnedProducts) {
+      if (stampedReturnedProducts && stampedReturnedProducts.length > 0) {
+        plan.productsReturned = stampedReturnedProducts;
+      } else {
+        delete plan.productsReturned;
+      }
+    } else if (stampedReturnedProducts && stampedReturnedProducts.length > 0) {
       const prevReturns = Array.isArray(plan.productsReturned) ? plan.productsReturned : [];
       plan.productsReturned = [...prevReturns, ...stampedReturnedProducts];
     }
@@ -3151,58 +3184,184 @@ class StorageService {
       }
     }
 
-    // Products returned operation (Mahsulotlarni qaytarish va omborga qo'shish)
-    if (report.productsReturned && report.productsReturned.length > 0) {
-      const validReturns = report.productsReturned.filter((r) => r.quantity > 0);
-      if (validReturns.length > 0) {
-        let totalReturnedValue = 0;
+    // Products returned operation (Mahsulotlarni qaytarish / tahrirlash / bekor qilish va ombor bilan delta sinxronlash)
+    const validNewReturns = (report.productsReturned || []).filter((r) => (r.quantity || 0) > 0);
+    if (report.replaceReturnedProducts && (oldReturns.length > 0 || validNewReturns.length > 0)) {
+      const getRetKey = (r: {
+        productId?: string;
+        warehouseId?: string;
+        name?: string;
+        unit?: string;
+      }) =>
+        `${(r.productId || '').trim()}::${(r.warehouseId || '').trim()}::${(r.name || '').trim().toLowerCase()}::${(r.unit || '').trim().toLowerCase()}`;
 
-        validReturns.forEach((retItem) => {
-          // Deduct from client's products
-          const retNameClean = (retItem.name || '').trim().toLowerCase();
-          let pIndex = updatedProducts.findIndex(
+      type RetAgg = {
+        sample: {
+          productId: string;
+          name: string;
+          unit: string;
+          quantity: number;
+          unitPrice?: number;
+          warehouseId?: string;
+        };
+        qty: number;
+        totalValue: number;
+      };
+
+      const oldMap = new Map<string, RetAgg>();
+      oldReturns.forEach((r) => {
+        const qty = Number(r.quantity) || 0;
+        if (qty <= 0) return;
+        const key = getRetKey(r);
+        const price = Number(r.unitPrice) || 0;
+        const prev = oldMap.get(key);
+        if (prev) {
+          prev.qty = Math.round((prev.qty + qty) * 1000) / 1000;
+          prev.totalValue = Math.round((prev.totalValue + qty * price) * 100) / 100;
+        } else {
+          oldMap.set(key, {
+            sample: { ...r },
+            qty,
+            totalValue: Math.round(qty * price * 100) / 100,
+          });
+        }
+      });
+
+      const newMap = new Map<string, RetAgg>();
+      validNewReturns.forEach((r) => {
+        const qty = Number(r.quantity) || 0;
+        if (qty <= 0) return;
+        const key = getRetKey(r);
+        const price = Number(r.unitPrice) || 0;
+        const prev = newMap.get(key);
+        if (prev) {
+          prev.qty = Math.round((prev.qty + qty) * 1000) / 1000;
+          prev.totalValue = Math.round((prev.totalValue + qty * price) * 100) / 100;
+        } else {
+          newMap.set(key, {
+            sample: { ...r },
+            qty,
+            totalValue: Math.round(qty * price * 100) / 100,
+          });
+        }
+      });
+
+      const allKeys = new Set<string>([...oldMap.keys(), ...newMap.keys()]);
+      let netReturnDebtDelta = 0; // positive = return reduced debt, negative = reversed return raises debt
+      const addedLogs: string[] = [];
+      const reversedLogs: string[] = [];
+
+      allKeys.forEach((key) => {
+        const oldEntry = oldMap.get(key);
+        const newEntry = newMap.get(key);
+        const oldQty = oldEntry?.qty || 0;
+        const newQty = newEntry?.qty || 0;
+        const oldVal = oldEntry?.totalValue || 0;
+        const newVal = newEntry?.totalValue || 0;
+        const sample = (newEntry?.sample || oldEntry?.sample)!;
+        const deltaQty = Math.round((newQty - oldQty) * 1000) / 1000;
+        const deltaVal = Math.round((newVal - oldVal) * 100) / 100;
+
+        const retNameClean = (sample.name || '').trim().toLowerCase();
+        const findClientProdIndex = () => {
+          let idx = updatedProducts.findIndex(
             (p) =>
-              (p.id && retItem.productId && p.id === retItem.productId) ||
-              (p.warehouseId && retItem.warehouseId && p.warehouseId === retItem.warehouseId)
+              (p.id && sample.productId && p.id === sample.productId) ||
+              (p.warehouseId && sample.warehouseId && p.warehouseId === sample.warehouseId)
           );
-          if (pIndex === -1) {
-            pIndex = updatedProducts.findIndex(
+          if (idx === -1) {
+            idx = updatedProducts.findIndex(
               (p) => (p.name || '').trim().toLowerCase() === retNameClean
             );
           }
+          return idx;
+        };
+
+        if (deltaQty > 0.0001) {
+          // Increased or newly returned product -> deduct from client, add to warehouse
+          const pIndex = findClientProdIndex();
           if (pIndex !== -1) {
             const existing = updatedProducts[pIndex];
-            const newQty = Math.max(0, existing.quantity - retItem.quantity);
-            const price = existing.unitPrice || retItem.unitPrice || 0;
-            totalReturnedValue += retItem.quantity * price;
-
-            if (newQty <= 0) {
+            const remQty = Math.max(0, Math.round((existing.quantity - deltaQty) * 1000) / 1000);
+            const price = existing.unitPrice || sample.unitPrice || 0;
+            if (remQty <= 0) {
               updatedProducts.splice(pIndex, 1);
             } else {
               updatedProducts[pIndex] = {
                 ...existing,
-                quantity: newQty,
-                totalPrice: Math.round(newQty * price),
+                quantity: remQty,
+                totalPrice: Math.round(remQty * price * 100) / 100,
               };
             }
+          }
+          this.returnProductToWarehouse({ ...sample, quantity: deltaQty }, author);
+          addedLogs.push(`${sample.name} (${deltaQty} ${sample.unit})`);
+        } else if (deltaQty < -0.0001) {
+          // Removed or reduced return -> restore back to client, deduct back from warehouse
+          const restoreQty = Math.abs(deltaQty);
+          const unitPrice =
+            Number(sample.unitPrice) ||
+            (oldQty > 0 ? Math.round((oldVal / oldQty) * 100) / 100 : 0);
+          const pIndex = findClientProdIndex();
+          if (pIndex !== -1) {
+            const existing = updatedProducts[pIndex];
+            const nextQty = Math.round(((existing.quantity || 0) + restoreQty) * 1000) / 1000;
+            const nextPrice = existing.unitPrice || unitPrice;
+            updatedProducts[pIndex] = {
+              ...existing,
+              quantity: nextQty,
+              totalPrice: Math.round(nextQty * nextPrice * 100) / 100,
+            };
           } else {
-            const price = retItem.unitPrice || 0;
-            totalReturnedValue += retItem.quantity * price;
+            updatedProducts.push({
+              id: sample.productId || `restored_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+              name: sample.name,
+              unit: sample.unit || 'dona',
+              quantity: restoreQty,
+              unitPrice,
+              totalPrice: Math.round(restoreQty * unitPrice * 100) / 100,
+              warehouseId: sample.warehouseId,
+            });
           }
 
-          // Return back into warehouse inventory
-          this.returnProductToWarehouse(retItem, author);
-        });
-
-        // Deduct from client debt if applicable
-        if (totalReturnedValue > 0) {
-          currentNetDebt = Math.round((currentNetDebt - totalReturnedValue) * 100) / 100;
+          // Deduct back from warehouse inventory
+          const whList = this.getWarehouseProducts();
+          let matchedWh = sample.warehouseId
+            ? whList.find((w) => w.id === sample.warehouseId)
+            : undefined;
+          if (!matchedWh) {
+            matchedWh = whList.find((w) =>
+              isMatchingWarehouseProduct(
+                w,
+                {
+                  id: sample.productId || '',
+                  name: sample.name || '',
+                  unit: sample.unit || 'dona',
+                  quantity: restoreQty,
+                  unitPrice,
+                  totalPrice: 0,
+                  warehouseId: sample.warehouseId,
+                },
+                whList
+              )
+            );
+          }
+          if (matchedWh) {
+            this.deductProductFromWarehouse(matchedWh.id, restoreQty, sample.unit || 'dona');
+          }
+          reversedLogs.push(`${sample.name} (${restoreQty} ${sample.unit})`);
         }
 
-        const returnedStr = validReturns
-          .map((r) => `${r.name} (${r.quantity} ${r.unit})`)
-          .join(', ');
+        if (Math.abs(deltaVal) > 0.001) {
+          netReturnDebtDelta = Math.round((netReturnDebtDelta + deltaVal) * 100) / 100;
+        }
+      });
 
+      if (Math.abs(netReturnDebtDelta) > 0.001) {
+        currentNetDebt = Math.round((currentNetDebt - netReturnDebtDelta) * 100) / 100;
+      }
+
+      if (addedLogs.length > 0) {
         clientLogs.unshift({
           id: 'log_' + Date.now() + '_ret',
           clientId: client.id,
@@ -3210,10 +3369,81 @@ class StorageService {
           timestamp: nowStr,
           type: 'product_added',
           title: 'Mahsulot omborga qaytarildi',
-          details: `${author} tomonidan qabul qilindi va omborga qo'shildi: ${returnedStr}. Qarz ${STORAGE_EN_US_MAX2_FMT.format(totalReturnedValue)} USD kamaytirildi.`,
-          amountChanged: totalReturnedValue,
+          details: `${author} tomonidan qabul qilindi va omborga qo'shildi: ${addedLogs.join(', ')}.`,
+          amountChanged: Math.max(0, netReturnDebtDelta),
         });
       }
+      if (reversedLogs.length > 0) {
+        clientLogs.unshift({
+          id: 'log_' + Date.now() + '_ret_rev',
+          clientId: client.id,
+          author,
+          timestamp: nowStr,
+          type: 'visit_action',
+          title: "Qaytarilgan mahsulot bekor qilindi (mijozga qaytarildi)",
+          details: `${author} tomonidan qaytarish olib tashlandi/kamaytirildi, ombordan ayrilib mijozga qaytarildi: ${reversedLogs.join(', ')}.`,
+          amountChanged: Math.abs(Math.min(0, netReturnDebtDelta)),
+        });
+      }
+    } else if (validNewReturns.length > 0) {
+      let totalReturnedValue = 0;
+
+      validNewReturns.forEach((retItem) => {
+        // Deduct from client's products
+        const retNameClean = (retItem.name || '').trim().toLowerCase();
+        let pIndex = updatedProducts.findIndex(
+          (p) =>
+            (p.id && retItem.productId && p.id === retItem.productId) ||
+            (p.warehouseId && retItem.warehouseId && p.warehouseId === retItem.warehouseId)
+        );
+        if (pIndex === -1) {
+          pIndex = updatedProducts.findIndex(
+            (p) => (p.name || '').trim().toLowerCase() === retNameClean
+          );
+        }
+        if (pIndex !== -1) {
+          const existing = updatedProducts[pIndex];
+          const newQty = Math.max(0, existing.quantity - retItem.quantity);
+          const price = existing.unitPrice || retItem.unitPrice || 0;
+          totalReturnedValue += retItem.quantity * price;
+
+          if (newQty <= 0) {
+            updatedProducts.splice(pIndex, 1);
+          } else {
+            updatedProducts[pIndex] = {
+              ...existing,
+              quantity: newQty,
+              totalPrice: Math.round(newQty * price),
+            };
+          }
+        } else {
+          const price = retItem.unitPrice || 0;
+          totalReturnedValue += retItem.quantity * price;
+        }
+
+        // Return back into warehouse inventory
+        this.returnProductToWarehouse(retItem, author);
+      });
+
+      // Deduct from client debt if applicable
+      if (totalReturnedValue > 0) {
+        currentNetDebt = Math.round((currentNetDebt - totalReturnedValue) * 100) / 100;
+      }
+
+      const returnedStr = validNewReturns
+        .map((r) => `${r.name} (${r.quantity} ${r.unit})`)
+        .join(', ');
+
+      clientLogs.unshift({
+        id: 'log_' + Date.now() + '_ret',
+        clientId: client.id,
+        author,
+        timestamp: nowStr,
+        type: 'product_added',
+        title: 'Mahsulot omborga qaytarildi',
+        details: `${author} tomonidan qabul qilindi va omborga qo'shildi: ${returnedStr}. Qarz ${STORAGE_EN_US_MAX2_FMT.format(totalReturnedValue)} USD kamaytirildi.`,
+        amountChanged: totalReturnedValue,
+      });
     }
 
     const newDebt = currentNetDebt >= 0 ? currentNetDebt : 0;
@@ -4523,33 +4753,36 @@ class StorageService {
 
       plans[i] = plan;
       reopenedItems.push(plan);
-
-      // Audit log & clear lastPlanCloseReason on client
-      const client = this.getClients().find((c) => c.id === plan.clientId);
-      if (client) {
-        const reopenLogMs = new Date(plan.reopenedAt || nowStr).getTime() || Date.now();
-        const clientLogs = client.logs || [];
-        clientLogs.unshift({
-          id: `log_${reopenLogMs}_reopen`,
-          clientId: client.id,
-          author,
-          timestamp: plan.reopenedAt || nowStr,
-          type: 'visit_action',
-          title: 'Reja qayta ochildi',
-          details: `${author} tomonidan mijoz rejasi (${closedDateYmd || ''}) sanasiga qayta ochildi. Izoh: ${finalReason}`,
-        });
-        this.updateClient(client.id, {
-          logs: clientLogs,
-          lastPlanClosedAt: undefined,
-          lastPlanCloseReason: undefined,
-          lastPlanClosedBy: undefined,
-          updatedAt: plan.reopenedAt || nowStr,
-        });
-      }
     }
 
     if (reopenedItems.length > 0) {
+      // Save reopened plans FIRST so subscribers immediately see the open state before client log notifications fire
       this.saveDailyPlans(plans);
+
+      for (const plan of reopenedItems) {
+        const closedDateYmd = getPlanDateKey(plan);
+        const client = this.getClients().find((c) => c.id === plan.clientId);
+        if (client) {
+          const reopenLogMs = new Date(plan.reopenedAt || nowStr).getTime() || Date.now();
+          const clientLogs = client.logs || [];
+          clientLogs.unshift({
+            id: `log_${reopenLogMs}_reopen`,
+            clientId: client.id,
+            author,
+            timestamp: plan.reopenedAt || nowStr,
+            type: 'visit_action',
+            title: 'Reja qayta ochildi',
+            details: `${author} tomonidan mijoz rejasi (${closedDateYmd || ''}) sanasiga qayta ochildi. Izoh: ${finalReason}`,
+          });
+          this.updateClient(client.id, {
+            logs: clientLogs,
+            lastPlanClosedAt: undefined,
+            lastPlanCloseReason: undefined,
+            lastPlanClosedBy: undefined,
+            updatedAt: plan.reopenedAt || nowStr,
+          });
+        }
+      }
     }
 
     return reopenedItems;

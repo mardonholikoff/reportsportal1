@@ -212,6 +212,7 @@ export interface DailyPlanItem {
   closedBy?: string;
   closedClientDebt?: number;
   closedClientAdvance?: number;
+  yukXatiNumber?: string;
   reopenedAt?: string;
   reopenedBy?: string;
   reopenReason?: string;

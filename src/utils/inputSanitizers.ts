@@ -525,6 +525,9 @@ export function sanitizeDailyPlanRecord(plan: DailyPlanItem): DailyPlanItem {
     ...(plan.closedClientAdvance !== undefined
       ? { closedClientAdvance: sanitizeNonNegativeNumber(plan.closedClientAdvance, 0, { decimals: 2 }) }
       : {}),
+    ...(typeof plan.yukXatiNumber === 'string' && plan.yukXatiNumber.trim()
+      ? { yukXatiNumber: sanitizeTextSafe(plan.yukXatiNumber.trim(), 32) }
+      : {}),
     ...(plan.financialAction
       ? {
           financialAction: {
