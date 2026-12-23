@@ -36,6 +36,14 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
         </div>
       </div>
 
+      {/* Долг до продажи directly under № */}
+      <div className="flex items-baseline gap-1.5 mb-1.5 sm:mb-2 text-[9.5px] sm:text-xs">
+        <span className="font-semibold text-[#1E6FA8] shrink-0">Долг до продажи:</span>
+        <span className="font-mono font-bold text-[#0F2942]">
+          {data.debtBeforeSale > 0 ? formatMoney(data.debtBeforeSale) : '0 USD'}
+        </span>
+      </div>
+
       {/* Buyer row */}
       <div className="flex items-baseline gap-1 sm:gap-1.5 mb-2 sm:mb-2.5 text-[9.5px] sm:text-xs">
         <span className="font-semibold text-[#1E6FA8] shrink-0">Покупатель</span>
@@ -192,21 +200,17 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
               </td>
             </tr>
 
-            {/* Optional Discount rows */}
+            {/* Optional Discount rows (numbers only, no labels) */}
             {hasDiscount && (
               <>
                 <tr className="bg-[#F4FAFF]">
-                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left text-[#0F2942]">
-                    Chegirma
-                  </td>
+                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left" />
                   <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-normal text-black tabular-nums">
                     -{formatMoney(data.totalDiscountAmount)}
                   </td>
                 </tr>
                 <tr className="bg-[#E3F2FD]">
-                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left font-semibold text-[#0F2942]">
-                    Chegirmadan keyin
-                  </td>
+                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left" />
                   <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-semibold text-black tabular-nums">
                     {formatMoney(data.totalDiscountedPrice)}
                   </td>

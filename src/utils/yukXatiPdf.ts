@@ -61,6 +61,7 @@ export interface YukXatiData {
   totalPayments: number;
   currentDebt: number;
   currentAdvance: number;
+  debtBeforeSale: number;
 }
 
 export interface GeneratedYukXatiAssets {
@@ -311,6 +312,12 @@ export function extractYukXatiData(
     };
   });
 
+  const curDebt = round2(client?.currentDebt || 0);
+  const curAdvance = round2(client?.currentAdvance || 0);
+  const netDebtAfter = round2(curDebt - curAdvance);
+  const netDebtBefore = round2(netDebtAfter - totalDiscountedPrice + totalReturnedPrice + totalPayments);
+  const debtBeforeSale = netDebtBefore > 0 ? netDebtBefore : 0;
+
   return {
     docNumber,
     clientId,
@@ -325,8 +332,9 @@ export function extractYukXatiData(
     totalReturnedPrice,
     payments,
     totalPayments,
-    currentDebt: round2(client?.currentDebt || 0),
-    currentAdvance: round2(client?.currentAdvance || 0),
+    currentDebt: curDebt,
+    currentAdvance: curAdvance,
+    debtBeforeSale,
   };
 }
 
@@ -834,7 +842,20 @@ function renderYukXatiCanvases(
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  y = lineY + (isPng ? 12 : 14);
+  y = lineY + (isPng ? 8 : 10);
+
+  // --- ROW: Долг до продажи directly under № ---
+  ctx.font = `bold ${isPng ? 11.5 : 13}px ${FONT_FAMILY}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const prevDebtLabel = 'Долг до продажи:';
+  ctx.fillStyle = BLUE_TITLE;
+  ctx.fillText(prevDebtLabel, MARGIN_X, y);
+  const prevDebtLabelW = ctx.measureText(prevDebtLabel).width;
+  ctx.fillStyle = TEXT_DARK;
+  const prevDebtVal = data.debtBeforeSale > 0 ? formatMoney(data.debtBeforeSale) : '0 USD';
+  ctx.fillText(prevDebtVal, MARGIN_X + prevDebtLabelW + 6, y);
+  y += isPng ? 20 : 22;
 
   // --- ROW: Покупатель + client name underlined ---
   ctx.font = `bold ${isPng ? 12.5 : 14.5}px ${FONT_FAMILY}`;

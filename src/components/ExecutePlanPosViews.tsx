@@ -110,6 +110,7 @@ export const PaymentMethodsBlock: React.FC<PaymentMethodsBlockProps> = ({
   const [draftUsd, setDraftUsd] = useState('');
   const [draftUzs, setDraftUzs] = useState('');
   const [draftRate, setDraftRate] = useState(exchangeRateStr);
+  const [lastEditedSide, setLastEditedSide] = useState<'uzs' | 'usd'>('uzs');
 
   const openMethodModal = (mId: FinancialMethodType) => {
     if (disabled) return;
@@ -118,6 +119,7 @@ export const PaymentMethodsBlock: React.FC<PaymentMethodsBlockProps> = ({
     setDraftUsd(typeof curUsd === 'number' && curUsd > 0 ? String(curUsd) : '');
     setDraftUzs(typeof curUzs === 'number' && curUzs > 0 ? String(curUzs) : '');
     setDraftRate(exchangeRateStr);
+    setLastEditedSide(isUsdPaymentMethod(mId) ? 'usd' : 'uzs');
     setActiveModalMethod(mId);
   };
 
@@ -344,28 +346,6 @@ export const PaymentMethodsBlock: React.FC<PaymentMethodsBlockProps> = ({
                 <div className="space-y-3">
                   <div>
                     <label className="block text-xs font-bold text-sky-900 mb-1.5">
-                      Summa (so&apos;m)
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      step="any"
-                      min="0"
-                      autoFocus
-                      placeholder="0"
-                      value={draftUzs}
-                      onChange={(e) => setDraftUzs(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          closeAndCommitMethodModal();
-                        }
-                      }}
-                      className="w-full h-12 px-3 rounded-xl bg-white border border-sky-300 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 font-mono text-lg font-extrabold text-neutral-900 outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-sky-900 mb-1.5">
                       Kurs $1 (so&apos;m)
                     </label>
                     <input
@@ -375,15 +355,97 @@ export const PaymentMethodsBlock: React.FC<PaymentMethodsBlockProps> = ({
                       min="1"
                       placeholder="12800"
                       value={draftRate}
-                      onChange={(e) => setDraftRate(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftRate(val);
+                        const r = parseFloat(val);
+                        if (!(r >= 1)) return;
+                        if (lastEditedSide === 'usd') {
+                          const u = parseFloat(draftUsd);
+                          if (u > 0) setDraftUzs(String(Math.round(u * r)));
+                        } else {
+                          const s = parseFloat(draftUzs);
+                          if (s > 0) setDraftUsd(String(Math.round((s / r) * 100) / 100));
+                        }
+                      }}
                       className="w-full h-12 px-3 rounded-xl bg-white border border-sky-300 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 font-mono text-lg font-extrabold text-neutral-900 outline-none"
                     />
                   </div>
-                  <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-xs font-bold text-emerald-800 mb-1.5">
+                        Summa ($)
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-extrabold text-emerald-700">
+                          $
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="any"
+                          min="0"
+                          placeholder="0.00"
+                          value={draftUsd}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setLastEditedSide('usd');
+                            setDraftUsd(val);
+                            const num = parseFloat(val);
+                            if (val === '' || !(num > 0)) {
+                              setDraftUzs('');
+                            } else if (effectiveDraftRate >= 1) {
+                              setDraftUzs(String(Math.round(num * effectiveDraftRate)));
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              closeAndCommitMethodModal();
+                            }
+                          }}
+                          className="w-full h-12 pl-7 pr-3 rounded-xl bg-white border border-emerald-300 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 font-mono text-base font-extrabold text-neutral-900 outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-sky-900 mb-1.5">
+                        Summa (so&apos;m)
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        min="0"
+                        autoFocus
+                        placeholder="0"
+                        value={draftUzs}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setLastEditedSide('uzs');
+                          setDraftUzs(val);
+                          const num = parseFloat(val);
+                          if (val === '' || !(num > 0)) {
+                            setDraftUsd('');
+                          } else if (effectiveDraftRate >= 1) {
+                            setDraftUsd(String(Math.round((num / effectiveDraftRate) * 100) / 100));
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            closeAndCommitMethodModal();
+                          }
+                        }}
+                        className="w-full h-12 px-3 rounded-xl bg-white border border-sky-300 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 font-mono text-base font-extrabold text-neutral-900 outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-sky-50 border border-sky-200 text-xs">
                     <span className="text-sky-900 font-medium">
                       {parseFloat(draftUzs) > 0
-                        ? `${formatNumber(parseFloat(draftUzs))} ÷ ${formatNumber(effectiveDraftRate)}`
-                        : "Dollar ekvivalenti"}
+                        ? `${formatNumber(parseFloat(draftUzs))} so'm ÷ ${formatNumber(effectiveDraftRate)}`
+                        : "Dollar yoki so'm kiriting — avtomatik o'tkaziladi"}
                     </span>
                     <span className="font-mono font-extrabold text-base text-sky-800">
                       = {formatMoney(draftConvertedUsd)}

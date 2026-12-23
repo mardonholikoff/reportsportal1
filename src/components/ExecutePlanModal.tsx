@@ -1786,8 +1786,28 @@ export const ExecutePlanModal: React.FC<Props> = ({
     return { financialData, deliveryPayData };
   };
 
+  const hasSavedPlanActions = Boolean(
+    hasExistingSoldProducts ||
+      hasExistingFinancialAction ||
+      (planItem?.productsReturned && planItem.productsReturned.length > 0) ||
+      (planItem?.actionsHistory &&
+        planItem.actionsHistory.some(
+          (h) =>
+            (h.productsDelivered && h.productsDelivered.length > 0) ||
+            (h.productsReturned && h.productsReturned.length > 0) ||
+            Boolean(h.financialAction && h.financialAction.amount > 0)
+        ))
+  );
+  const canPreviewNakladnoy = Boolean(
+    hasProducts ||
+      hasReturns ||
+      hasPayment ||
+      (planItem?.productsReturned && planItem.productsReturned.length > 0) ||
+      (planItem && !(Boolean(planItem.reopenedAt && !planItem.closedAt)) && Boolean(planItem.isClosed || planItem.status === 'yopildi') && hasSavedPlanActions)
+  );
+
   const handleOpenNakladnoy = () => {
-    if (!planItem) return;
+    if (!planItem || !canPreviewNakladnoy) return;
     const { validProducts, productsReturned } = buildFormProductsAndReturns();
     const { financialData, deliveryPayData } = buildFinancialAndDeliveryPay(validProducts);
 
@@ -2481,8 +2501,18 @@ export const ExecutePlanModal: React.FC<Props> = ({
                 <div className="space-y-2.5 pt-1">
                   <button
                     type="button"
+                    disabled={!canPreviewNakladnoy}
                     onClick={handleOpenNakladnoy}
-                    className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-sm font-extrabold flex items-center justify-center gap-2 transition cursor-pointer"
+                    title={
+                      !canPreviewNakladnoy
+                        ? "Nakladnoyni ko'rish uchun avval mahsulot yoki to'lov kiriting"
+                        : "Nakladnoy holatida ko'rish"
+                    }
+                    className={`w-full min-h-[48px] px-4 py-3 rounded-2xl border text-sm font-extrabold flex items-center justify-center gap-2 transition ${
+                      canPreviewNakladnoy
+                        ? 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200 cursor-pointer'
+                        : 'bg-neutral-100 text-neutral-400 border-neutral-200 cursor-not-allowed opacity-70'
+                    }`}
                   >
                     <FileText className="w-4 h-4" />
                     <span>Nakladnoy holatida ko&apos;rish</span>
