@@ -477,13 +477,13 @@ function renderYukXatiCanvases(
   const BLUE_SECTION_BG = '#EBF5FF';
   const BLUE_RET_ROW_BG = '#FAFDFF';
   const TEXT_DARK = '#0F2942';
-  const DISCOUNT_RED = '#B42318';
+  const DISCOUNT_RED = '#000000';
 
   // 6 columns summing exactly to CONTENT_W = 776
   const COL_WIDTHS = [40, 358, 82, 60, 112, 124]; // 40+358+82+60+112+124 = 776
   const MERGED_LABEL_W = COL_WIDTHS[0] + COL_WIDTHS[1]; // 398
   const MERGED_MID_W = COL_WIDTHS[2] + COL_WIDTHS[3] + COL_WIDTHS[4]; // 254
-  const COL_HEADERS = ['№', 'Наименование', 'Количество', 'Шт', 'Цена', 'Сумма'];
+  const COL_HEADERS = ['№', 'Наименование', 'Кол-во', 'Шт', 'Цена', 'Сумма'];
 
   const colX = (index: number): number => {
     let x = MARGIN_X;
@@ -892,19 +892,20 @@ function renderYukXatiCanvases(
     fontSize: 12,
   });
 
-  // 6. Optional discount rows
+  // 6. Optional discount rows (no label text, plain black numbers)
   if (data.totalDiscountAmount > 0) {
-    drawMergedSummaryRow('Chegirma', `-${formatMoney(data.totalDiscountAmount)}`, {
+    drawMergedSummaryRow('', `-${formatMoney(data.totalDiscountAmount)}`, {
       bg: BLUE_SUB_BG,
       amountColor: DISCOUNT_RED,
       minH: 28,
       fontSize: 11.5,
     });
     drawMergedSummaryRow(
-      'Chegirmadan keyingi summa',
+      '',
       formatMoney(data.totalDiscountedPrice),
       {
         bg: BLUE_HEADER_BG,
+        amountColor: DISCOUNT_RED,
         minH: 30,
         fontSize: 12,
       }

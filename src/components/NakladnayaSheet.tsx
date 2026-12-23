@@ -70,7 +70,7 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
                 Наименование
               </th>
               <th className="border border-[#4A9FD8] py-1.5 px-0.5 text-center font-bold leading-tight">
-                Количество
+                Кол-во
               </th>
               <th className="border border-[#4A9FD8] py-1.5 px-0.5 text-center font-bold">Шт</th>
               <th className="border border-[#4A9FD8] py-1.5 px-1 text-center font-bold">Цена</th>
@@ -221,25 +221,21 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
             {/* Optional Discount rows */}
             {hasDiscount && (
               <>
-                <tr className="bg-[#F4FAFF] font-semibold">
-                  <td colSpan={2} className="border border-[#4A9FD8] py-1 px-1.5 text-left">
-                    Chegirma
-                  </td>
+                <tr className="bg-[#F4FAFF]">
+                  <td colSpan={2} className="border border-[#4A9FD8] py-1 px-1.5 text-left" />
                   <td className="border border-[#4A9FD8] py-1 px-0.5" />
                   <td className="border border-[#4A9FD8] py-1 px-0.5" />
                   <td className="border border-[#4A9FD8] py-1 px-1" />
-                  <td className="border border-[#4A9FD8] py-1 px-1 text-right font-mono font-bold text-[#B42318] break-words">
+                  <td className="border border-[#4A9FD8] py-1 px-1 text-right font-mono font-normal text-black break-words">
                     -{formatMoney(data.totalDiscountAmount)}
                   </td>
                 </tr>
-                <tr className="bg-[#E3F2FD] font-bold">
-                  <td colSpan={2} className="border border-[#4A9FD8] py-1 px-1.5 text-left">
-                    Chegirmadan keyingi summa
-                  </td>
+                <tr className="bg-[#E3F2FD]">
+                  <td colSpan={2} className="border border-[#4A9FD8] py-1 px-1.5 text-left" />
                   <td className="border border-[#4A9FD8] py-1 px-0.5" />
                   <td className="border border-[#4A9FD8] py-1 px-0.5" />
                   <td className="border border-[#4A9FD8] py-1 px-1" />
-                  <td className="border border-[#4A9FD8] py-1 px-1 text-right font-mono font-bold break-words">
+                  <td className="border border-[#4A9FD8] py-1 px-1 text-right font-mono font-normal text-black break-words">
                     {formatMoney(data.totalDiscountedPrice)}
                   </td>
                 </tr>

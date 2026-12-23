@@ -333,18 +333,18 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
     const discountRowsHtml = hasDiscount
       ? `
         <tr class="nx-sub">
-          <td colspan="2" class="nx-label">Chegirma</td>
+          <td colspan="2" class="nx-label"></td>
           <td></td>
           <td></td>
           <td></td>
           <td class="nx-right nx-mono nx-discount">-${escapeHtml(formatMoney(d.totalDiscountAmount))}</td>
         </tr>
         <tr class="nx-total">
-          <td colspan="2" class="nx-label">Chegirmadan keyingi summa</td>
+          <td colspan="2" class="nx-label"></td>
           <td></td>
           <td></td>
           <td></td>
-          <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(d.totalDiscountedPrice))}</td>
+          <td class="nx-right nx-mono nx-discount">${escapeHtml(formatMoney(d.totalDiscountedPrice))}</td>
         </tr>`
       : '';
 
@@ -379,7 +379,7 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
             <tr>
               <th class="nx-center">№</th>
               <th class="nx-center">Наименование</th>
-              <th class="nx-center">Количество</th>
+              <th class="nx-center">Кол-во</th>
               <th class="nx-center">Шт</th>
               <th class="nx-center">Цена</th>
               <th class="nx-center">Сумма</th>
@@ -584,7 +584,7 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
               text-align: left;
               padding: 2.5px 4px;
             }
-            .nx-discount { color: #B42318; font-weight: 700; }
+            .nx-discount { color: #000000; font-weight: 400; }
             .nx-pay-detail { text-align: left; font-weight: 500; }
             .nx-debt td { background: #E3F2FD; font-weight: 800; font-size: 9.6px; padding: 3.5px 4px; }
             .nx-signatures {

@@ -4688,9 +4688,6 @@ export default function App() {
                           <h2 className="text-base sm:text-lg font-bold font-display text-neutral-900 tracking-tight">
                             Agentlar rejasi va hisobotlari
                           </h2>
-                          <span className="text-[11px] font-bold text-amber-900 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                            Sinxron
-                          </span>
                         </div>
                       </div>
                     </div>

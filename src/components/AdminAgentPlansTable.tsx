@@ -304,13 +304,54 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
     return 'Barcha sanalar';
   }, [dateFilter, customDate]);
 
-  // 4 ta tahliliy bloklar hisobi: sana va tanlangan agent bo'yicha dinamik moslashadi
-  const analytics = useMemo(() => {
-    // 1. Avval sana va tanlangan agent bo'yicha saralash
-    const dateAndAgentPlans = uniquePlans.filter((p) => {
-      if (selectedAgent !== 'all' && p.agentUsername !== selectedAgent) {
+  // 4 ta indikator uchun faqat bitta kun (standart: Bugun; Kecha yoki Maxsus sana tanlanganda o'sha kun)
+  const kpiTargetDate =
+    dateFilter === 'yesterday'
+      ? yesterdayStr
+      : dateFilter === 'custom' && customDate
+      ? customDate
+      : todayStr;
+
+  // Filtrlangan rejalarni umumiy qidiruv/agent/to'lov bo'yicha tekshirish helperi
+  const matchesNonStatusNonDateFilters = (p: DailyPlanItem, q: string): boolean => {
+    if (q) {
+      const matchesClient = p.clientName.toLowerCase().includes(q);
+      const matchesPhone = p.clientPhone.toLowerCase().includes(q);
+      const matchesAddress = (p.clientAddress || '').toLowerCase().includes(q);
+      const matchesAgent =
+        p.agentUsername.toLowerCase().includes(q) ||
+        getAgentDisplayName(p.agentUsername).toLowerCase().includes(q);
+      const matchesNote =
+        (p.planNote || '').toLowerCase().includes(q) ||
+        (p.reopenReason || '').toLowerCase().includes(q) ||
+        (p.closeReason || '').toLowerCase().includes(q);
+      if (!matchesClient && !matchesPhone && !matchesAddress && !matchesAgent && !matchesNote) {
         return false;
       }
+    }
+    if (selectedAgent !== 'all' && p.agentUsername !== selectedAgent) {
+      return false;
+    }
+    if (paymentFilter !== 'all') {
+      const planPaid = getPlanPaidAmount(p);
+      const lastOps = lastOpsByClientId.get(p.clientId) || EMPTY_CLIENT_LAST_OPERATIONS;
+      const hasAnyPayment =
+        planPaid > 0 || Boolean(lastOps.lastPaymentAmount && lastOps.lastPaymentAmount > 0);
+      if (!hasAnyPayment) return false;
+    }
+    return true;
+  };
+
+  // Jadvaldagi holat tugmalari sonlari (jadvalning dateFilter filtri bo'yicha)
+  const tabCounts = useMemo(() => {
+    const q = searchTerm.toLowerCase().trim();
+    let total = 0;
+    let open = 0;
+    let closed = 0;
+    let doneClosed = 0;
+    let undoneClosed = 0;
+    uniquePlans.forEach((p) => {
+      if (!matchesNonStatusNonDateFilters(p, q)) return;
       if (dateFilter !== 'all') {
         const targetDate =
           dateFilter === 'today'
@@ -318,8 +359,26 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
             : dateFilter === 'yesterday'
             ? yesterdayStr
             : customDate;
-        if (targetDate && !matchesPlanDate(p, targetDate)) return false;
+        if (targetDate && !matchesPlanDate(p, targetDate)) return;
       }
+      total++;
+      if (isPlanCompleted(p)) {
+        closed++;
+        if (isPlanClosedWithoutAction(p)) undoneClosed++;
+        else doneClosed++;
+      } else {
+        open++;
+      }
+    });
+    return { total, open, closed, doneClosed, undoneClosed };
+  }, [uniquePlans, selectedAgent, dateFilter, customDate, todayStr, yesterdayStr, searchTerm, paymentFilter, lastOpsByClientId]);
+
+  // 4 ta indikator hisobi: FAQAT tanlangan kun (standart: Bugun) — ochiq + yopilgan barchasi
+  const analytics = useMemo(() => {
+    const q = searchTerm.toLowerCase().trim();
+    const dateAndAgentPlans = uniquePlans.filter((p) => {
+      if (!matchesNonStatusNonDateFilters(p, q)) return false;
+      if (!matchesPlanDate(p, kpiTargetDate)) return false;
       return true;
     });
 
@@ -531,7 +590,7 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
       totalReturnedSum,
       totalReturnedPieces,
     };
-  }, [uniquePlans, selectedAgent, dateFilter, customDate, todayStr, yesterdayStr]);
+  }, [uniquePlans, selectedAgent, kpiTargetDate, searchTerm, paymentFilter, lastOpsByClientId]);
 
   // Filtered plans list
   const filteredPlans = useMemo(() => {
@@ -685,145 +744,54 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
     setSelectedRemovePreset('');
   };
 
+  const kpiDayPrefix =
+    dateFilter === 'yesterday'
+      ? 'Kechagi'
+      : dateFilter === 'custom' && customDate
+      ? customDate.split('-').reverse().join('.')
+      : 'Bugungi';
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* ========================================================= */}
-      {/* 4 TA TAHLILIY STATISTIKA KARTALARI (Admin uchun) */}
+      {/* 4 TA INDIKATOR (Filtrga mos, ochiq + yopilgan barchasi)   */}
       {/* ========================================================= */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <div className="flex items-center gap-2 text-xs flex-wrap">
-          <span className="font-bold text-neutral-800">
-            📊 Tahliliy ko'rsatkichlar:
-          </span>
-          <span className="px-2 py-0.5 rounded-md bg-neutral-100 font-semibold text-neutral-700">
-            Sana: {dateScopeLabel}
-          </span>
-          <span
-            className={`px-2 py-0.5 rounded-md font-semibold ${
-              statusFilter === 'all'
-                ? 'bg-purple-100 text-purple-800'
-                : statusFilter === 'bajarildi'
-                ? 'bg-emerald-100 text-emerald-800'
-                : 'bg-amber-100 text-amber-800'
-            }`}
-          >
-            {statusFilter === 'all'
-              ? "Holat: Yopilganlar ham qo'shilgan"
-              : statusFilter === 'bajarildi'
-              ? 'Holat: Faqat yopilganlar'
-              : 'Holat: Faqat yopilmaganlar'}
-          </span>
-        </div>
-
-        {/* Tezkor almashtirish tugmasi */}
-        <button
-          type="button"
-          onClick={() => setStatusFilter(statusFilter === 'all' ? 'jarayonda' : 'all')}
-          className="text-xs font-bold text-rose-700 hover:text-rose-800 underline flex items-center gap-1 cursor-pointer"
-        >
-          {statusFilter === 'all'
-            ? "↩ Faqat yopilmaganlarni ko'rsatish"
-            : "+ Yopilganlarni ham hisobga qo'shish"}
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {/* KARTA 1: Yopilmagan rejadagi mijozlar */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* 1-INDIKATOR: Rejadagi mijozlar soni + ochiq / yopildi */}
         <div
-          onClick={() => {
-            if (statusFilter === 'all') {
-              setStatusFilter('jarayonda');
-            } else if (statusFilter === 'jarayonda') {
-              setStatusFilter('all');
-            } else {
-              setStatusFilter('jarayonda');
-            }
-          }}
-          className="p-4 sm:p-5 rounded-3xl bg-neutral-900 text-white shadow-xs relative overflow-hidden flex flex-col justify-between min-h-[140px] cursor-pointer hover:bg-neutral-800 transition group"
-          title={
-            statusFilter === 'all'
-              ? "Yopilganlar qo'shilgan. Bosib faqat yopilmaganlarni ko'rish"
-              : "Yopilmaganlar ko'rsatilmoqda. Bosib yopilganlarni ham qo'shish"
-          }
+          onClick={() => setStatusFilter('all')}
+          className="p-4 rounded-2xl bg-neutral-900 text-white shadow-xs flex flex-col justify-between min-h-[124px] cursor-pointer hover:bg-neutral-800 transition"
+          title="Barcha rejalarni ko'rsatish"
         >
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-bold text-neutral-300 uppercase tracking-wide truncate">
-                {statusFilter === 'all'
-                  ? 'Rejadagi mijozlar (Yopilganlar bilan)'
-                  : statusFilter === 'bajarildi'
-                  ? 'Yopilgan rejadagi mijozlar'
-                  : 'Yopilmagan rejadagi mijozlar'}
-              </span>
-              <Users className="w-4 h-4 text-rose-400 shrink-0" />
-            </div>
-            <div className="text-2xl sm:text-3xl font-extrabold font-display tabular-nums">
-              {statusFilter === 'all'
-                ? `${analytics.totalClients} ta mijoz`
-                : statusFilter === 'bajarildi'
-                ? `${analytics.completedClients} ta mijoz`
-                : `${analytics.inProgressClients} ta mijoz`}
-            </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-neutral-300 uppercase tracking-wide truncate">
+              {kpiDayPrefix} rejadagi mijozlar
+            </span>
+            <Users className="w-4 h-4 text-rose-400 shrink-0" />
           </div>
-          <div className="text-[11px] text-neutral-400 flex flex-col gap-1 pt-2 border-t border-neutral-800">
-            <div className="flex items-center justify-between">
-              {statusFilter === 'all' ? (
-                <span className="text-neutral-300 font-semibold flex items-center gap-1.5">
-                  <span>● {analytics.inProgressClients} ta ochiq</span>
-                  <span className="text-neutral-600">·</span>
-                  <span className="text-emerald-400">● {analytics.completedClients} ta yopilgan</span>
-                </span>
-              ) : statusFilter === 'bajarildi' ? (
-                <span className="text-emerald-400 font-semibold">
-                  ● {analytics.completedClients} ta yopilgan reja
-                </span>
-              ) : (
-                <span className="text-amber-300 font-semibold">
-                  ● {analytics.inProgressClients} ta ochiq reja (Hozirgi vaqtda)
-                </span>
-              )}
-              <span className="text-[10px] text-neutral-400 bg-neutral-800 px-2 py-0.5 rounded-md font-mono">
-                {dateScopeLabel}
-              </span>
-            </div>
-            {(statusFilter === 'bajarildi' || statusFilter === 'all' || analytics.completedClients > 0) && (
-              <div className="flex items-center gap-2 text-[10px] font-semibold">
-                <span className="text-emerald-400">
-                  ✓ Bajarib yopilgan: {analytics.doneClosedClients} ta
-                </span>
-                <span className="text-neutral-600">|</span>
-                <span className="text-amber-400">
-                  ✕ Bajarilmasdan yopilgan: {analytics.undoneClosedClients} ta
-                </span>
-              </div>
-            )}
+          <div className="text-2xl sm:text-3xl font-extrabold font-display tabular-nums my-1">
+            {analytics.totalClients} ta
+          </div>
+          <div className="pt-2 border-t border-neutral-800 flex items-center gap-2 text-[11px] font-semibold flex-wrap">
+            <span className="text-amber-300 flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              {analytics.inProgressClients} ta ochiq
+            </span>
+            <span className="text-neutral-600">·</span>
+            <span className="text-emerald-400 flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              {analytics.completedClients} ta yopildi
+            </span>
           </div>
         </div>
 
-        {/* KARTA 2: Tushumlar va barcha turdagi to'lovlarning foizlari/summalari */}
-        <div className="p-4 sm:p-5 rounded-3xl bg-white border border-rose-100 shadow-xs flex flex-col justify-between min-h-[140px] space-y-3">
+        {/* 2-INDIKATOR: Tushumlar */}
+        <div className="p-4 rounded-2xl bg-white border border-rose-100 shadow-xs flex flex-col justify-between min-h-[124px]">
           <div>
-            <div className="flex items-center justify-between mb-1">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-xs font-bold text-neutral-700 uppercase tracking-wide">
-                  Tushumlar
-                </span>
-                <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${
-                    statusFilter === 'all'
-                      ? 'bg-purple-100 text-purple-700'
-                      : statusFilter === 'bajarildi'
-                      ? 'bg-emerald-100 text-emerald-700'
-                      : 'bg-amber-100 text-amber-700'
-                  }`}
-                >
-                  {statusFilter === 'all'
-                    ? 'Yopilganlar bilan'
-                    : statusFilter === 'bajarildi'
-                    ? 'Yopilganlar'
-                    : 'Faqat yopilmaganlar'}
-                </span>
-              </div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <span className="text-[11px] font-bold text-neutral-700 uppercase tracking-wide truncate">
+                {kpiDayPrefix} tushumlar
+              </span>
               <Receipt className="w-4 h-4 text-emerald-600 shrink-0" />
             </div>
             <div className="text-xl sm:text-2xl font-extrabold font-display font-mono text-emerald-800 tabular-nums">
@@ -831,11 +799,9 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* To'lov turlari bo'yicha summa va foizlar */}
-          <div className="space-y-1.5 pt-2 border-t border-neutral-100">
-            {/* Visual multi-color stacked bar */}
-            {analytics.totalReceipts > 0 ? (
-              <div className="h-2 w-full rounded-full bg-neutral-100 overflow-hidden flex">
+          <div className="space-y-1.5 pt-2 border-t border-neutral-100 mt-2">
+            {analytics.totalReceipts > 0 && (
+              <div className="h-1.5 w-full rounded-full bg-neutral-100 overflow-hidden flex">
                 <div
                   style={{ width: `${analytics.receiptsByType.naqd.percent}%` }}
                   className="bg-emerald-500 h-full"
@@ -857,10 +823,8 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                   title={`QR: ${formatMoney(analytics.receiptsByType.qr.amount)} (${analytics.receiptsByType.qr.percent}%)`}
                 />
               </div>
-            ) : null}
-
-            {/* List of 4 types with exact USD sums */}
-            <div className="grid grid-cols-2 gap-x-2.5 gap-y-1 text-[10px]">
+            )}
+            <div className="grid grid-cols-2 gap-x-2.5 gap-y-0.5 text-[10px]">
               <div className="flex items-center justify-between gap-1 text-neutral-700">
                 <span className="flex items-center gap-1 truncate">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
@@ -870,7 +834,6 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                   {formatMoney(analytics.receiptsByType.naqd.amount)}
                 </span>
               </div>
-
               <div className="flex items-center justify-between gap-1 text-neutral-700">
                 <span className="flex items-center gap-1 truncate">
                   <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
@@ -880,7 +843,6 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                   {formatMoney(analytics.receiptsByType.bank.amount)}
                 </span>
               </div>
-
               <div className="flex items-center justify-between gap-1 text-neutral-700">
                 <span className="flex items-center gap-1 truncate">
                   <span className="w-1.5 h-1.5 rounded-full bg-purple-500 shrink-0" />
@@ -890,7 +852,6 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                   {formatMoney(analytics.receiptsByType.karta.amount)}
                 </span>
               </div>
-
               <div className="flex items-center justify-between gap-1 text-neutral-700">
                 <span className="flex items-center gap-1 truncate">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
@@ -904,146 +865,143 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* KARTA 3: Mahsulot berilishi (summasi va qarzga / qarzsiz kesimida) */}
-        <div className="p-4 sm:p-5 rounded-3xl bg-white border border-rose-100 shadow-xs flex flex-col justify-between min-h-[140px]">
+        {/* 3-INDIKATOR: Berilgan mahsulotlar (qarzga / naqdga, donasiz) */}
+        <div className="p-4 rounded-2xl bg-white border border-rose-100 shadow-xs flex flex-col justify-between min-h-[124px]">
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-xs font-bold text-neutral-700 uppercase tracking-wide">
-                  Mahsulot berilishi
-                </span>
-                <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${
-                    statusFilter === 'all'
-                      ? 'bg-purple-100 text-purple-700'
-                      : statusFilter === 'bajarildi'
-                      ? 'bg-emerald-100 text-emerald-700'
-                      : 'bg-amber-100 text-amber-700'
-                  }`}
-                >
-                  {statusFilter === 'all'
-                    ? 'Yopilganlar bilan'
-                    : statusFilter === 'bajarildi'
-                    ? 'Yopilganlar'
-                    : 'Faqat yopilmaganlar'}
-                </span>
-              </div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <span className="text-[11px] font-bold text-neutral-700 uppercase tracking-wide truncate">
+                {kpiDayPrefix} berilgan mahsulotlar
+              </span>
               <PackageCheck className="w-4 h-4 text-rose-700 shrink-0" />
             </div>
             <div className="text-xl sm:text-2xl font-extrabold font-display font-mono text-rose-900 tabular-nums">
               {formatMoney(analytics.totalDeliveredSum)}
             </div>
           </div>
-          <div className="pt-2 border-t border-neutral-100 space-y-1 text-[10px]">
-            <div className="text-[11px] text-neutral-500 flex items-center justify-between">
-              <span>Jami topshirilgan:</span>
-              <span className="font-bold font-mono text-neutral-800">
-                {analytics.totalDeliveredPieces} dona
-              </span>
-            </div>
+          <div className="pt-2 border-t border-neutral-100 space-y-1 text-[11px] mt-2">
             <div className="flex items-center justify-between gap-2 text-rose-800 bg-rose-50/70 px-2 py-0.5 rounded-md">
-              <span className="font-semibold">Qarzga (nasiya):</span>
+              <span className="font-semibold">Qarzga:</span>
               <span className="font-mono font-bold">
-                {analytics.creditDeliveredPieces} dona • {formatMoney(analytics.creditDeliveredSum)}
+                {formatMoney(analytics.creditDeliveredSum)}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 text-emerald-800 bg-emerald-50/70 px-2 py-0.5 rounded-md">
-              <span className="font-semibold">Qarzsiz (to'langan):</span>
+              <span className="font-semibold">Naqdga:</span>
               <span className="font-mono font-bold">
-                {analytics.paidDeliveredPieces} dona • {formatMoney(analytics.paidDeliveredSum)}
+                {formatMoney(analytics.paidDeliveredSum)}
               </span>
             </div>
           </div>
         </div>
 
-        {/* KARTA 4: Mahsulot qaytishi (summasi bilan) */}
-        <div className="p-4 sm:p-5 rounded-3xl bg-white border border-rose-100 shadow-xs flex flex-col justify-between min-h-[140px]">
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-xs font-bold text-neutral-700 uppercase tracking-wide">
-                  Mahsulot qaytishi
-                </span>
-                <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${
-                    statusFilter === 'all'
-                      ? 'bg-purple-100 text-purple-700'
-                      : statusFilter === 'bajarildi'
-                      ? 'bg-emerald-100 text-emerald-700'
-                      : 'bg-amber-100 text-amber-700'
-                  }`}
-                >
-                  {statusFilter === 'all'
-                    ? 'Yopilganlar bilan'
-                    : statusFilter === 'bajarildi'
-                    ? 'Yopilganlar'
-                    : 'Faqat yopilmaganlar'}
-                </span>
-              </div>
-              <PackageMinus className="w-4 h-4 text-amber-700 shrink-0" />
-            </div>
-            <div className="text-xl sm:text-2xl font-extrabold font-display font-mono text-amber-900 tabular-nums">
-              {formatMoney(analytics.totalReturnedSum)}
-            </div>
-          </div>
-          <div className="text-[11px] text-neutral-500 pt-2 border-t border-neutral-100 flex items-center justify-between">
-            <span>Omborga qaytgan tovarlar:</span>
-            <span className="font-bold font-mono text-neutral-800">
-              {analytics.totalReturnedPieces} dona
+        {/* 4-INDIKATOR: Mahsulot qaytishi (faqat summa) */}
+        <div className="p-4 rounded-2xl bg-white border border-rose-100 shadow-xs flex flex-col justify-between min-h-[124px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-neutral-700 uppercase tracking-wide truncate">
+              Mahsulot qaytishi
             </span>
+            <PackageMinus className="w-4 h-4 text-amber-700 shrink-0" />
+          </div>
+          <div className="text-2xl sm:text-3xl font-extrabold font-display font-mono text-amber-900 tabular-nums my-auto pt-2">
+            {formatMoney(analytics.totalReturnedSum)}
           </div>
         </div>
       </div>
 
       {/* ========================================================= */}
-      {/* FILTRLAR VA QIDIRUV PANELI */}
+      {/* IXCHAM FILTRLAR VA EKSPORT PANELI                         */}
       {/* ========================================================= */}
-      <div className="p-4 rounded-2xl bg-white border border-rose-100/90 shadow-2xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        {/* Matn qidirish */}
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Mijoz, telefon, manzil yoki izoh bo'yicha qidirish..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 text-xs bg-neutral-50 focus:bg-white rounded-xl border border-neutral-200 focus:border-rose-500 outline-none transition"
-          />
+      <div className="p-3 rounded-2xl bg-white border border-rose-100/90 shadow-2xs space-y-2.5">
+        {/* 1-qator: Qidiruv + Agent + Eksport */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Mijoz, telefon, manzil yoki izoh..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-neutral-50 focus:bg-white rounded-xl border border-neutral-200 focus:border-rose-500 outline-none transition"
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+            {uniqueAgents.length > 1 && (
+              <select
+                value={selectedAgent}
+                onChange={(e) => setSelectedAgent(e.target.value)}
+                className="px-2.5 py-1.5 text-xs font-semibold bg-neutral-50 hover:bg-neutral-100 rounded-xl border border-neutral-200 outline-none cursor-pointer transition"
+              >
+                <option value="all">Barcha agentlar ({uniqueAgents.length})</option>
+                {uniqueAgents.map((ag) => (
+                  <option key={ag} value={ag}>
+                    {getAgentDisplayName(ag)}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {(filteredPlans.length > 0 || allSystemPlans.length > 0) && (
+              <>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const variant = await requestExportVariant({ actionLabel: 'Rejalar (Excel)' });
+                    if (!variant) return;
+                    await exportPlansDetailedToExcel(
+                      filteredPlans.length > 0 ? filteredPlans : allSystemPlans,
+                      resolvedClients,
+                      allSystemPlans,
+                      "Agentlar Kunlik Rejalari va Bajarilgan Amallar Jadvali (Batafsil)",
+                      `Holat: ${
+                        statusFilter === 'jarayonda'
+                          ? 'Yopilmagan (Ochiq) rejalar'
+                          : statusFilter === 'bajarildi'
+                          ? 'Yopilgan rejalar'
+                          : 'Barcha rejalar'
+                      } | Sana: ${dateScopeLabel}`,
+                      'Admin_Reja_va_Amallar_Batafsil',
+                      variant
+                    );
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                  title="Batafsil Excel (.xlsx) yuklab olish"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Excel</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsAdminPdfModalOpen(true)}
+                  className="px-2.5 py-1.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold transition shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                  title="Batafsil PDF / Print yuklab olish"
+                >
+                  <Printer className="w-3.5 h-3.5 text-rose-400" />
+                  <span>PDF</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
-        {/* Agent va holat bo'yicha filtrlar */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Agent tanlash */}
-          {uniqueAgents.length > 1 && (
-            <select
-              value={selectedAgent}
-              onChange={(e) => setSelectedAgent(e.target.value)}
-              className="px-3 py-2 text-xs font-semibold bg-neutral-50 rounded-xl border border-neutral-200 outline-none cursor-pointer"
-            >
-              <option value="all">Barcha agentlar ({uniqueAgents.length})</option>
-              {uniqueAgents.map((ag) => (
-                <option key={ag} value={ag}>
-                  Agent: {getAgentDisplayName(ag)}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {/* Holat filtri: adminc orqali kirganda birinchi bo'lib yopilmagan rejadagi mijozlar ko'rinadi */}
-          <div className="flex items-center gap-1 bg-neutral-100 p-1 rounded-xl flex-wrap">
+        {/* 2-qator: Ixcham Holat, Sana va To'lov tugmalari */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-100 text-[11px]">
+          {/* Holat */}
+          <div className="flex items-center gap-0.5 bg-neutral-100 p-0.5 rounded-xl flex-wrap">
             <button
               type="button"
               onClick={() => {
                 setStatusFilter('jarayonda');
                 setClosureTypeFilter('all');
               }}
-              className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+              className={`px-2 py-1 font-bold rounded-lg transition cursor-pointer ${
                 statusFilter === 'jarayonda'
                   ? 'bg-amber-500 text-white shadow-2xs'
                   : 'text-neutral-600 hover:text-neutral-900'
               }`}
             >
-              Yopilmagan reja (Ochiq: {analytics.inProgressClients})
+              Ochiq ({tabCounts.open})
             </button>
             <button
               type="button"
@@ -1051,13 +1009,13 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                 setStatusFilter('bajarildi');
                 setClosureTypeFilter('all');
               }}
-              className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+              className={`px-2 py-1 font-bold rounded-lg transition cursor-pointer ${
                 statusFilter === 'bajarildi' && closureTypeFilter === 'all'
                   ? 'bg-emerald-600 text-white shadow-2xs'
                   : 'text-neutral-600 hover:text-neutral-900'
               }`}
             >
-              Yopilganlar ({analytics.completedClients})
+              Yopilgan ({tabCounts.closed})
             </button>
             <button
               type="button"
@@ -1065,13 +1023,13 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                 setStatusFilter('bajarildi');
                 setClosureTypeFilter('done_closed');
               }}
-              className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+              className={`px-2 py-1 font-bold rounded-lg transition cursor-pointer ${
                 statusFilter === 'bajarildi' && closureTypeFilter === 'done_closed'
                   ? 'bg-emerald-700 text-white shadow-2xs'
-                  : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                  : 'text-emerald-700 hover:bg-emerald-50'
               }`}
             >
-              Bajarib yopilgan ({analytics.doneClosedClients})
+              Bajarib ({tabCounts.doneClosed})
             </button>
             <button
               type="button"
@@ -1079,13 +1037,13 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                 setStatusFilter('bajarildi');
                 setClosureTypeFilter('undone_closed');
               }}
-              className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+              className={`px-2 py-1 font-bold rounded-lg transition cursor-pointer ${
                 statusFilter === 'bajarildi' && closureTypeFilter === 'undone_closed'
                   ? 'bg-amber-700 text-white shadow-2xs'
-                  : 'text-amber-800 bg-amber-50 hover:bg-amber-100'
+                  : 'text-amber-800 hover:bg-amber-50'
               }`}
             >
-              Bajarilmasdan yopilgan ({analytics.undoneClosedClients})
+              Bajarilmasdan ({tabCounts.undoneClosed})
             </button>
             <button
               type="button"
@@ -1093,168 +1051,124 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                 setStatusFilter('all');
                 setClosureTypeFilter('all');
               }}
-              className={`px-2.5 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+              className={`px-2 py-1 font-bold rounded-lg transition cursor-pointer ${
                 statusFilter === 'all'
                   ? 'bg-white text-neutral-900 shadow-2xs'
                   : 'text-neutral-600 hover:text-neutral-900'
               }`}
             >
-              Barchasi (Yopilganlar bilan: {analytics.totalClients})
+              Barchasi ({tabCounts.total})
             </button>
           </div>
 
-          {/* Rejani va amallarni Excel (.xlsx) va PDF (Print) yuklash tugmalari (Admin uchun) */}
-          {(filteredPlans.length > 0 || allSystemPlans.length > 0) && (
-            <>
-              <button
-                type="button"
-                onClick={async () => {
-                  const variant = await requestExportVariant({ actionLabel: 'Rejalar (Excel)' });
-                  if (!variant) return;
-                  await exportPlansDetailedToExcel(
-                    filteredPlans.length > 0 ? filteredPlans : allSystemPlans,
-                    resolvedClients,
-                    allSystemPlans,
-                    "Agentlar Kunlik Rejalari va Bajarilgan Amallar Jadvali (Batafsil)",
-                    `Holat: ${
-                      statusFilter === 'jarayonda'
-                        ? 'Yopilmagan (Ochiq) rejalar'
-                        : statusFilter === 'bajarildi'
-                        ? 'Yopilgan rejalar'
-                        : 'Barcha (Yopilgan va Yopilmagan) rejalar'
-                    } | Sana: ${dateScopeLabel}`,
-                    'Admin_Reja_va_Amallar_Batafsil',
-                    variant
-                  );
-                }}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs flex items-center gap-1.5 cursor-pointer"
-                title="Yopilgan va yopilmagan har qanday amallarni to'liq va batafsil Excel (.xlsx) formatda yuklab olish"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Excel (.xlsx)</span>
-              </button>
+          <span className="hidden md:inline-block w-px h-5 bg-neutral-200" />
 
-              <button
-                type="button"
-                onClick={() => setIsAdminPdfModalOpen(true)}
-                className="px-3.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold transition shadow-xs flex items-center gap-1.5 cursor-pointer"
-                title="Yopilgan va yopilmagan har qanday amallarni to'liq va batafsil PDF / Print / Excel formatda yuklab olish"
-              >
-                <Printer className="w-3.5 h-3.5 text-rose-400" />
-                <span>PDF / Print</span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
+          {/* Sana */}
+          <div className="flex items-center gap-0.5 bg-neutral-100 p-0.5 rounded-xl flex-wrap">
+            <Calendar className="w-3.5 h-3.5 text-rose-600 mx-1 shrink-0" />
+            <button
+              type="button"
+              onClick={() => setDateFilter('all')}
+              className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer ${
+                dateFilter === 'all'
+                  ? 'bg-rose-700 text-white shadow-2xs'
+                  : 'text-neutral-600 hover:text-neutral-900'
+              }`}
+            >
+              Hammasi
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateFilter('today')}
+              className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer ${
+                dateFilter === 'today'
+                  ? 'bg-rose-700 text-white shadow-2xs'
+                  : 'text-neutral-600 hover:text-neutral-900'
+              }`}
+            >
+              Bugun
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateFilter('yesterday')}
+              className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer ${
+                dateFilter === 'yesterday'
+                  ? 'bg-rose-700 text-white shadow-2xs'
+                  : 'text-neutral-600 hover:text-neutral-900'
+              }`}
+            >
+              Kecha
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateFilter('custom')}
+              className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer ${
+                dateFilter === 'custom'
+                  ? 'bg-rose-700 text-white shadow-2xs'
+                  : 'text-neutral-600 hover:text-neutral-900'
+              }`}
+            >
+              Sana
+            </button>
+            {dateFilter === 'custom' && (
+              <input
+                type="date"
+                value={customDate}
+                onChange={(e) => setCustomDate(e.target.value)}
+                className="ml-0.5 px-1.5 py-0.5 rounded-lg border border-neutral-300 text-[11px] font-mono font-medium outline-none focus:border-rose-500 bg-white"
+              />
+            )}
+          </div>
 
-      {/* Sana bo'yicha va To'lov bo'yicha filtr paneli */}
-      <div className="px-4 py-2.5 rounded-2xl bg-rose-50/40 border border-rose-100 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="font-bold text-neutral-700 flex items-center gap-1">
-            <Calendar className="w-3.5 h-3.5 text-rose-600" />
-            <span>Sana bo'yicha filtr:</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setDateFilter('all')}
-            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-              dateFilter === 'all'
-                ? 'bg-rose-700 text-white shadow-2xs'
-                : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-            }`}
-          >
-            Barcha sanalar
-          </button>
-          <button
-            type="button"
-            onClick={() => setDateFilter('today')}
-            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-              dateFilter === 'today'
-                ? 'bg-rose-700 text-white shadow-2xs'
-                : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-            }`}
-          >
-            Bugun
-          </button>
-          <button
-            type="button"
-            onClick={() => setDateFilter('yesterday')}
-            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-              dateFilter === 'yesterday'
-                ? 'bg-rose-700 text-white shadow-2xs'
-                : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-            }`}
-          >
-            Kecha
-          </button>
-          <button
-            type="button"
-            onClick={() => setDateFilter('custom')}
-            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-              dateFilter === 'custom'
-                ? 'bg-rose-700 text-white shadow-2xs'
-                : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-            }`}
-          >
-            Maxsus sana
-          </button>
-          {dateFilter === 'custom' && (
-            <input
-              type="date"
-              value={customDate}
-              onChange={(e) => setCustomDate(e.target.value)}
-              className="px-2 py-1 rounded-lg border border-neutral-300 text-xs font-mono font-medium outline-none focus:border-rose-500 bg-white"
-            />
-          )}
-        </div>
+          <span className="hidden md:inline-block w-px h-5 bg-neutral-200" />
 
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="font-bold text-neutral-700">To'lov bo'yicha:</span>
-          <button
-            type="button"
-            onClick={() => setPaymentFilter('all')}
-            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-              paymentFilter === 'all'
-                ? 'bg-rose-700 text-white shadow-2xs'
-                : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
-            }`}
-          >
-            Barchasi
-          </button>
-          <button
-            type="button"
-            onClick={() => setPaymentFilter('paid_only')}
-            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-              paymentFilter === 'paid_only'
-                ? 'bg-emerald-700 text-white shadow-2xs'
-                : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
-            }`}
-          >
-            Pul berganlar
-          </button>
-          <button
-            type="button"
-            onClick={() => setPaymentFilter('last_paid')}
-            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-              paymentFilter === 'last_paid'
-                ? 'bg-indigo-700 text-white shadow-2xs'
-                : 'bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100'
-            }`}
-          >
-            Oxirgi pul bergani asosida
-          </button>
-          <button
-            type="button"
-            onClick={() => setPaymentFilter('most_paid')}
-            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-              paymentFilter === 'most_paid'
-                ? 'bg-purple-700 text-white shadow-2xs'
-                : 'bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100'
-            }`}
-          >
-            Ko'p pul bergan asosida
-          </button>
+          {/* To'lov */}
+          <div className="flex items-center gap-0.5 bg-neutral-100 p-0.5 rounded-xl flex-wrap">
+            <button
+              type="button"
+              onClick={() => setPaymentFilter('all')}
+              className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer ${
+                paymentFilter === 'all'
+                  ? 'bg-neutral-900 text-white shadow-2xs'
+                  : 'text-neutral-600 hover:text-neutral-900'
+              }`}
+            >
+              To'lov: barchasi
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaymentFilter('paid_only')}
+              className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer ${
+                paymentFilter === 'paid_only'
+                  ? 'bg-emerald-700 text-white shadow-2xs'
+                  : 'text-emerald-800 hover:bg-emerald-50'
+              }`}
+            >
+              Pul bergan
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaymentFilter('last_paid')}
+              className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer ${
+                paymentFilter === 'last_paid'
+                  ? 'bg-indigo-700 text-white shadow-2xs'
+                  : 'text-indigo-800 hover:bg-indigo-50'
+              }`}
+            >
+              Oxirgi to'lov
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaymentFilter('most_paid')}
+              className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer ${
+                paymentFilter === 'most_paid'
+                  ? 'bg-purple-700 text-white shadow-2xs'
+                  : 'text-purple-800 hover:bg-purple-50'
+              }`}
+            >
+              Eng ko'p
+            </button>
+          </div>
         </div>
       </div>
 
