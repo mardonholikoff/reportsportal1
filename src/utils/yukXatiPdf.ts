@@ -483,13 +483,54 @@ function renderYukXatiCanvases(
   const TEXT_DARK = '#0F2942';
   const DISCOUNT_RED = '#000000';
 
-  // 6 columns summing exactly to CONTENT_W
-  const COL_WIDTHS = isPng
-    ? [32, 224, 58, 44, 90, 100] // sum = 548
-    : [40, 358, 82, 60, 112, 124]; // sum = 776
+  // 6 columns dynamically fitted to content width (with modest breathing margin), summing exactly to CONTENT_W
+  const COL_HEADERS = ['№', 'Наименование', 'Кол-во', 'Шт', 'Цена', 'Сумма'];
+  const measureCtx = document.createElement('canvas').getContext('2d')!;
+  const mFont = isPng ? 10.5 : 11.5;
+  const colPad = isPng ? 12 : 16;
+  const measureColMax = (colIdx: number, values: string[], minW: number): number => {
+    measureCtx.font = `bold ${mFont}px ${FONT_FAMILY}`;
+    let maxW = measureCtx.measureText(COL_HEADERS[colIdx]).width;
+    measureCtx.font = `${mFont}px ${FONT_FAMILY}`;
+    for (const v of values) {
+      const w = measureCtx.measureText(v).width;
+      if (w > maxW) maxW = w;
+    }
+    return Math.max(minW, Math.ceil(maxW + colPad));
+  };
+  const allRowsForWidth = [
+    ...data.products.map((p, i) => ({
+      idx: String(i + 1),
+      qty: formatNumber(p.quantity),
+      price: formatMoney(p.unitPrice),
+      sum: formatMoney(p.baseTotal),
+    })),
+    ...data.returnedProducts.map((r) => ({
+      idx: String(r.index),
+      qty: formatNumber(r.quantity),
+      price: formatMoney(r.unitPrice),
+      sum: formatMoney(r.totalPrice),
+    })),
+  ];
+  const sumTexts = [
+    ...allRowsForWidth.map((r) => r.sum),
+    ...data.payments.map((pay) => formatMoney(pay.amount)),
+    formatMoney(data.totalBasePrice),
+    formatMoney(data.totalReturnedPrice),
+    formatMoney(data.totalPayments),
+    formatMoney(data.totalDiscountedPrice),
+    `-${formatMoney(data.totalDiscountAmount)}`,
+    data.currentDebt > 0 ? formatMoney(data.currentDebt) : '0 USD',
+  ];
+  const w0 = measureColMax(0, allRowsForWidth.map((r) => r.idx), isPng ? 26 : 32);
+  const w2 = measureColMax(2, allRowsForWidth.map((r) => r.qty), isPng ? 44 : 52);
+  const w3 = measureColMax(3, allRowsForWidth.map((r) => r.qty), isPng ? 32 : 40);
+  const w4 = measureColMax(4, allRowsForWidth.map((r) => r.price), isPng ? 56 : 68);
+  const w5 = measureColMax(5, sumTexts, isPng ? 66 : 80);
+  const w1 = Math.max(isPng ? 160 : 240, CONTENT_W - (w0 + w2 + w3 + w4 + w5));
+  const COL_WIDTHS = [w0, w1, w2, w3, w4, w5];
   const MERGED_LABEL_W = COL_WIDTHS[0] + COL_WIDTHS[1];
   const MERGED_MID_W = COL_WIDTHS[2] + COL_WIDTHS[3] + COL_WIDTHS[4];
-  const COL_HEADERS = ['№', 'Наименование', 'Кол-во', 'Шт', 'Цена', 'Сумма'];
 
   const colX = (index: number): number => {
     let x = MARGIN_X;
@@ -746,9 +787,9 @@ function renderYukXatiCanvases(
 
     ctx.fillStyle = BLUE_TITLE;
     ctx.font = `bold 11.5px ${FONT_FAMILY}`;
-    ctx.textAlign = 'left';
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(title, MARGIN_X + 8, y + rowH / 2);
+    ctx.fillText(title, PAGE_W / 2, y + rowH / 2);
     y += rowH;
   };
 
@@ -839,10 +880,10 @@ function renderYukXatiCanvases(
     );
   });
 
-  // 2. Mahsulot qaytdi ABOVE Итого
+  // 2. Mahsulot qaytarish ABOVE Итого (centered header)
   const hasReturns = data.returnedProducts.length > 0;
   if (hasReturns) {
-    drawFullSpanRow('Mahsulot qaytdi', BLUE_SECTION_BG);
+    drawFullSpanRow('Mahsulot qaytarish', BLUE_SECTION_BG);
     data.returnedProducts.forEach((r) => {
       drawGridRow(
         [
@@ -863,9 +904,10 @@ function renderYukXatiCanvases(
     });
   }
 
-  // 3. To'lov ABOVE Итого
+  // 3. To'lov ABOVE Итого (centered header)
   const hasPayments = data.payments.length > 0;
   if (hasPayments) {
+    drawFullSpanRow("To'lov", BLUE_SECTION_BG);
     data.payments.forEach((pay) => {
       const midText =
         pay.amountUzs && pay.amountUzs > 0
@@ -883,16 +925,6 @@ function renderYukXatiCanvases(
       minH: 28,
       fontSize: 11.5,
     });
-  }
-
-  // 4. Compact blank filler rows up to default 18 total rows
-  const usedRows =
-    data.products.length +
-    (hasReturns ? data.returnedProducts.length + 2 : 0) +
-    (hasPayments ? data.payments.length + 1 : 0);
-  const fillerCount = Math.max(0, 18 - usedRows);
-  for (let i = 0; i < fillerCount; i++) {
-    drawGridRow([String(usedRows + i + 1), '', '', '', '', ''], { minH: 26 });
   }
 
   // 5. Merged row: Итого

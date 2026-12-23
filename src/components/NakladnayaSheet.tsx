@@ -7,21 +7,13 @@ interface NakladnayaSheetProps {
   variant: YukXatiVariant;
 }
 
-const DEFAULT_ROW_COUNT = 18;
-
 export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant }) => {
   const hasDiscount = data.totalDiscountAmount > 0;
   const hasReturns = data.returnedProducts.length > 0;
   const hasPayments = data.payments.length > 0;
 
-  const usedRows =
-    data.products.length +
-    (hasReturns ? data.returnedProducts.length + 2 : 0) +
-    (hasPayments ? data.payments.length + 1 : 0);
-  const fillerCount = Math.max(0, DEFAULT_ROW_COUNT - usedRows);
-
   return (
-    <div className="mx-auto w-full max-w-[590px] bg-white text-[#0F2942] border border-[#4A9FD8] rounded-sm px-1.5 py-2.5 sm:px-5 sm:py-5 shadow-sm">
+    <div className="mx-auto w-full max-w-[640px] bg-white text-[#0F2942] border border-[#4A9FD8] rounded-sm px-2 py-2.5 sm:px-5 sm:py-5 shadow-sm">
       {/* Top centered title */}
       <div className="text-center mb-1.5 sm:mb-2.5">
         <h1 className="text-base sm:text-xl font-bold tracking-wide text-[#1E6FA8]">
@@ -52,168 +44,150 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
         </span>
       </div>
 
-      {/* Compact 6-column bordered light-blue table */}
-      <div className="w-full">
-        <table className="w-full table-fixed border-collapse border-[1.5px] border-[#4A9FD8] text-[8.5px] sm:text-[11px] leading-tight text-[#0F2942]">
-          <colgroup>
-            <col className="w-[6%]" />
-            <col className="w-[38.5%]" />
-            <col className="w-[11.5%]" />
-            <col className="w-[9%]" />
-            <col className="w-[16.5%]" />
-            <col className="w-[18.5%]" />
-          </colgroup>
+      {/* Compact content-fitted 6-column bordered light-blue table */}
+      <div className="w-full overflow-x-auto">
+        <table className="w-full table-auto border-collapse border-[1.5px] border-[#4A9FD8] text-[9px] sm:text-[11px] leading-tight text-[#0F2942]">
           <thead>
             <tr className="bg-[#E3F2FD] text-[#0F2942]">
-              <th className="border border-[#4A9FD8] py-1 sm:py-1.5 px-0.5 text-center font-bold">№</th>
-              <th className="border border-[#4A9FD8] py-1 sm:py-1.5 px-0.5 sm:px-1.5 text-center font-bold break-words">
+              <th className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 sm:py-1.5 px-1.5 sm:px-2 text-center font-bold">
+                №
+              </th>
+              <th className="border border-[#4A9FD8] py-1 sm:py-1.5 px-1.5 sm:px-2.5 text-center font-bold break-words">
                 Наименование
               </th>
-              <th className="border border-[#4A9FD8] py-1 sm:py-1.5 px-0.5 text-center font-bold leading-tight whitespace-nowrap">
+              <th className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 sm:py-1.5 px-1.5 sm:px-2 text-center font-bold">
                 Кол-во
               </th>
-              <th className="border border-[#4A9FD8] py-1 sm:py-1.5 px-0.5 text-center font-bold">Шт</th>
-              <th className="border border-[#4A9FD8] py-1 sm:py-1.5 px-0.5 sm:px-1 text-center font-bold">Цена</th>
-              <th className="border border-[#4A9FD8] py-1 sm:py-1.5 px-0.5 sm:px-1 text-center font-bold">Сумма</th>
+              <th className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 sm:py-1.5 px-1.5 sm:px-2 text-center font-bold">
+                Шт
+              </th>
+              <th className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 sm:py-1.5 px-1.5 sm:px-2.5 text-center font-bold">
+                Цена
+              </th>
+              <th className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 sm:py-1.5 px-1.5 sm:px-2.5 text-center font-bold">
+                Сумма
+              </th>
             </tr>
           </thead>
           <tbody>
             {/* Sold product rows */}
             {data.products.map((p, idx) => (
-              <tr key={`prod-${idx}`} className="h-[19px] sm:h-[22px]">
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5 text-center font-mono font-medium text-[#1E6FA8]">
+              <tr key={`prod-${idx}`}>
+                <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2 text-center font-mono font-medium text-[#1E6FA8]">
                   {idx + 1}
                 </td>
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5 sm:px-1.5 text-left font-medium leading-snug break-words">
+                <td className="border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-left font-medium leading-snug break-words">
                   {variant === 'standard' ? p.standardName : p.name}
                 </td>
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5 text-center font-mono tabular-nums break-words">
+                <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2 text-center font-mono tabular-nums">
                   {formatNumber(p.quantity)}
                 </td>
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5 text-center font-mono tabular-nums break-words">
+                <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2 text-center font-mono tabular-nums">
                   {formatNumber(p.quantity)}
                 </td>
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5 sm:px-1 text-right font-mono tabular-nums break-words">
+                <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono tabular-nums">
                   {formatMoney(p.unitPrice)}
                 </td>
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5 sm:px-1 text-right font-mono font-semibold tabular-nums break-words">
+                <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-semibold tabular-nums">
                   {formatMoney(p.baseTotal)}
                 </td>
               </tr>
             ))}
 
-            {/* Returned Products ABOVE Итого */}
+            {/* Returned Products Section (centered header) */}
             {hasReturns && (
               <>
                 <tr className="bg-[#EBF5FF]">
                   <td
                     colSpan={6}
-                    className="border border-[#4A9FD8] py-0.5 sm:py-1 px-1 sm:px-1.5 text-left font-bold text-[#1E6FA8]"
+                    className="border border-[#4A9FD8] py-1 px-2 text-center font-extrabold text-[#1E6FA8] tracking-wide"
                   >
-                    Mahsulot qaytdi
+                    Mahsulot qaytarish
                   </td>
                 </tr>
                 {data.returnedProducts.map((r) => (
-                  <tr key={`ret-${r.index}`} className="h-[19px] sm:h-[22px] bg-[#FAFDFF]">
-                    <td className="border border-[#4A9FD8] py-0.5 px-0.5 text-center font-mono text-[#1E6FA8]">
+                  <tr key={`ret-${r.index}`} className="bg-[#FAFDFF]">
+                    <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2 text-center font-mono text-[#1E6FA8]">
                       {r.index}
                     </td>
-                    <td className="border border-[#4A9FD8] py-0.5 px-0.5 sm:px-1.5 text-left font-medium leading-snug break-words">
+                    <td className="border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-left font-medium leading-snug break-words">
                       {variant === 'standard' ? r.standardName : r.name}
                     </td>
-                    <td className="border border-[#4A9FD8] py-0.5 px-0.5 text-center font-mono tabular-nums break-words">
+                    <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2 text-center font-mono tabular-nums">
                       {formatNumber(r.quantity)}
                     </td>
-                    <td className="border border-[#4A9FD8] py-0.5 px-0.5 text-center font-mono tabular-nums break-words">
+                    <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2 text-center font-mono tabular-nums">
                       {formatNumber(r.quantity)}
                     </td>
-                    <td className="border border-[#4A9FD8] py-0.5 px-0.5 sm:px-1 text-right font-mono tabular-nums break-words">
+                    <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono tabular-nums">
                       {formatMoney(r.unitPrice)}
                     </td>
-                    <td className="border border-[#4A9FD8] py-0.5 px-0.5 sm:px-1 text-right font-mono font-semibold tabular-nums break-words">
+                    <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-semibold tabular-nums">
                       {formatMoney(r.totalPrice)}
                     </td>
                   </tr>
                 ))}
                 <tr className="bg-[#F4FAFF] font-bold">
-                  <td colSpan={2} className="border border-[#4A9FD8] py-0.5 sm:py-1 px-1 sm:px-1.5 text-left">
+                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left">
                     Jami qaytgan
                   </td>
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5 sm:px-1" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5 sm:px-1 text-right font-mono font-bold tabular-nums break-words">
+                  <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-bold tabular-nums">
                     {formatMoney(data.totalReturnedPrice)}
                   </td>
                 </tr>
               </>
             )}
 
-            {/* Payments ABOVE Итого */}
+            {/* Payments Section (centered header) */}
             {hasPayments && (
               <>
+                <tr className="bg-[#EBF5FF]">
+                  <td
+                    colSpan={6}
+                    className="border border-[#4A9FD8] py-1 px-2 text-center font-extrabold text-[#1E6FA8] tracking-wide"
+                  >
+                    To&apos;lov
+                  </td>
+                </tr>
                 {data.payments.map((pay) => (
-                  <tr key={`pay-${pay.index}`} className="h-[19px] sm:h-[22px] bg-white">
-                    <td
-                      colSpan={2}
-                      className="border border-[#4A9FD8] py-0.5 px-1 sm:px-1.5 text-left font-semibold text-[#0F2942]"
-                    >
-                      To&apos;lov
+                  <tr key={`pay-${pay.index}`} className="bg-white">
+                    <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2 text-center font-mono text-[#1E6FA8]">
+                      {pay.index}
                     </td>
                     <td
-                      colSpan={3}
-                      className="border border-[#4A9FD8] py-0.5 px-0.5 sm:px-1.5 text-left font-medium text-[#0F2942] break-words"
+                      colSpan={4}
+                      className="border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-left font-medium text-[#0F2942] break-words"
                     >
                       {pay.typeLabel}
                       {pay.amountUzs && pay.amountUzs > 0
                         ? ` (${formatNumber(pay.amountUzs)} so'm)`
                         : ''}
                     </td>
-                    <td className="border border-[#4A9FD8] py-0.5 px-0.5 sm:px-1 text-right font-mono font-semibold tabular-nums break-words">
+                    <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-semibold tabular-nums">
                       {formatMoney(pay.amount)}
                     </td>
                   </tr>
                 ))}
                 <tr className="bg-[#F4FAFF] font-bold">
-                  <td colSpan={2} className="border border-[#4A9FD8] py-0.5 sm:py-1 px-1 sm:px-1.5 text-left">
+                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left">
                     Jami to&apos;lov
                   </td>
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5 sm:px-1" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5 sm:px-1 text-right font-mono font-bold tabular-nums break-words">
+                  <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-bold tabular-nums">
                     {formatMoney(data.totalPayments)}
                   </td>
                 </tr>
               </>
             )}
 
-            {/* Compact blank filler rows to complete the 18-row invoice pad */}
-            {Array.from({ length: fillerCount }, (_, idx) => (
-              <tr key={`blank-${idx}`} className="h-[18px] sm:h-[21px]">
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5 text-center font-mono text-[#1E6FA8]">
-                  {usedRows + idx + 1}
-                </td>
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5 sm:px-1.5" />
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5" />
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5" />
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5 sm:px-1" />
-                <td className="border border-[#4A9FD8] py-0.5 px-0.5 sm:px-1" />
-              </tr>
-            ))}
-
-            {/* Merged row: Итого (№ + Наименование merged via colSpan=2) */}
+            {/* Merged row: Итого */}
             <tr className="bg-[#E3F2FD] font-bold">
               <td
-                colSpan={2}
-                className="border border-[#4A9FD8] py-0.5 sm:py-1 px-1 sm:px-1.5 text-left font-bold text-[#0F2942]"
+                colSpan={5}
+                className="border border-[#4A9FD8] py-1 px-2 text-left font-bold text-[#0F2942]"
               >
                 Итого
               </td>
-              <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5" />
-              <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5" />
-              <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5 sm:px-1" />
-              <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5 sm:px-1 text-right font-mono font-bold tabular-nums break-words">
+              <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-bold tabular-nums">
                 {formatMoney(data.totalBasePrice)}
               </td>
             </tr>
@@ -222,20 +196,18 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
             {hasDiscount && (
               <>
                 <tr className="bg-[#F4FAFF]">
-                  <td colSpan={2} className="border border-[#4A9FD8] py-0.5 sm:py-1 px-1 sm:px-1.5 text-left" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5 sm:px-1" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5 sm:px-1 text-right font-mono font-normal text-black tabular-nums break-words">
+                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left text-[#0F2942]">
+                    Chegirma
+                  </td>
+                  <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-normal text-black tabular-nums">
                     -{formatMoney(data.totalDiscountAmount)}
                   </td>
                 </tr>
                 <tr className="bg-[#E3F2FD]">
-                  <td colSpan={2} className="border border-[#4A9FD8] py-0.5 sm:py-1 px-1 sm:px-1.5 text-left" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5 sm:px-1" />
-                  <td className="border border-[#4A9FD8] py-0.5 sm:py-1 px-0.5 sm:px-1 text-right font-mono font-normal text-black tabular-nums break-words">
+                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left font-semibold text-[#0F2942]">
+                    Chegirmadan keyin
+                  </td>
+                  <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-semibold text-black tabular-nums">
                     {formatMoney(data.totalDiscountedPrice)}
                   </td>
                 </tr>
@@ -243,14 +215,11 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
             )}
 
             {/* Final row: Hozirgi qoldiq */}
-            <tr className="bg-[#E3F2FD] font-extrabold text-[9px] sm:text-[11.5px]">
-              <td colSpan={2} className="border border-[#4A9FD8] py-1 sm:py-1.5 px-1 sm:px-1.5 text-left text-[#0F2942]">
+            <tr className="bg-[#E3F2FD] font-extrabold text-[9.5px] sm:text-[11.5px]">
+              <td colSpan={5} className="border border-[#4A9FD8] py-1.5 px-2 text-left text-[#0F2942]">
                 Hozirgi qoldiq
               </td>
-              <td className="border border-[#4A9FD8] py-1 sm:py-1.5 px-0.5" />
-              <td className="border border-[#4A9FD8] py-1 sm:py-1.5 px-0.5" />
-              <td className="border border-[#4A9FD8] py-1 sm:py-1.5 px-0.5 sm:px-1" />
-              <td className="border border-[#4A9FD8] py-1 sm:py-1.5 px-0.5 sm:px-1 text-right font-mono font-extrabold text-[#0F2942] tabular-nums break-words">
+              <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1.5 px-1.5 sm:px-2.5 text-right font-mono font-extrabold text-[#0F2942] tabular-nums">
                 {data.currentDebt > 0 ? formatMoney(data.currentDebt) : '0 USD'}
               </td>
             </tr>
