@@ -2905,13 +2905,105 @@ export const ExecutePlanModal: React.FC<Props> = ({
 
                   <div className="space-y-1.5 text-xs">
                     {hasProducts && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-neutral-600">
-                          Berilayotgan mahsulotlar ({validProductsList.length})
-                        </span>
-                        <span className="font-mono font-bold text-neutral-900">
-                          {formatMoney(totalDeliveredSum)}
-                        </span>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-neutral-600">
+                            Berilayotgan mahsulotlar ({validProductsList.length})
+                          </span>
+                          <div className="flex items-baseline gap-1.5">
+                            {typeof orderDiscountAmount === 'number' && orderDiscountAmount > 0 && (
+                              <span className="font-mono text-[11px] text-neutral-400 line-through">
+                                {formatMoney(rowDiscountedDeliveredSum)}
+                              </span>
+                            )}
+                            <span className="font-mono font-bold text-neutral-900">
+                              {formatMoney(totalDeliveredSum)}
+                            </span>
+                          </div>
+                        </div>
+
+                        {rowDiscountedDeliveredSum > 0 && !isAgentClosedReadOnly && (
+                          <div className="p-2.5 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11px] font-bold text-neutral-600">
+                              Chegirma <span className="font-medium text-neutral-400">(ixtiyoriy)</span>
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <div className="inline-flex rounded-lg border border-neutral-200 bg-white overflow-hidden">
+                                <button
+                                  type="button"
+                                  onClick={() => setDiscountInputMode('percent')}
+                                  className={`px-2 py-1.5 text-xs font-bold cursor-pointer flex items-center gap-0.5 ${
+                                    discountInputMode === 'percent'
+                                      ? 'bg-neutral-900 text-white'
+                                      : 'text-neutral-600'
+                                  }`}
+                                  title="Foizda chegirma"
+                                >
+                                  <Percent className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDiscountInputMode('amount')}
+                                  className={`px-2 py-1.5 text-xs font-bold cursor-pointer flex items-center gap-0.5 ${
+                                    discountInputMode === 'amount'
+                                      ? 'bg-neutral-900 text-white'
+                                      : 'text-neutral-600'
+                                  }`}
+                                  title="Summada chegirma ($)"
+                                >
+                                  <DollarSign className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                step="any"
+                                min="0"
+                                placeholder={discountInputMode === 'percent' ? '%' : '$'}
+                                value={
+                                  discountInputMode === 'percent'
+                                    ? orderDiscountPercent === ''
+                                      ? ''
+                                      : orderDiscountPercent
+                                    : orderDiscountAmount === ''
+                                    ? ''
+                                    : orderDiscountAmount
+                                }
+                                onChange={(e) =>
+                                  discountInputMode === 'percent'
+                                    ? handleOrderDiscountPercentChange(e.target.value)
+                                    : handleOrderDiscountAmountChange(e.target.value)
+                                }
+                                className="w-24 px-2.5 py-1.5 rounded-lg bg-white border border-neutral-300 focus:border-rose-500 font-mono text-xs font-bold outline-none"
+                              />
+                              {typeof orderDiscountAmount === 'number' && orderDiscountAmount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOrderDiscountPercentChange('')}
+                                  className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                  title="Chegirmani olib tashlash"
+                                  aria-label="Chegirmani olib tashlash"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {typeof orderDiscountAmount === 'number' && orderDiscountAmount > 0 && (
+                          <div className="flex items-center justify-between">
+                            <span className="text-neutral-600">
+                              Chegirma
+                              {typeof orderDiscountPercent === 'number' && orderDiscountPercent > 0
+                                ? ` (${orderDiscountPercent}%)`
+                                : ''}
+                            </span>
+                            <span className="font-mono font-bold text-neutral-900">
+                              -{formatMoney(orderDiscountAmount)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     )}
                     {hasProducts && totalDeliveryPaidUsd > 0 && (
