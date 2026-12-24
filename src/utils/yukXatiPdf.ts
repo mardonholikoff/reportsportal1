@@ -7,6 +7,10 @@ import {
   WarehouseProduct,
 } from '../types';
 import { formatDateDMY, formatMoney, formatNumber } from './format';
+
+export function formatYukXatiMoney(amount: number | undefined | null): string {
+  return formatMoney(amount).replace(/\s*USD$/i, '$');
+}
 import {
   resolveProductStandardDisplayName,
   resolveProductSecondaryDisplayName,
@@ -399,8 +403,8 @@ function sanitizeFilename(name: string): string {
 
 export function getYukXatiDebtText(data: YukXatiData): string {
   return data.currentDebt > 0
-    ? `Qoldiq: ${formatMoney(data.currentDebt)}`
-    : 'Qoldiq: 0 USD';
+    ? `Qoldiq: ${formatYukXatiMoney(data.currentDebt)}`
+    : 'Qoldiq: 0$';
 }
 
 export function buildYukXatiSummaryText(
@@ -420,17 +424,17 @@ export function buildYukXatiSummaryText(
     data.products.forEach((p) => {
       const displayName = variant === 'standard' ? p.standardName : p.name;
       lines.push(
-        `${p.index}. ${displayName} | Dona: ${p.qtyDisplay} | Dona narxi: ${formatMoney(
+        `${p.index}. ${displayName} | Dona: ${p.qtyDisplay} | Dona narxi: ${formatYukXatiMoney(
           p.unitPrice
-        )} | Umumiy narx: ${formatMoney(p.baseTotal)}`
+        )} | Umumiy narx: ${formatYukXatiMoney(p.baseTotal)}`
       );
     });
     if (hasDiscount) {
-      lines.push(`JAMI: ${formatMoney(data.totalBasePrice)}`);
-      lines.push(`Chegirma: -${formatMoney(data.totalDiscountAmount)}`);
-      lines.push(`YAKUNIY SUMMA: ${formatMoney(data.totalDiscountedPrice)}`);
+      lines.push(`JAMI: ${formatYukXatiMoney(data.totalBasePrice)}`);
+      lines.push(`Chegirma: -${formatYukXatiMoney(data.totalDiscountAmount)}`);
+      lines.push(`YAKUNIY SUMMA: ${formatYukXatiMoney(data.totalDiscountedPrice)}`);
     } else {
-      lines.push(`JAMI: ${formatMoney(data.totalBasePrice)}`);
+      lines.push(`JAMI: ${formatYukXatiMoney(data.totalBasePrice)}`);
     }
   } else {
     lines.push('Ushbu kunda mahsulot berilmagan');
@@ -442,12 +446,12 @@ export function buildYukXatiSummaryText(
     data.returnedProducts.forEach((r) => {
       const displayName = variant === 'standard' ? r.standardName : r.name;
       lines.push(
-        `${r.index}. ${displayName} | Soni: ${r.qtyDisplay} | Har biri narxi: ${formatMoney(
+        `${r.index}. ${displayName} | Soni: ${r.qtyDisplay} | Har biri narxi: ${formatYukXatiMoney(
           r.unitPrice
-        )} | Umumiy narxi: ${formatMoney(r.totalPrice)}`
+        )} | Umumiy narxi: ${formatYukXatiMoney(r.totalPrice)}`
       );
     });
-    lines.push(`JAMI QAYTGAN: ${formatMoney(data.totalReturnedPrice)}`);
+    lines.push(`JAMI QAYTGAN: ${formatYukXatiMoney(data.totalReturnedPrice)}`);
   }
 
   lines.push('', `${hasReturns ? '3' : '2'}. To'lovlar`);
@@ -455,13 +459,13 @@ export function buildYukXatiSummaryText(
     data.payments.forEach((pay) => {
       const payStr =
         pay.amountUzs && pay.amountUzs > 0
-          ? `${formatMoney(pay.amount)} (${formatNumber(pay.amountUzs)} so'm)`
-          : formatMoney(pay.amount);
+          ? `${formatYukXatiMoney(pay.amount)} (${formatNumber(pay.amountUzs)} so'm)`
+          : formatYukXatiMoney(pay.amount);
       lines.push(`${pay.index}. ${pay.typeLabel} | To'lov summasi: ${payStr}`);
     });
-    lines.push(`JAMI TO'LOV: ${formatMoney(data.totalPayments)}`);
+    lines.push(`JAMI TO'LOV: ${formatYukXatiMoney(data.totalPayments)}`);
   } else {
-    lines.push("Ushbu kunda to'lov qilinmagan — 0 USD");
+    lines.push("Ushbu kunda to'lov qilinmagan — 0$");
   }
 
   lines.push('', debtLabelText);
@@ -542,8 +546,8 @@ function renderYukXatiCanvases(
   const TEXT_DARK = '#0F2942';
   const DISCOUNT_RED = '#000000';
 
-  // 6 columns dynamically fitted to content width (with modest breathing margin), summing exactly to CONTENT_W
-  const COL_HEADERS = ['№', 'Наименование', 'Кол-во', 'Шт', 'Цена', 'Сумма'];
+  // 5 columns dynamically fitted to content width (with modest breathing margin), summing exactly to CONTENT_W
+  const COL_HEADERS = ['№', 'Наименование', 'Шт', 'Цена', 'Сумма'];
   const measureCtx = document.createElement('canvas').getContext('2d')!;
   const mFont = isPng ? 10.5 : 11.5;
   const colPad = isPng ? 12 : 16;
@@ -561,35 +565,34 @@ function renderYukXatiCanvases(
     ...data.products.map((p, i) => ({
       idx: String(i + 1),
       qty: formatNumber(p.quantity),
-      price: formatMoney(p.unitPrice),
-      sum: formatMoney(p.baseTotal),
+      price: formatYukXatiMoney(p.unitPrice),
+      sum: formatYukXatiMoney(p.baseTotal),
     })),
     ...data.returnedProducts.map((r) => ({
       idx: String(r.index),
       qty: formatNumber(r.quantity),
-      price: formatMoney(r.unitPrice),
-      sum: formatMoney(r.totalPrice),
+      price: formatYukXatiMoney(r.unitPrice),
+      sum: formatYukXatiMoney(r.totalPrice),
     })),
   ];
   const sumTexts = [
     ...allRowsForWidth.map((r) => r.sum),
-    ...data.payments.map((pay) => formatMoney(pay.amount)),
-    formatMoney(data.totalBasePrice),
-    formatMoney(data.totalReturnedPrice),
-    formatMoney(data.totalPayments),
-    formatMoney(data.totalDiscountedPrice),
-    `-${formatMoney(data.totalDiscountAmount)}`,
-    data.currentDebt > 0 ? formatMoney(data.currentDebt) : '0 USD',
+    ...data.payments.map((pay) => formatYukXatiMoney(pay.amount)),
+    formatYukXatiMoney(data.totalBasePrice),
+    formatYukXatiMoney(data.totalReturnedPrice),
+    formatYukXatiMoney(data.totalPayments),
+    formatYukXatiMoney(data.totalDiscountedPrice),
+    `-${formatYukXatiMoney(data.totalDiscountAmount)}`,
+    data.currentDebt > 0 ? formatYukXatiMoney(data.currentDebt) : '0$',
   ];
   const w0 = measureColMax(0, allRowsForWidth.map((r) => r.idx), isPng ? 26 : 32);
-  const w2 = measureColMax(2, allRowsForWidth.map((r) => r.qty), isPng ? 44 : 52);
-  const w3 = measureColMax(3, allRowsForWidth.map((r) => r.qty), isPng ? 32 : 40);
-  const w4 = measureColMax(4, allRowsForWidth.map((r) => r.price), isPng ? 56 : 68);
-  const w5 = measureColMax(5, sumTexts, isPng ? 66 : 80);
-  const w1 = Math.max(isPng ? 160 : 240, CONTENT_W - (w0 + w2 + w3 + w4 + w5));
-  const COL_WIDTHS = [w0, w1, w2, w3, w4, w5];
+  const w2 = measureColMax(2, allRowsForWidth.map((r) => r.qty), isPng ? 32 : 40);
+  const w3 = measureColMax(3, allRowsForWidth.map((r) => r.price), isPng ? 56 : 68);
+  const w4 = measureColMax(4, sumTexts, isPng ? 66 : 80);
+  const w1 = Math.max(isPng ? 160 : 240, CONTENT_W - (w0 + w2 + w3 + w4));
+  const COL_WIDTHS = [w0, w1, w2, w3, w4];
   const MERGED_LABEL_W = COL_WIDTHS[0] + COL_WIDTHS[1];
-  const MERGED_MID_W = COL_WIDTHS[2] + COL_WIDTHS[3] + COL_WIDTHS[4];
+  const MERGED_MID_W = COL_WIDTHS[2] + COL_WIDTHS[3];
 
   const colX = (index: number): number => {
     let x = MARGIN_X;
@@ -669,7 +672,6 @@ function renderYukXatiCanvases(
       'center',
       'left',
       'center',
-      'center',
       'right',
       'right',
     ];
@@ -709,7 +711,7 @@ function renderYukXatiCanvases(
         if (idx === 0) {
           ctx.fillStyle = opts?.firstColColor ?? BLUE_TITLE;
           ctx.font = `600 ${bodyFont}px ${FONT_FAMILY}`;
-        } else if (idx === 5 && opts?.boldLast !== false) {
+        } else if (idx === 4 && opts?.boldLast !== false) {
           ctx.fillStyle = TEXT_DARK;
           ctx.font = `bold ${bodyFont}px ${FONT_FAMILY}`;
         } else {
@@ -756,7 +758,7 @@ function renderYukXatiCanvases(
       ? wrapTextLines(ctx, opts.middleText, MERGED_MID_W - 12)
       : [];
     ctx.font = `bold ${fontSize}px ${FONT_FAMILY}`;
-    const amtLines = wrapTextLines(ctx, amountText, COL_WIDTHS[5] - (isPng ? 8 : 12));
+    const amtLines = wrapTextLines(ctx, amountText, COL_WIDTHS[4] - (isPng ? 8 : 12));
     const maxLines = Math.max(1, labelLines.length, midLines.length, amtLines.length);
     const rowH = Math.max(opts?.minH ?? (isPng ? 28 : 30), maxLines * lineH + (isPng ? 8 : 10));
 
@@ -780,7 +782,7 @@ function renderYukXatiCanvases(
     ctx.stroke();
 
     if (opts?.middleText !== undefined) {
-      const divBeforeSum = colX(5);
+      const divBeforeSum = colX(4);
       ctx.beginPath();
       ctx.moveTo(divBeforeSum, y);
       ctx.lineTo(divBeforeSum, y + rowH);
@@ -788,7 +790,7 @@ function renderYukXatiCanvases(
       ctx.lineWidth = 1.1;
       ctx.stroke();
     } else if (opts?.keepEmptyGrid !== false) {
-      for (let c = 3; c <= 5; c++) {
+      for (let c = 3; c <= 4; c++) {
         const cx = colX(c);
         ctx.beginPath();
         ctx.moveTo(cx, y);
@@ -905,6 +907,18 @@ function renderYukXatiCanvases(
     y += isPng ? 18 : 20;
   }
 
+  // --- ROW: Консигнант Daewoo (ABOVE Покупатель) ---
+  ctx.font = `bold ${isPng ? 12 : 14}px ${FONT_FAMILY}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const consignorLabel = 'Консигнант';
+  ctx.fillStyle = BLUE_TITLE;
+  ctx.fillText(consignorLabel, MARGIN_X, y);
+  const consignorLabelW = ctx.measureText(consignorLabel).width;
+  ctx.fillStyle = TEXT_DARK;
+  ctx.fillText('Daewoo', MARGIN_X + consignorLabelW + 8, y);
+  y += isPng ? 20 : 22;
+
   // --- ROW: Покупатель + client name underlined (ABOVE Долг до продажи) ---
   ctx.font = `bold ${isPng ? 12.5 : 14.5}px ${FONT_FAMILY}`;
   ctx.textAlign = 'left';
@@ -940,11 +954,11 @@ function renderYukXatiCanvases(
   ctx.fillText(prevDebtLabel, MARGIN_X, y);
   const prevDebtLabelW = ctx.measureText(prevDebtLabel).width;
   ctx.fillStyle = TEXT_DARK;
-  const prevDebtVal = data.debtBeforeSale > 0 ? formatMoney(data.debtBeforeSale) : '0 USD';
+  const prevDebtVal = data.debtBeforeSale > 0 ? formatYukXatiMoney(data.debtBeforeSale) : '0$';
   ctx.fillText(prevDebtVal, MARGIN_X + prevDebtLabelW + 6, y);
   y += isPng ? 22 : 24;
 
-  // --- MAIN COMPACT 6-COLUMN TABLE ---
+  // --- MAIN COMPACT 5-COLUMN TABLE ---
   drawTableHeader();
 
   // 1. Sold products
@@ -954,9 +968,8 @@ function renderYukXatiCanvases(
         String(idx + 1),
         variant === 'standard' ? p.standardName : p.name,
         formatNumber(p.quantity),
-        formatNumber(p.quantity),
-        formatMoney(p.unitPrice),
-        formatMoney(p.baseTotal),
+        formatYukXatiMoney(p.unitPrice),
+        formatYukXatiMoney(p.baseTotal),
       ],
       { minH: 27 }
     );
@@ -972,14 +985,13 @@ function renderYukXatiCanvases(
           String(r.index),
           variant === 'standard' ? r.standardName : r.name,
           formatNumber(r.quantity),
-          formatNumber(r.quantity),
-          formatMoney(r.unitPrice),
-          formatMoney(r.totalPrice),
+          formatYukXatiMoney(r.unitPrice),
+          formatYukXatiMoney(r.totalPrice),
         ],
         { minH: 27, bg: BLUE_RET_ROW_BG }
       );
     });
-    drawMergedSummaryRow('Jami qaytgan', formatMoney(data.totalReturnedPrice), {
+    drawMergedSummaryRow('Jami qaytgan', formatYukXatiMoney(data.totalReturnedPrice), {
       bg: BLUE_SUB_BG,
       minH: 28,
       fontSize: 11.5,
@@ -995,14 +1007,14 @@ function renderYukXatiCanvases(
         pay.amountUzs && pay.amountUzs > 0
           ? `${pay.typeLabel} (${formatNumber(pay.amountUzs)} so'm)`
           : pay.typeLabel;
-      drawMergedSummaryRow("To'lov", formatMoney(pay.amount), {
+      drawMergedSummaryRow("To'lov", formatYukXatiMoney(pay.amount), {
         bg: '#FFFFFF',
         middleText: midText,
         minH: 28,
         fontSize: 11.5,
       });
     });
-    drawMergedSummaryRow("Jami to'lov", formatMoney(data.totalPayments), {
+    drawMergedSummaryRow("Jami to'lov", formatYukXatiMoney(data.totalPayments), {
       bg: BLUE_SUB_BG,
       minH: 28,
       fontSize: 11.5,
@@ -1010,7 +1022,7 @@ function renderYukXatiCanvases(
   }
 
   // 5. Merged row: Итого
-  drawMergedSummaryRow('Итого', formatMoney(data.totalBasePrice), {
+  drawMergedSummaryRow('Итого', formatYukXatiMoney(data.totalBasePrice), {
     bg: BLUE_HEADER_BG,
     minH: 30,
     fontSize: 12,
@@ -1018,7 +1030,7 @@ function renderYukXatiCanvases(
 
   // 6. Optional discount rows (no label text, plain black numbers)
   if (data.totalDiscountAmount > 0) {
-    drawMergedSummaryRow('', `-${formatMoney(data.totalDiscountAmount)}`, {
+    drawMergedSummaryRow('', `-${formatYukXatiMoney(data.totalDiscountAmount)}`, {
       bg: BLUE_SUB_BG,
       amountColor: DISCOUNT_RED,
       minH: 28,
@@ -1026,7 +1038,7 @@ function renderYukXatiCanvases(
     });
     drawMergedSummaryRow(
       '',
-      formatMoney(data.totalDiscountedPrice),
+      formatYukXatiMoney(data.totalDiscountedPrice),
       {
         bg: BLUE_HEADER_BG,
         amountColor: DISCOUNT_RED,
@@ -1036,9 +1048,9 @@ function renderYukXatiCanvases(
     );
   }
 
-  // 7. Final row: Hozirgi qoldiq
-  const debtValueText = data.currentDebt > 0 ? formatMoney(data.currentDebt) : '0 USD';
-  drawMergedSummaryRow('Hozirgi qoldiq', debtValueText, {
+  // 7. Final row: Текущий остаток
+  const debtValueText = data.currentDebt > 0 ? formatYukXatiMoney(data.currentDebt) : '0$';
+  drawMergedSummaryRow('Текущий остаток', debtValueText, {
     bg: BLUE_HEADER_BG,
     minH: 34,
     fontSize: 13,

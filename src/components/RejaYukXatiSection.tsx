@@ -11,12 +11,13 @@ import {
 } from 'lucide-react';
 import { Client, DailyPlanItem, WarehouseProduct } from '../types';
 import { getClosedDateKey, getPlanDateKey, storageService } from '../services/storage';
-import { formatDateDMY, formatMoney, formatNumber } from '../utils/format';
+import { formatDateDMY, formatNumber } from '../utils/format';
 import {
   DualYukXatiAssets,
   YukXatiData,
   YukXatiVariant,
   extractYukXatiData,
+  formatYukXatiMoney,
   generateAllYukXatiAssets,
   shareYukXatiFile,
 } from '../utils/yukXatiPdf';
@@ -253,9 +254,8 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
           <td class="nx-center nx-num">${idx + 1}</td>
           <td class="nx-name">${escapeHtml(variant === 'standard' ? p.standardName : p.name)}</td>
           <td class="nx-center nx-mono">${escapeHtml(formatNumber(p.quantity))}</td>
-          <td class="nx-center nx-mono">${escapeHtml(formatNumber(p.quantity))}</td>
-          <td class="nx-right nx-mono">${escapeHtml(formatMoney(p.unitPrice))}</td>
-          <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(p.baseTotal))}</td>
+          <td class="nx-right nx-mono">${escapeHtml(formatYukXatiMoney(p.unitPrice))}</td>
+          <td class="nx-right nx-mono nx-bold">${escapeHtml(formatYukXatiMoney(p.baseTotal))}</td>
         </tr>`
       )
       .join('');
@@ -263,7 +263,7 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
     const returnsRowsHtml = hasReturns
       ? `
         <tr class="nx-section">
-          <td colspan="6" class="nx-section-cell">Mahsulot qaytdi</td>
+          <td colspan="5" class="nx-section-cell">Mahsulot qaytdi</td>
         </tr>
         ${d.returnedProducts
           .map(
@@ -272,9 +272,8 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
             <td class="nx-center nx-num">${r.index}</td>
             <td class="nx-name">${escapeHtml(variant === 'standard' ? r.standardName : r.name)}</td>
             <td class="nx-center nx-mono">${escapeHtml(formatNumber(r.quantity))}</td>
-            <td class="nx-center nx-mono">${escapeHtml(formatNumber(r.quantity))}</td>
-            <td class="nx-right nx-mono">${escapeHtml(formatMoney(r.unitPrice))}</td>
-            <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(r.totalPrice))}</td>
+            <td class="nx-right nx-mono">${escapeHtml(formatYukXatiMoney(r.unitPrice))}</td>
+            <td class="nx-right nx-mono nx-bold">${escapeHtml(formatYukXatiMoney(r.totalPrice))}</td>
           </tr>`
           )
           .join('')}
@@ -282,8 +281,7 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
           <td colspan="2" class="nx-label">Jami qaytgan</td>
           <td></td>
           <td></td>
-          <td></td>
-          <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(d.totalReturnedPrice))}</td>
+          <td class="nx-right nx-mono nx-bold">${escapeHtml(formatYukXatiMoney(d.totalReturnedPrice))}</td>
         </tr>`
       : '';
 
@@ -298,8 +296,8 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
             return `
           <tr class="nx-row">
             <td colspan="2" class="nx-label">To'lov</td>
-            <td colspan="3" class="nx-pay-detail">${escapeHtml(detail)}</td>
-            <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(pay.amount))}</td>
+            <td colspan="2" class="nx-pay-detail">${escapeHtml(detail)}</td>
+            <td class="nx-right nx-mono nx-bold">${escapeHtml(formatYukXatiMoney(pay.amount))}</td>
           </tr>`;
           })
           .join('')}
@@ -307,8 +305,7 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
           <td colspan="2" class="nx-label">Jami to'lov</td>
           <td></td>
           <td></td>
-          <td></td>
-          <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(d.totalPayments))}</td>
+          <td class="nx-right nx-mono nx-bold">${escapeHtml(formatYukXatiMoney(d.totalPayments))}</td>
         </tr>`
       : '';
 
@@ -326,7 +323,6 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
           <td></td>
           <td></td>
           <td></td>
-          <td></td>
         </tr>`
     ).join('');
 
@@ -336,19 +332,17 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
           <td colspan="2" class="nx-label"></td>
           <td></td>
           <td></td>
-          <td></td>
-          <td class="nx-right nx-mono nx-discount">-${escapeHtml(formatMoney(d.totalDiscountAmount))}</td>
+          <td class="nx-right nx-mono nx-discount">-${escapeHtml(formatYukXatiMoney(d.totalDiscountAmount))}</td>
         </tr>
         <tr class="nx-total">
           <td colspan="2" class="nx-label"></td>
           <td></td>
           <td></td>
-          <td></td>
-          <td class="nx-right nx-mono nx-discount">${escapeHtml(formatMoney(d.totalDiscountedPrice))}</td>
+          <td class="nx-right nx-mono nx-discount">${escapeHtml(formatYukXatiMoney(d.totalDiscountedPrice))}</td>
         </tr>`
       : '';
 
-    const debtText = d.currentDebt > 0 ? formatMoney(d.currentDebt) : '0 USD';
+    const debtText = d.currentDebt > 0 ? formatYukXatiMoney(d.currentDebt) : '0$';
 
     return `
       <div class="nx-sheet">
@@ -362,24 +356,26 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
             <span class="nx-line nx-mono nx-center">${escapeHtml(d.dateFormatted)}</span>
           </div>
         </div>
+        <div class="nx-buyer-row" style="margin-bottom: 3px;">
+          <span class="nx-accent">Консигнант</span>
+          <span style="font-weight: 700; color: #0F2942;">Daewoo</span>
+        </div>
         <div class="nx-buyer-row">
           <span class="nx-accent">Покупатель</span>
           <span class="nx-buyer-line">${escapeHtml(d.clientName)}</span>
         </div>
         <table class="nx-table">
           <colgroup>
-            <col style="width: 5.2%;" />
-            <col style="width: 46.2%;" />
-            <col style="width: 10.8%;" />
-            <col style="width: 8.1%;" />
-            <col style="width: 14%;" />
-            <col style="width: 15.7%;" />
+            <col style="width: 5.8%;" />
+            <col style="width: 52.2%;" />
+            <col style="width: 9.0%;" />
+            <col style="width: 15.5%;" />
+            <col style="width: 17.5%;" />
           </colgroup>
           <thead>
             <tr>
               <th class="nx-center">№</th>
               <th class="nx-center">Наименование</th>
-              <th class="nx-center">Кол-во</th>
               <th class="nx-center">Шт</th>
               <th class="nx-center">Цена</th>
               <th class="nx-center">Сумма</th>
@@ -394,13 +390,11 @@ export const RejaYukXatiSection: React.FC<Props> = ({ plans, clients, warehouseP
               <td colspan="2" class="nx-label">Итого</td>
               <td></td>
               <td></td>
-              <td></td>
-              <td class="nx-right nx-mono nx-bold">${escapeHtml(formatMoney(d.totalBasePrice))}</td>
+              <td class="nx-right nx-mono nx-bold">${escapeHtml(formatYukXatiMoney(d.totalBasePrice))}</td>
             </tr>
             ${discountRowsHtml}
             <tr class="nx-debt">
-              <td colspan="2" class="nx-label">Hozirgi qoldiq</td>
-              <td></td>
+              <td colspan="2" class="nx-label">Текущий остаток</td>
               <td></td>
               <td></td>
               <td class="nx-right nx-mono nx-bold">${escapeHtml(debtText)}</td>

@@ -1,6 +1,6 @@
 import React from 'react';
-import { formatMoney, formatNumber } from '../utils/format';
-import { YukXatiData, YukXatiVariant } from '../utils/yukXatiPdf';
+import { formatNumber } from '../utils/format';
+import { formatYukXatiMoney, YukXatiData, YukXatiVariant } from '../utils/yukXatiPdf';
 
 interface NakladnayaSheetProps {
   data: YukXatiData;
@@ -45,6 +45,12 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
         </div>
       )}
 
+      {/* Consignor row (above Покупатель) */}
+      <div className="flex items-baseline gap-1 sm:gap-1.5 mb-1 sm:mb-1.5 text-[9.5px] sm:text-xs">
+        <span className="font-semibold text-[#1E6FA8] shrink-0">Консигнант</span>
+        <span className="font-bold text-[#0F2942]">Daewoo</span>
+      </div>
+
       {/* Buyer row (above Долг до продажи) */}
       <div className="flex items-baseline gap-1 sm:gap-1.5 mb-1.5 sm:mb-2 text-[9.5px] sm:text-xs">
         <span className="font-semibold text-[#1E6FA8] shrink-0">Покупатель</span>
@@ -57,11 +63,11 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
       <div className="flex items-baseline gap-1.5 mb-2 sm:mb-2.5 text-[9.5px] sm:text-xs">
         <span className="font-semibold text-[#1E6FA8] shrink-0">Долг до продажи:</span>
         <span className="font-mono font-bold text-[#0F2942]">
-          {data.debtBeforeSale > 0 ? formatMoney(data.debtBeforeSale) : '0 USD'}
+          {data.debtBeforeSale > 0 ? formatYukXatiMoney(data.debtBeforeSale) : '0$'}
         </span>
       </div>
 
-      {/* Compact content-fitted 6-column bordered light-blue table */}
+      {/* Compact content-fitted 5-column bordered light-blue table */}
       <div className="w-full overflow-x-auto">
         <table className="w-full table-auto border-collapse border-[1.5px] border-[#4A9FD8] text-[9px] sm:text-[11px] leading-tight text-[#0F2942]">
           <thead>
@@ -71,9 +77,6 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
               </th>
               <th className="border border-[#4A9FD8] py-1 sm:py-1.5 px-1.5 sm:px-2.5 text-center font-bold break-words">
                 Наименование
-              </th>
-              <th className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 sm:py-1.5 px-1.5 sm:px-2 text-center font-bold">
-                Кол-во
               </th>
               <th className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 sm:py-1.5 px-1.5 sm:px-2 text-center font-bold">
                 Шт
@@ -99,14 +102,11 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
                 <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2 text-center font-mono tabular-nums">
                   {formatNumber(p.quantity)}
                 </td>
-                <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2 text-center font-mono tabular-nums">
-                  {formatNumber(p.quantity)}
-                </td>
                 <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono tabular-nums">
-                  {formatMoney(p.unitPrice)}
+                  {formatYukXatiMoney(p.unitPrice)}
                 </td>
                 <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-semibold tabular-nums">
-                  {formatMoney(p.baseTotal)}
+                  {formatYukXatiMoney(p.baseTotal)}
                 </td>
               </tr>
             ))}
@@ -116,7 +116,7 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
               <>
                 <tr className="bg-[#EBF5FF]">
                   <td
-                    colSpan={6}
+                    colSpan={5}
                     className="border border-[#4A9FD8] py-1 px-2 text-center font-extrabold text-[#1E6FA8] tracking-wide"
                   >
                     Mahsulot qaytarish
@@ -133,23 +133,20 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
                     <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2 text-center font-mono tabular-nums">
                       {formatNumber(r.quantity)}
                     </td>
-                    <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2 text-center font-mono tabular-nums">
-                      {formatNumber(r.quantity)}
-                    </td>
                     <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono tabular-nums">
-                      {formatMoney(r.unitPrice)}
+                      {formatYukXatiMoney(r.unitPrice)}
                     </td>
                     <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-semibold tabular-nums">
-                      {formatMoney(r.totalPrice)}
+                      {formatYukXatiMoney(r.totalPrice)}
                     </td>
                   </tr>
                 ))}
                 <tr className="bg-[#F4FAFF] font-bold">
-                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left">
+                  <td colSpan={4} className="border border-[#4A9FD8] py-1 px-2 text-left">
                     Jami qaytgan
                   </td>
                   <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-bold tabular-nums">
-                    {formatMoney(data.totalReturnedPrice)}
+                    {formatYukXatiMoney(data.totalReturnedPrice)}
                   </td>
                 </tr>
               </>
@@ -160,7 +157,7 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
               <>
                 <tr className="bg-[#EBF5FF]">
                   <td
-                    colSpan={6}
+                    colSpan={5}
                     className="border border-[#4A9FD8] py-1 px-2 text-center font-extrabold text-[#1E6FA8] tracking-wide"
                   >
                     To&apos;lov
@@ -172,7 +169,7 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
                       {pay.index}
                     </td>
                     <td
-                      colSpan={4}
+                      colSpan={3}
                       className="border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-left font-medium text-[#0F2942] break-words"
                     >
                       {pay.typeLabel}
@@ -181,16 +178,16 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
                         : ''}
                     </td>
                     <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-semibold tabular-nums">
-                      {formatMoney(pay.amount)}
+                      {formatYukXatiMoney(pay.amount)}
                     </td>
                   </tr>
                 ))}
                 <tr className="bg-[#F4FAFF] font-bold">
-                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left">
+                  <td colSpan={4} className="border border-[#4A9FD8] py-1 px-2 text-left">
                     Jami to&apos;lov
                   </td>
                   <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-bold tabular-nums">
-                    {formatMoney(data.totalPayments)}
+                    {formatYukXatiMoney(data.totalPayments)}
                   </td>
                 </tr>
               </>
@@ -199,13 +196,13 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
             {/* Merged row: Итого */}
             <tr className="bg-[#E3F2FD] font-bold">
               <td
-                colSpan={5}
+                colSpan={4}
                 className="border border-[#4A9FD8] py-1 px-2 text-left font-bold text-[#0F2942]"
               >
                 Итого
               </td>
               <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-bold tabular-nums">
-                {formatMoney(data.totalBasePrice)}
+                {formatYukXatiMoney(data.totalBasePrice)}
               </td>
             </tr>
 
@@ -213,27 +210,27 @@ export const NakladnayaSheet: React.FC<NakladnayaSheetProps> = ({ data, variant 
             {hasDiscount && (
               <>
                 <tr className="bg-[#F4FAFF]">
-                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left" />
+                  <td colSpan={4} className="border border-[#4A9FD8] py-1 px-2 text-left" />
                   <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-normal text-black tabular-nums">
-                    -{formatMoney(data.totalDiscountAmount)}
+                    -{formatYukXatiMoney(data.totalDiscountAmount)}
                   </td>
                 </tr>
                 <tr className="bg-[#E3F2FD]">
-                  <td colSpan={5} className="border border-[#4A9FD8] py-1 px-2 text-left" />
+                  <td colSpan={4} className="border border-[#4A9FD8] py-1 px-2 text-left" />
                   <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1 px-1.5 sm:px-2.5 text-right font-mono font-semibold text-black tabular-nums">
-                    {formatMoney(data.totalDiscountedPrice)}
+                    {formatYukXatiMoney(data.totalDiscountedPrice)}
                   </td>
                 </tr>
               </>
             )}
 
-            {/* Final row: Hozirgi qoldiq */}
+            {/* Final row: Текущий остаток */}
             <tr className="bg-[#E3F2FD] font-extrabold text-[9.5px] sm:text-[11.5px]">
-              <td colSpan={5} className="border border-[#4A9FD8] py-1.5 px-2 text-left text-[#0F2942]">
-                Hozirgi qoldiq
+              <td colSpan={4} className="border border-[#4A9FD8] py-1.5 px-2 text-left text-[#0F2942]">
+                Текущий остаток
               </td>
               <td className="w-px whitespace-nowrap border border-[#4A9FD8] py-1.5 px-1.5 sm:px-2.5 text-right font-mono font-extrabold text-[#0F2942] tabular-nums">
-                {data.currentDebt > 0 ? formatMoney(data.currentDebt) : '0 USD'}
+                {data.currentDebt > 0 ? formatYukXatiMoney(data.currentDebt) : '0$'}
               </td>
             </tr>
           </tbody>
