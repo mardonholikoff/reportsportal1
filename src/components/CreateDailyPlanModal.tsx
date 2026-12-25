@@ -128,6 +128,12 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
   const [selectedClientsMap, setSelectedClientsMap] = useState<Record<string, SelectedClientDraft>>(
     {}
   );
+  const [editingClientId, setEditingClientId] = useState<string | null>(null);
+  const [modalDraft, setModalDraft] = useState<SelectedClientDraft>({
+    plannedAction: 'joyiga borildi',
+    plannedAmount: '',
+    planNote: '',
+  });
 
   // Extract unique regions
   const uniqueRegions = useMemo(() => {
@@ -296,22 +302,48 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
 
   const selectedCount = Object.keys(selectedClientsMap).length;
 
-  const toggleSelect = (id: string) => {
+  const openClientActionModal = (id: string) => {
     if (alreadyPlannedClientIds.has(id)) return;
     const clientObj = clients.find((c) => c.id === id);
+    const existing = selectedClientsMap[id];
+    setModalDraft(
+      existing
+        ? { ...existing }
+        : {
+            plannedAction: 'joyiga borildi',
+            plannedAmount: clientObj && clientObj.currentDebt > 0 ? clientObj.currentDebt : '',
+            planNote: '',
+          }
+    );
+    setEditingClientId(id);
+  };
+
+  const handleSaveClientActionModal = () => {
+    if (!editingClientId) return;
+    setSelectedClientsMap((prev) => ({
+      ...prev,
+      [editingClientId]: { ...modalDraft },
+    }));
+    setEditingClientId(null);
+  };
+
+  const handleCancelClientActionModal = () => {
+    setEditingClientId(null);
+  };
+
+  const toggleSelect = (id: string) => {
+    if (alreadyPlannedClientIds.has(id)) return;
     setSelectedClientsMap((prev) => {
       const copy = { ...prev };
       if (id in copy) {
         delete copy[id];
-      } else {
-        copy[id] = {
-          plannedAction: 'joyiga borildi',
-          plannedAmount: clientObj && clientObj.currentDebt > 0 ? clientObj.currentDebt : '',
-          planNote: '',
-        };
+        return copy;
       }
       return copy;
     });
+    if (!(id in selectedClientsMap)) {
+      openClientActionModal(id);
+    }
   };
 
   const selectAllFiltered = () => {
@@ -829,14 +861,23 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
                 >
                   <div
                     onClick={() => {
-                      if (!isAlreadyInPlan) toggleSelect(client.id);
+                      if (!isAlreadyInPlan) openClientActionModal(client.id);
                     }}
                     className={`flex items-center justify-between gap-2.5 ${
                       isAlreadyInPlan ? 'cursor-not-allowed' : 'cursor-pointer'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <div className="text-rose-700 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isAlreadyInPlan}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!isAlreadyInPlan) toggleSelect(client.id);
+                        }}
+                        className="text-rose-700 shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                        aria-label={isSelected ? 'Tanlovni bekor qilish' : 'Tanlash'}
+                      >
                         {isAlreadyInPlan ? (
                           <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-emerald-100 text-emerald-700 border border-emerald-300">
                             <Check className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -846,7 +887,7 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
                         ) : (
                           <Square className="w-5 h-5 text-neutral-400" />
                         )}
-                      </div>
+                      </button>
                       <div className="min-w-0 flex-1">
                         <div className="font-bold text-xs sm:text-sm text-neutral-900 leading-snug break-words flex items-center gap-2 flex-wrap">
                           <span>{client.name}</span>
@@ -866,96 +907,181 @@ export const CreateDailyPlanModal: React.FC<Props> = ({
                             {client.contactName}
                           </div>
                         )}
+                        {isSelected && (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-900 border border-rose-200">
+                              {PLANNED_ACTION_OPTIONS.find((o) => o.id === currentDraft.plannedAction)?.label || currentDraft.plannedAction}
+                            </span>
+                            {typeof currentDraft.plannedAmount === 'number' && currentDraft.plannedAmount > 0 && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-emerald-50 text-emerald-900 border border-emerald-200">
+                                Undirish: {formatMoney(currentDraft.plannedAmount)}
+                              </span>
+                            )}
+                            {currentDraft.planNote.trim() && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-neutral-100 text-neutral-800 border border-neutral-200 truncate max-w-[200px]">
+                                {currentDraft.planNote}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
-
-                  {/* Planned Action, Planned Collection Amount & Note for Selected Client */}
-                  {isSelected && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="mt-3 pt-3 border-t border-rose-200/80 space-y-2.5 animate-in fade-in duration-100"
-                    >
-                      {/* 1. Amal turini avval tanlash */}
-                      <div>
-                        <label className="block text-[11px] font-bold text-rose-950 mb-1.5 flex items-center gap-1">
-                          <Phone className="w-3 h-3 text-rose-700" />
-                          <span>1. Rejadagi amal turini tanlang: *</span>
-                        </label>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                          {PLANNED_ACTION_OPTIONS.map((opt) => {
-                            const active = currentDraft.plannedAction === opt.id;
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => handleUpdateAction(client.id, opt.id)}
-                                className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                                  active
-                                    ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
-                                    : 'bg-white text-neutral-700 border-rose-200 hover:bg-rose-100/50'
-                                }`}
-                              >
-                                {active && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
-                                <span>{opt.label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* 2. Undirish rejadagi summa (USD) va 3. Izoh */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <label className="text-[11px] font-bold text-rose-950 flex items-center gap-1">
-                              <DollarSign className="w-3 h-3 text-rose-700" />
-                              <span>2. Undirish rejadagi summa (USD):</span>
-                            </label>
-                            {client.currentDebt > 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleUpdateAmount(client.id, String(client.currentDebt))
-                                }
-                                className="text-[10px] font-bold text-rose-700 hover:text-rose-900 underline cursor-pointer"
-                              >
-                                Joriy qarz ({formatMoney(client.currentDebt)})
-                              </button>
-                            )}
-                          </div>
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            placeholder="Masalan: 500 USD"
-                            value={currentDraft.plannedAmount}
-                            onChange={(e) => handleUpdateAmount(client.id, e.target.value)}
-                            className="w-full px-3 py-1.5 bg-white rounded-lg border border-rose-200 text-xs font-mono font-bold text-neutral-900 placeholder:text-neutral-400 outline-none focus:border-rose-500"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-bold text-rose-950 mb-1 flex items-center gap-1">
-                            <FileText className="w-3 h-3 text-rose-700" />
-                            <span>3. Reja izohi (ixtiyoriy):</span>
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="Ushbu mijoz bo'yicha izoh..."
-                            value={currentDraft.planNote}
-                            onChange={(e) => handleUpdateNote(client.id, e.target.value)}
-                            className="w-full px-3 py-1.5 bg-white rounded-lg border border-rose-200 text-xs text-neutral-900 placeholder:text-neutral-400 outline-none focus:border-rose-500 font-medium"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
                 </div>
               );
             })
           )}
         </div>
+
+        {/* Alohida oyna: Tanlangan mijoz uchun amal, summa va izoh */}
+        {editingClientId && (() => {
+          const modalClient = clients.find((c) => c.id === editingClientId);
+          if (!modalClient) return null;
+          return (
+            <div
+              className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs animate-in fade-in duration-150"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleCancelClientActionModal();
+              }}
+            >
+              <div
+                className="w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-rose-100 overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-5 py-3.5 bg-gradient-to-r from-rose-50 via-white to-rose-50/40 border-b border-rose-100 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-rose-700">Reja amallarini belgilash</div>
+                    <h3 className="text-base font-extrabold text-neutral-900 truncate">
+                      {modalClient.name}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCancelClientActionModal}
+                    className="w-8 h-8 rounded-xl bg-white hover:bg-rose-50 border border-neutral-200 flex items-center justify-center text-neutral-600 cursor-pointer shrink-0"
+                    aria-label="Yopish"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-5 space-y-4">
+                  {/* 1. Amal turi */}
+                  <div>
+                    <label className="block text-xs font-bold text-rose-950 mb-2 flex items-center gap-1.5">
+                      <Phone className="w-3.5 h-3.5 text-rose-700" />
+                      <span>1. Rejadagi amal turini tanlang: *</span>
+                    </label>
+                    <div className="grid grid-cols-1 gap-2">
+                      {PLANNED_ACTION_OPTIONS.map((opt) => {
+                        const active = modalDraft.plannedAction === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              setModalDraft((prev) => ({ ...prev, plannedAction: opt.id }))
+                            }
+                            className={`px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition cursor-pointer flex items-center justify-between ${
+                              active
+                                ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
+                                : 'bg-white text-neutral-800 border-rose-200 hover:bg-rose-50'
+                            }`}
+                          >
+                            <span>{opt.label}</span>
+                            {active && <Check className="w-4 h-4 stroke-[2.5]" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. Undirish rejadagi summa */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-bold text-rose-950 flex items-center gap-1">
+                        <DollarSign className="w-3.5 h-3.5 text-rose-700" />
+                        <span>2. Undirish rejadagi summa (USD):</span>
+                      </label>
+                      {modalClient.currentDebt > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setModalDraft((prev) => ({
+                              ...prev,
+                              plannedAmount: modalClient.currentDebt,
+                            }))
+                          }
+                          className="text-[11px] font-bold text-rose-700 hover:text-rose-900 underline cursor-pointer"
+                        >
+                          Joriy qarz ({formatMoney(modalClient.currentDebt)})
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="Masalan: 500 USD"
+                      value={modalDraft.plannedAmount}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const parsed =
+                          val === ''
+                            ? ''
+                            : sanitizeNonNegativeNumber(val, 0, {
+                                max: 1_000_000_000,
+                                decimals: 2,
+                              });
+                        setModalDraft((prev) => ({ ...prev, plannedAmount: parsed }));
+                      }}
+                      className="w-full px-3.5 py-2 bg-white rounded-xl border border-rose-200 text-sm font-mono font-bold text-neutral-900 placeholder:text-neutral-400 outline-none focus:border-rose-500"
+                    />
+                  </div>
+
+                  {/* 3. Reja izohi */}
+                  <div>
+                    <label className="block text-xs font-bold text-rose-950 mb-1.5 flex items-center gap-1">
+                      <FileText className="w-3.5 h-3.5 text-rose-700" />
+                      <span>3. Reja izohi (ixtiyoriy):</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ushbu mijoz bo'yicha izoh..."
+                      value={modalDraft.planNote}
+                      onChange={(e) =>
+                        setModalDraft((prev) => ({
+                          ...prev,
+                          planNote: sanitizeTextSafe(e.target.value, 1000),
+                        }))
+                      }
+                      className="w-full px-3.5 py-2 bg-white rounded-xl border border-rose-200 text-sm text-neutral-900 placeholder:text-neutral-400 outline-none focus:border-rose-500 font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div className="px-5 py-3.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCancelClientActionModal}
+                    className="px-4 py-2.5 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-100 text-xs sm:text-sm font-bold text-neutral-700 cursor-pointer"
+                  >
+                    Bekor qilish
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveClientActionModal}
+                    className="px-5 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs sm:text-sm font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Check className="w-4 h-4 stroke-[2.5]" />
+                    <span>Tayyor</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Footer Actions */}
         <div className="px-5 sm:px-6 py-4 bg-neutral-50 border-t border-neutral-200 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">

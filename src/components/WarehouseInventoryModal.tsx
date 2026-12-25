@@ -15,6 +15,7 @@ import {
   FileSpreadsheet,
   PackageCheck,
   Languages,
+  Layers,
 } from 'lucide-react';
 import { WarehouseProduct } from '../types';
 import { storageService } from '../services/storage';
@@ -23,6 +24,7 @@ import { buildWarehouseChronologyMap, ProductChronologyResult } from '../utils/w
 import { exportWarehouseInventoryToXLSX } from '../utils/excelExport';
 import { ProductDeliveryHistoryModal } from './ProductDeliveryHistoryModal';
 import { WarehouseSecondaryNamesModal } from './WarehouseSecondaryNamesModal';
+import { BulkEditWarehouseProductsModal } from './BulkEditWarehouseProductsModal';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import { matchesWarehouseProductSearch } from '../utils/searchMatch';
 import { requestExportVariant } from '../utils/exportVariantPrompt';
@@ -37,6 +39,8 @@ interface Props {
   onDeleteProduct: (id: string) => void;
   onOpenIntakeModal: () => void;
   onOpenInflowsModal?: () => void;
+  onProductsBulkUpdated?: (changed: WarehouseProduct[]) => void;
+  currentUsername?: string;
 }
 
 export const WarehouseInventoryModal: React.FC<Props> = ({
@@ -47,14 +51,18 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
   onDeleteProduct,
   onOpenIntakeModal,
   onOpenInflowsModal,
+  onProductsBulkUpdated,
+  currentUsername,
 }) => {
   const isOnline = useOnlineStatus();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBrand, setSelectedBrand] = useState('all');
+  const [selectedGroup, setSelectedGroup] = useState('all');
   const [snapshotDate, setSnapshotDate] = useState<string>('');
   const [confirmDeleteProduct, setConfirmDeleteProduct] = useState<WarehouseProduct | null>(null);
   const [selectedProductForHistory, setSelectedProductForHistory] = useState<WarehouseProduct | null>(null);
   const [isSecondaryNamesOpen, setIsSecondaryNamesOpen] = useState(false);
+  const [isBulkEditOpen, setIsBulkEditOpen] = useState(false);
   const [showAllPrices, setShowAllPrices] = useState(false);
   const [revealedPriceIds, setRevealedPriceIds] = useState<Record<string, boolean>>({});
 
@@ -95,13 +103,26 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
     return Array.from(set);
   }, [products]);
 
+  const uniqueGroups = useMemo(() => {
+    const set = new Set<string>();
+    products.forEach((p) => {
+      const g = (p.productGroup || '').trim();
+      if (g) set.add(g);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'uz'));
+  }, [products]);
+
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
       const matchesSearch = matchesWarehouseProductSearch(p, searchQuery);
       const matchesBrand = selectedBrand === 'all' || p.brand === selectedBrand;
-      return matchesSearch && matchesBrand;
+      const g = (p.productGroup || '').trim();
+      const matchesGroup =
+        selectedGroup === 'all' ||
+        (selectedGroup === '__empty__' ? !g : g === selectedGroup);
+      return matchesSearch && matchesBrand && matchesGroup;
     });
-  }, [products, searchQuery, selectedBrand]);
+  }, [products, searchQuery, selectedBrand, selectedGroup]);
 
   const totalInventorySum = useMemo(() => {
     return filteredProducts.reduce((acc, p) => {
@@ -133,6 +154,9 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
     setIsExportingExcel(true);
     try {
       const filterParts: string[] = [];
+      if (selectedGroup !== 'all') {
+        filterParts.push(`Guruh: ${selectedGroup === '__empty__' ? 'Guruhsiz' : selectedGroup}`);
+      }
       if (selectedBrand !== 'all') filterParts.push(`Brend: ${selectedBrand}`);
       if (searchQuery.trim()) filterParts.push(`Qidiruv: "${searchQuery.trim()}"`);
       await exportWarehouseInventoryToXLSX({
@@ -188,6 +212,23 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-start sm:justify-end">
+            <button
+              type="button"
+              disabled={!isOnline}
+              onClick={() => {
+                if (guardOfflineMutation('Mahsulotlarni guruhlab tahrirlash')) return;
+                setIsBulkEditOpen(true);
+              }}
+              className="flex items-center gap-1 bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition border border-indigo-400/50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              title={
+                !isOnline
+                  ? OFFLINE_READ_ONLY_MESSAGE
+                  : "Bir nechta mahsulotni tanlab guruhi va brendini bir vaqtda o'zgartirish"
+              }
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Guruhlab tahrirlash</span>
+            </button>
             <button
               type="button"
               disabled={!isOnline}
@@ -258,8 +299,8 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
         {/* Filter and KPI bar */}
         <div className="p-2.5 sm:p-4 bg-neutral-50 border-b border-neutral-200 space-y-2 sm:space-y-3 shrink-0">
           <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
-            <div className="flex flex-1 items-center gap-2 w-full sm:w-auto">
-              <div className="relative flex-1">
+            <div className="flex flex-1 flex-wrap items-center gap-2 w-full sm:w-auto">
+              <div className="relative flex-1 min-w-[200px]">
                 <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -269,6 +310,21 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                   className="w-full pl-9 pr-3 py-2 bg-white rounded-xl border border-neutral-300 text-xs sm:text-sm focus:outline-neutral-800"
                 />
               </div>
+
+              <select
+                value={selectedGroup}
+                onChange={(e) => setSelectedGroup(e.target.value)}
+                className="px-3 py-2 bg-white rounded-xl border border-neutral-300 text-xs font-medium focus:outline-neutral-800"
+                title="Mahsulot guruhi bo'yicha filtrlash"
+              >
+                <option value="all">Barcha guruhlar ({uniqueGroups.length})</option>
+                <option value="__empty__">Guruhsizlar</option>
+                {uniqueGroups.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
 
               {uniqueBrands.length > 0 && (
                 <select
@@ -388,7 +444,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
           ) : (
             <div className="rounded-2xl border border-black bg-white overflow-hidden shadow-xs">
               <StickyTableWrapper maxHeightClassName="max-h-[68dvh] sm:max-h-[65vh]">
-                <table className="w-full min-w-[1080px] text-left text-xs border-collapse">
+                <table className="w-full min-w-[960px] text-left text-xs border-collapse">
                   <thead className="bg-rose-50 text-neutral-900 text-[11px] font-bold uppercase tracking-wide sticky top-0 z-20">
                     <tr>
                       <th className="py-3 px-2.5 w-11 text-center border-b-2 border-r border-black bg-rose-50">
@@ -400,8 +456,8 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                       <th className="sticky left-0 z-30 bg-rose-50 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.22)] py-3 px-3 min-w-[170px] sm:min-w-[210px] border-b-2 border-r border-black">
                         Nomi
                       </th>
-                      <th className="py-3 px-3 min-w-[130px] border-b-2 border-r border-black bg-rose-50">
-                        Marka
+                      <th className="py-3 px-3 min-w-[140px] border-b-2 border-r border-black bg-rose-50">
+                        Mahsulot guruhi
                       </th>
                       <th className="py-3 px-3 text-right min-w-[155px] border-b-2 border-r border-black">
                         {snapshotDate ? `${snapshotDate} dagi qoldiq` : 'Hozirgi qoldiq'}
@@ -418,9 +474,6 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                             {showAllPrices ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                           </button>
                         </div>
-                      </th>
-                      <th className="py-3 px-3 text-right min-w-[155px] border-b-2 border-r border-black">
-                        Kirim narx
                       </th>
                       <th className="py-3 px-3 text-center w-[210px] border-b-2 border-r border-black">
                         Tarix va harakat
@@ -439,12 +492,6 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                         : chron
                         ? chron.currentFormatted
                         : formatWarehouseStock(p);
-                      const pieces = snap ? snap.pieces : chron ? chron.currentPieces : p.totalPieces || 0;
-                      const costPerPiece =
-                        p.pricingUnitType === 'package' && (p.piecesPerPackage || 1) > 1
-                          ? (p.price || 0) / (p.piecesPerPackage || 1)
-                          : p.price || 0;
-                      const rowStockValue = Math.round(pieces * costPerPiece * 100) / 100;
                       const marginInfo = calculateProfitMargin(p);
                       const isPriceVisible = showAllPrices || Boolean(revealedPriceIds[p.id]);
                       const minSellingVal =
@@ -486,31 +533,15 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                             )}
                           </td>
 
-                          {/* 4. Marka */}
+                          {/* 4. Mahsulot guruhi */}
                           <td className="py-2.5 px-3 border-b border-r border-black align-top">
-                            <div className="flex flex-wrap gap-1 text-[11px] text-neutral-800">
-                              {p.mark1 ? (
-                                <span className="font-medium bg-neutral-100 border border-neutral-200 px-1.5 py-0.5 rounded font-mono">
-                                  {p.mark1}
-                                </span>
-                              ) : (
-                                <span className="text-neutral-400">—</span>
-                              )}
-                              {p.mark2 && (
-                                <span className="font-medium bg-neutral-100 border border-neutral-200 px-1.5 py-0.5 rounded font-mono">
-                                  {p.mark2}
-                                </span>
-                              )}
-                              {p.extraMarks &&
-                                p.extraMarks.map((em, emIdx) => (
-                                  <span
-                                    key={emIdx}
-                                    className="font-medium bg-neutral-100 border border-neutral-200 px-1.5 py-0.5 rounded font-mono"
-                                  >
-                                    {em}
-                                  </span>
-                                ))}
-                            </div>
+                            {p.productGroup ? (
+                              <span className="inline-block text-[11px] font-semibold text-indigo-900 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">
+                                {p.productGroup}
+                              </span>
+                            ) : (
+                              <span className="text-neutral-400">—</span>
+                            )}
                           </td>
 
                           {/* 5. Hozirgi qoldiq */}
@@ -589,32 +620,7 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                             )}
                           </td>
 
-                          {/* 7. Kirim narx (jami kirim va qoldiq qiymati) */}
-                          <td
-                            className="py-2.5 px-3 text-right border-b border-r border-black align-top"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {isPriceVisible ? (
-                              p.price > 0 ? (
-                                <div className="space-y-0.5">
-                                  <div className="font-extrabold font-mono text-neutral-900 tabular-nums">
-                                    {p.totalSum.toLocaleString()} USD
-                                  </div>
-                                  <div className="text-[10px] text-emerald-700 font-mono font-semibold">
-                                    Qoldiq: {rowStockValue.toLocaleString()} USD
-                                  </div>
-                                </div>
-                              ) : (
-                                <span className="text-[10.5px] text-amber-800 font-medium">
-                                  Narx belgilanmagan
-                                </span>
-                              )
-                            ) : (
-                              <span className="text-xs text-neutral-400 font-mono">•••</span>
-                            )}
-                          </td>
-
-                          {/* 8. Tarix va harakat */}
+                          {/* 7. Tarix va harakat */}
                           <td
                             className="py-2.5 px-2.5 text-center border-b border-r border-black align-top"
                             onClick={(e) => e.stopPropagation()}
@@ -696,9 +702,6 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
                       </td>
                       <td className="py-2.5 px-3 text-right text-neutral-500 border-r border-black">
                         —
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-extrabold text-neutral-900 border-r border-black whitespace-nowrap">
-                        {showAllPrices ? `${totalInventorySum.toLocaleString()} USD` : '•••'}
                       </td>
                       <td colSpan={2} className="py-2.5 px-3"></td>
                     </tr>
@@ -806,6 +809,16 @@ export const WarehouseInventoryModal: React.FC<Props> = ({
           isOpen={isSecondaryNamesOpen && isOnline}
           onClose={() => setIsSecondaryNamesOpen(false)}
           products={products}
+          currentUsername={currentUsername}
+        />
+
+        {/* Guruhlab tahrirlash modali */}
+        <BulkEditWarehouseProductsModal
+          isOpen={isBulkEditOpen && isOnline}
+          onClose={() => setIsBulkEditOpen(false)}
+          products={products}
+          currentUsername={currentUsername}
+          onSaved={onProductsBulkUpdated}
         />
       </div>
     </div>

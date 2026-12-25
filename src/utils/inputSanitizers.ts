@@ -452,16 +452,23 @@ export function sanitizeWarehouseProductRecord(product: WarehouseProduct): Wareh
     decimals: 3,
   });
 
-  const { yukXatiName: _legacyYukXatiName, secondaryName: rawSecondaryName, ...cleanProductRest } =
-    product as WarehouseProduct & { yukXatiName?: unknown };
+  const {
+    yukXatiName: _legacyYukXatiName,
+    secondaryName: rawSecondaryName,
+    productGroup: rawProductGroup,
+    ...cleanProductRest
+  } = product as WarehouseProduct & { yukXatiName?: unknown };
   const cleanSecondaryName =
     rawSecondaryName !== undefined ? sanitizeTextSafe(String(rawSecondaryName), 250) : '';
+  const cleanProductGroup =
+    rawProductGroup !== undefined ? sanitizeTextSafe(String(rawProductGroup), 160).trim() : '';
 
   return {
     ...cleanProductRest,
     id: sanitizeTextSafe(product.id, 128),
     brand: sanitizeTextSafe(product.brand, 160),
     name: sanitizeTextSafe(product.name, 300),
+    ...(cleanProductGroup ? { productGroup: cleanProductGroup } : {}),
     mark1: sanitizeTextSafe(product.mark1 || '', 120),
     mark2: sanitizeTextSafe(product.mark2 || '', 120),
     extraMarks: Array.isArray(product.extraMarks)

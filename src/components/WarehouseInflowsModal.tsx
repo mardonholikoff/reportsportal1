@@ -135,6 +135,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selectedSupplier, setSelectedSupplier] = useState<string>('all');
+  const [selectedGroup, setSelectedGroup] = useState<string>('all');
   const [selectedProductKey, setSelectedProductKey] = useState<string>('all');
   const [allTabPageSize, setAllTabPageSize] = useState<number | 'all'>(100);
   const [selectedProductForHistory, setSelectedProductForHistory] =
@@ -500,11 +501,41 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
     };
   }, [isOpen, products, dailyPlans, clients, chronologyMap, zakupIntakes]);
 
-  // Unified filter predicate (date range + product + supplier + search)
+  const uniqueProductGroups = useMemo(() => {
+    const set = new Set<string>();
+    (products || []).forEach((p) => {
+      const g = (p.productGroup || '').trim();
+      if (g) set.add(g);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'uz'));
+  }, [products]);
+
+  const productGroupById = useMemo(() => {
+    const m = new Map<string, string>();
+    (products || []).forEach((p) => {
+      m.set(p.id, (p.productGroup || '').trim());
+    });
+    return m;
+  }, [products]);
+
+  // Unified filter predicate (date range + product + group + supplier + search)
   const applyFilters = (items: InflowRecord[]): InflowRecord[] => {
     return items.filter((item) => {
       if (startDate && item.dateStr < startDate) return false;
       if (endDate && item.dateStr > endDate) return false;
+      if (selectedGroup !== 'all') {
+        const whId = item.warehouseProductId || item.matchedWarehouseProduct?.id;
+        const g = (
+          item.matchedWarehouseProduct?.productGroup ||
+          (whId ? productGroupById.get(whId) : '') ||
+          ''
+        ).trim();
+        if (selectedGroup === '__empty__') {
+          if (g) return false;
+        } else if (g !== selectedGroup) {
+          return false;
+        }
+      }
       if (selectedProductKey !== 'all') {
         if (selectedProductKey.startsWith('id:')) {
           const targetId = selectedProductKey.slice(3);
@@ -545,19 +576,19 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
 
   const filteredInitial = useMemo(
     () => applyFilters(initialItems),
-    [initialItems, startDate, endDate, selectedProductKey, selectedSupplier, deferredSearch]
+    [initialItems, startDate, endDate, selectedGroup, selectedProductKey, selectedSupplier, deferredSearch, productGroupById]
   );
   const filteredRestocks = useMemo(
     () => applyFilters(restockItems),
-    [restockItems, startDate, endDate, selectedProductKey, selectedSupplier, deferredSearch]
+    [restockItems, startDate, endDate, selectedGroup, selectedProductKey, selectedSupplier, deferredSearch, productGroupById]
   );
   const filteredReturnsInWh = useMemo(
     () => applyFilters(returnsInWarehouse),
-    [returnsInWarehouse, startDate, endDate, selectedProductKey, selectedSupplier, deferredSearch]
+    [returnsInWarehouse, startDate, endDate, selectedGroup, selectedProductKey, selectedSupplier, deferredSearch, productGroupById]
   );
   const filteredReturnsNotInWh = useMemo(
     () => applyFilters(returnsNotInWarehouse),
-    [returnsNotInWarehouse, startDate, endDate, selectedProductKey, selectedSupplier, deferredSearch]
+    [returnsNotInWarehouse, startDate, endDate, selectedGroup, selectedProductKey, selectedSupplier, deferredSearch, productGroupById]
   );
 
   const filteredAll = useMemo(() => {
@@ -580,6 +611,14 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
       const d = z.intakeDate || '';
       if (startDate && d < startDate) return false;
       if (endDate && d > endDate) return false;
+      if (selectedGroup !== 'all') {
+        const g = (z.warehouseProductId ? productGroupById.get(z.warehouseProductId) : '') || '';
+        if (selectedGroup === '__empty__') {
+          if (g) return false;
+        } else if (g !== selectedGroup) {
+          return false;
+        }
+      }
       if (selectedProductKey !== 'all') {
         if (selectedProductKey.startsWith('id:')) {
           if (z.warehouseProductId !== selectedProductKey.slice(3)) return false;
@@ -871,6 +910,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
       startDate ||
       endDate ||
       selectedSupplier !== 'all' ||
+      selectedGroup !== 'all' ||
       selectedProductKey !== 'all'
   );
 
@@ -1129,7 +1169,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
           <div className="p-3 rounded-2xl bg-white border border-neutral-200/90 space-y-2.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
               {/* Text search */}
-              <div className="lg:col-span-4">
+              <div className="lg:col-span-3">
                 <label className="block text-[11px] font-bold text-neutral-700 mb-1">
                   Qidiruv (nom, brend, marka, mijoz...)
                 </label>
@@ -1155,8 +1195,30 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                 </div>
               </div>
 
+              {/* Product group dropdown filter */}
+              <div className="lg:col-span-3">
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                  Mahsulot guruhi bo&apos;yicha filtrlash
+                </label>
+                <select
+                  value={selectedGroup}
+                  onChange={(e) => setSelectedGroup(e.target.value)}
+                  className="w-full px-3 py-2 bg-neutral-50 focus:bg-white rounded-xl border border-neutral-300 focus:border-indigo-500 text-xs font-semibold text-neutral-900 outline-none transition"
+                >
+                  <option value="all">
+                    Barcha guruhlar ({uniqueProductGroups.length})
+                  </option>
+                  <option value="__empty__">Guruhsizlar</option>
+                  {uniqueProductGroups.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Product dropdown filter */}
-              <div className="lg:col-span-4">
+              <div className="lg:col-span-3">
                 <label className="block text-[11px] font-bold text-neutral-700 mb-1">
                   Mahsulot bo&apos;yicha filtrlash
                 </label>
@@ -1177,7 +1239,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
               </div>
 
               {/* Supplier dropdown filter */}
-              <div className="lg:col-span-4">
+              <div className="lg:col-span-3">
                 <label className="block text-[11px] font-bold text-neutral-700 mb-1 flex items-center gap-1">
                   <Truck className="w-3.5 h-3.5 text-violet-600" />
                   <span>Yetkazib beruvchi bo&apos;yicha filtrlash</span>
@@ -1237,6 +1299,7 @@ export const WarehouseInflowsModal: React.FC<Props> = ({
                     setStartDate('');
                     setEndDate('');
                     setSelectedSupplier('all');
+                    setSelectedGroup('all');
                     setSelectedProductKey('all');
                   }}
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 disabled:opacity-40 transition cursor-pointer"

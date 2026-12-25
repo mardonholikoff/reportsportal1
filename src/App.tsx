@@ -68,6 +68,7 @@ import { AdminProfilesSection } from './components/AdminProfilesSection';
 import { WarehouseIntakeModal } from './components/WarehouseIntakeModal';
 import { WarehouseInventoryModal } from './components/WarehouseInventoryModal';
 import { WarehouseInflowsModal } from './components/WarehouseInflowsModal';
+import { BulkEditClientsModal } from './components/BulkEditClientsModal';
 import { AgentWarehouseTable } from './components/AgentWarehouseTable';
 import { MonthlyPlanProgressCard } from './components/MonthlyPlanProgressCard';
 import { CreateMonthlyPlanModal } from './components/CreateMonthlyPlanModal';
@@ -244,6 +245,7 @@ export default function App() {
   const [isWarehouseInventoryModalOpen, setIsWarehouseInventoryModalOpen] = useState(false);
   const [returnToWarehouseInventory, setReturnToWarehouseInventory] = useState(false);
   const [isWarehouseInflowsModalOpen, setIsWarehouseInflowsModalOpen] = useState(false);
+  const [isBulkEditClientsOpen, setIsBulkEditClientsOpen] = useState(false);
 
   // Monthly Plans state (1 oylik qarz undirish va 1 oylik mahsulot berish rejalari)
   const [monthlyPlans, setMonthlyPlans] = useState<MonthlyPlan[]>(() =>
@@ -2047,6 +2049,32 @@ export default function App() {
     showToast("Reja izohi yangilandi.");
   };
 
+  // Handle Update Planned Action / Amount / Note (from ExecutePlanModal Nakladnoy tab)
+  const handleUpdatePlannedDetails = (
+    planItemId: string,
+    updates: {
+      plannedAction: PlanActionType;
+      plannedAmount?: number;
+      planNote?: string;
+    }
+  ) => {
+    if (guardOfflineMutation('Reja amalini tahrirlash')) return;
+    const currentUsername = user?.username || 'adminc';
+    const deviceMeta = getClientDeviceMetaSync();
+    const updated = storageService.updateDailyPlanDetails(
+      planItemId,
+      updates,
+      currentUsername,
+      deviceMeta
+    );
+    if (!updated) return;
+    syncPlanToFirestore(updated);
+    const freshPlans = storageService.getDailyPlans();
+    setDailyPlans([...freshPlans]);
+    setExecutingPlanItem((prev) => (prev && prev.id === planItemId ? updated : prev));
+    showToast("Rejadagi amal yangilandi.");
+  };
+
   // All client reminders derived from clients
   const allReminders = useMemo(() => {
     const _len = clients.length;
@@ -2587,7 +2615,8 @@ export default function App() {
     planItemId: string,
     closeReason?: string,
     closedWithoutActionOverride?: boolean,
-    closeDate?: string
+    closeDate?: string,
+    actionDoneOverride?: PlanActionType | null
   ) => {
     if (guardOfflineMutation('Rejani yopish')) return;
     const currentUsername = user?.username || 'agentp1';
@@ -2606,7 +2635,8 @@ export default function App() {
       reason,
       closedWithoutActionOverride,
       closeDate,
-      deviceMeta
+      deviceMeta,
+      actionDoneOverride
     );
     if (!success) {
       showToast("Sana noto'g'ri (kelajak sana) yoki shu sanada allaqachon yopilgan reja mavjud!");
@@ -2737,7 +2767,18 @@ export default function App() {
   const handleRemoveDailyPlanItems = (planItemIds: string[], reason: string) => {
     if (guardOfflineMutation("Rejadan olib tashlash")) return;
     const currentUsername = user?.username || 'agentp1';
-    const result = storageService.removeDailyPlanItems(planItemIds, currentUsername, reason);
+    const filteredIds =
+      user?.role === 'admin'
+        ? planItemIds
+        : planItemIds.filter((id) => {
+            const p = dailyPlans.find((item) => item.id === id);
+            return p ? !(p.isClosed || p.status === 'yopildi') : false;
+          });
+    if (filteredIds.length === 0) {
+      showToast("Yopilgan rejadagi mijozni olib tashlab bo'lmaydi!");
+      return;
+    }
+    const result = storageService.removeDailyPlanItems(filteredIds, currentUsername, reason);
     if (result.success && result.removedPlans.length > 0) {
       result.removedPlans.forEach((rp) => {
         deletePlanFromFirestore(rp.id);
@@ -4614,7 +4655,18 @@ export default function App() {
                     </div>
                   </div>
 
-                  <StatsCards stats={stats} userRole={user.role} />
+                  <StatsCards
+                    stats={stats}
+                    userRole={user.role}
+                    onOpenBulkEditClients={
+                      isAdmin
+                        ? () => {
+                            if (guardOfflineMutation('Mijozlarni guruhlab tahrirlash')) return;
+                            setIsBulkEditClientsOpen(true);
+                          }
+                        : undefined
+                    }
+                  />
 
                   <ClientTable
                     clients={clients}
@@ -5135,7 +5187,10 @@ export default function App() {
           onSaveReport={handleSavePlanReport}
           onUpdateSoldProducts={handleUpdateSoldProducts}
           onUpdateFinancialAction={handleUpdateFinancialAction}
-          onCloseWithoutAction={(planId, reason, closeDate) => handleClosePlanItem(planId, reason, true, closeDate)}
+          onCloseWithoutAction={(planId, reason, closeDate, actionDoneOverride) =>
+            handleClosePlanItem(planId, reason, true, closeDate, actionDoneOverride)
+          }
+          onUpdatePlannedDetails={handleUpdatePlannedDetails}
           onSaveReminder={handleSaveReminder}
           onQuickReopen={
             user?.role === 'agent'
@@ -5215,6 +5270,27 @@ export default function App() {
             setIsWarehouseModalOpen(true);
           }}
           onOpenInflowsModal={() => setIsWarehouseInflowsModalOpen(true)}
+          currentUsername={user.username}
+          onProductsBulkUpdated={() => {
+            setWarehouseProducts([...storageService.getWarehouseProducts()]);
+            showToast("Mahsulotlar muvaffaqiyatli yangilandi!");
+          }}
+        />
+      )}
+
+      {/* Admin: Mijozlarni guruhlab tahrirlash modali */}
+      {isAdmin && isBulkEditClientsOpen && (
+        <BulkEditClientsModal
+          isOpen={isBulkEditClientsOpen}
+          onClose={() => setIsBulkEditClientsOpen(false)}
+          clients={clients}
+          currentUsername={user.username}
+          onSaved={(changed) => {
+            setClients([...storageService.getClients()]);
+            if (changed.length > 0) {
+              showToast(`${changed.length} ta mijoz ma'lumotlari yangilandi!`);
+            }
+          }}
         />
       )}
 

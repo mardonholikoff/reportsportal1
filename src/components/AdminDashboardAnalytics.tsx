@@ -4808,6 +4808,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   // =========================================================================
   const [b8Search, setB8Search] = useState('');
   const deferredB8Search = useDeferredValue(b8Search);
+  const [b8SelectedGroup, setB8SelectedGroup] = useState<string>('all');
   const [b8StartDate, setB8StartDate] = useState<string>('');
   const [b8EndDate, setB8EndDate] = useState<string>('');
   const [b8SelectedProductIds, setB8SelectedProductIds] = useState<string[]>([]);
@@ -4818,6 +4819,15 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
   const [b8UnsoldOnly, setB8UnsoldOnly] = useState(false);
   const [b8UnsoldDaysInput, setB8UnsoldDaysInput] = useState<string>('30');
   const [b8IsExporting, setB8IsExporting] = useState(false);
+
+  const b8UniqueGroups = useMemo(() => {
+    const set = new Set<string>();
+    internalProducts.forEach((p) => {
+      const g = (p.productGroup || '').trim();
+      if (g) set.add(g);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'uz'));
+  }, [internalProducts]);
 
   const b8ShiftDaysYmd = (baseYmd: string, deltaDays: number): string => {
     const [y, m, d] = baseYmd.split('-').map(Number);
@@ -4871,12 +4881,16 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
   const b8PickerFilteredProducts = useMemo(() => {
     if (effectiveBlockView !== 'block8') return [];
-    const sorted = [...internalProducts].sort((a, b) =>
-      (a.name || '').localeCompare(b.name || '', 'uz')
-    );
+    const sorted = [...internalProducts]
+      .filter((p) => {
+        if (b8SelectedGroup === 'all') return true;
+        const g = (p.productGroup || '').trim();
+        return b8SelectedGroup === '__empty__' ? !g : g === b8SelectedGroup;
+      })
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'uz'));
     if (!b8ProductPickerSearch.trim()) return sorted;
     return sorted.filter((p) => matchesWarehouseProductSearch(p, b8ProductPickerSearch));
-  }, [effectiveBlockView, internalProducts, b8ProductPickerSearch]);
+  }, [effectiveBlockView, internalProducts, b8SelectedGroup, b8ProductPickerSearch]);
 
   const toggleB8ProductSelection = (productId: string) => {
     setB8SelectedProductIds((prev) =>
@@ -4914,6 +4928,14 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     for (let i = 0; i < internalProducts.length; i++) {
       const p = internalProducts[i];
       if (!p) continue;
+      if (b8SelectedGroup !== 'all') {
+        const g = (p.productGroup || '').trim();
+        if (b8SelectedGroup === '__empty__') {
+          if (g) continue;
+        } else if (g !== b8SelectedGroup) {
+          continue;
+        }
+      }
       if (hasProductPickerFilter && !selectedSet.has(p.id)) continue;
       if (searchActive && !matchesWarehouseProductSearch(p, deferredB8Search)) continue;
 
@@ -4998,6 +5020,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
     internalProducts,
     block8ChronologyMap,
     b8EffectiveWindow,
+    b8SelectedGroup,
     b8SelectedProductIds,
     deferredB8Search,
     b8UnsoldOnly,
@@ -5018,6 +5041,9 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
         parts.push(`Muddat: ${startDate || 'Boshidan'} — ${endDate || 'Bugungacha'}`);
       } else {
         parts.push('Muddat: Barcha vaqt');
+      }
+      if (b8SelectedGroup !== 'all') {
+        parts.push(`Guruh: ${b8SelectedGroup === '__empty__' ? 'Guruhsizlar' : b8SelectedGroup}`);
       }
       if (b8SelectedProductIds.length > 0) {
         parts.push(`Tanlangan mahsulotlar: ${b8SelectedProductIds.length} ta`);
@@ -9715,7 +9741,7 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
 
           {/* Filtrlar va Sotilmaganlar paneli */}
           <div className="p-4 bg-neutral-50/80 border-b border-neutral-200/80 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
               {/* Qidiruv */}
               <div className="relative">
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
@@ -9727,6 +9753,25 @@ export const AdminDashboardAnalytics: React.FC<Props> = ({
                   className="w-full pl-9 pr-3 py-2 text-xs bg-white rounded-xl border border-neutral-300 focus:border-emerald-600 outline-none transition"
                 />
               </div>
+
+              {/* Mahsulot guruhi bo'yicha filtr */}
+              <select
+                value={b8SelectedGroup}
+                onChange={(e) => {
+                  setB8SelectedGroup(e.target.value);
+                  setB8SelectedProductIds([]);
+                }}
+                className="w-full px-3 py-2 text-xs font-bold bg-white rounded-xl border border-neutral-300 focus:border-indigo-600 outline-none transition cursor-pointer"
+                title="Mahsulot guruhi bo'yicha filtrlash"
+              >
+                <option value="all">Barcha guruhlar ({b8UniqueGroups.length})</option>
+                <option value="__empty__">Guruhsizlar</option>
+                {b8UniqueGroups.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
 
               {/* Bir yoki bir nechta mahsulot tanlash */}
               <div className="relative">

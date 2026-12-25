@@ -309,6 +309,7 @@ export interface WarehouseProduct {
   // 1-BLOK: Mahsulot
   brand: string; // Mahsulot brendi
   name: string; // Mahsulot nomi
+  productGroup?: string; // Mahsulot guruhi (ixtiyoriy; mavjud mahsulotlar bo'sh qoladi)
   mark1: string; // Mahsulot markasi 1
   mark2: string; // Mahsulot markasi 2
   extraMarks?: string[]; // Qo'shimcha markalar

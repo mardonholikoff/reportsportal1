@@ -27,6 +27,7 @@ interface Props {
 
 export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
   const [search, setSearch] = useState('');
+  const [selectedGroup, setSelectedGroup] = useState('all');
   const [selectedBrand, setSelectedBrand] = useState('all');
   const [selectedUnit, setSelectedUnit] = useState('all');
   const [stockFilter, setStockFilter] = useState<'all' | 'in_stock' | 'low_stock'>('all');
@@ -89,6 +90,16 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
 
   const [isExportingExcel, setIsExportingExcel] = useState(false);
 
+  // Unique Groups
+  const uniqueGroups = useMemo(() => {
+    const set = new Set<string>();
+    products.forEach((p) => {
+      const g = (p.productGroup || '').trim();
+      if (g) set.add(g);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'uz'));
+  }, [products]);
+
   // Unique Brands
   const uniqueBrands = useMemo(() => {
     const set = new Set<string>();
@@ -116,6 +127,16 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
         // 1. Text search (any word order + Cyrillic-to-Latin)
         if (!matchesWarehouseProductSearch(p, search)) {
           return false;
+        }
+
+        // 1.5 Group filter
+        if (selectedGroup !== 'all') {
+          const g = (p.productGroup || '').trim();
+          if (selectedGroup === '__empty__') {
+            if (g) return false;
+          } else if (g !== selectedGroup) {
+            return false;
+          }
         }
 
         // 2. Brand filter
@@ -161,7 +182,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
         }
         return 0;
       });
-  }, [products, search, selectedBrand, selectedUnit, stockFilter, sortBy, effectivePiecesById]);
+  }, [products, search, selectedGroup, selectedBrand, selectedUnit, stockFilter, sortBy, effectivePiecesById]);
 
   // Summary counts (only physical quantities, NO MONEY)
   const totalPiecesCount = useMemo(() => {
@@ -173,6 +194,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
 
   const isFilterActive =
     search.trim() !== '' ||
+    selectedGroup !== 'all' ||
     selectedBrand !== 'all' ||
     selectedUnit !== 'all' ||
     stockFilter !== 'all' ||
@@ -181,6 +203,7 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
 
   const resetFilters = () => {
     setSearch('');
+    setSelectedGroup('all');
     setSelectedBrand('all');
     setSelectedUnit('all');
     setStockFilter('all');
@@ -350,7 +373,27 @@ export const AgentWarehouseTable: React.FC<Props> = ({ products }) => {
         </div>
 
         {/* Filters Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1 text-xs">
+          {/* Group Filter */}
+          <div>
+            <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+              Mahsulot guruhi
+            </label>
+            <select
+              value={selectedGroup}
+              onChange={(e) => setSelectedGroup(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-neutral-900 outline-none focus:border-indigo-400 font-medium"
+            >
+              <option value="all">Barcha guruhlar</option>
+              <option value="__empty__">Guruhsizlar</option>
+              {uniqueGroups.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Brand Filter */}
           <div>
             <label className="block text-[11px] font-bold text-neutral-700 mb-1">

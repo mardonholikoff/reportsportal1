@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Client, DailyPlanItem } from '../types';
+import { createPortal } from 'react-dom';
+import { Client, DailyPlanItem, PlanActionType } from '../types';
 import { formatMoney, formatDateDMY, getAgentDisplayName } from '../utils/format';
 import {
   storageService,
@@ -46,6 +47,15 @@ import {
 import { requestExportVariant } from '../utils/exportVariantPrompt';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { OFFLINE_READ_ONLY_MESSAGE, guardOfflineMutation } from '../utils/offlineGuard';
+import {
+  PlanActionPart,
+  getPlannedActionParts,
+  getPlanActionPartLabel,
+  combinePlanActionParts,
+  getPlanDoneParts,
+  getPlanRealNote,
+  hasRealFinancialOrProductActions,
+} from '../utils/planActionHelpers';
 
 interface Props {
   plans: DailyPlanItem[];
@@ -63,7 +73,8 @@ interface Props {
     planItemId: string,
     closeReason?: string,
     closedWithoutActionOverride?: boolean,
-    closeDate?: string
+    closeDate?: string,
+    actionDoneOverride?: PlanActionType | null
   ) => void;
   onReopenPlanItems?: (planItemIds: string[], reopenReason: string) => void;
   onRemovePlanItems?: (planItemIds: string[], reason: string) => void;
@@ -75,14 +86,6 @@ interface Props {
     timestamp: number;
   } | null;
 }
-
-const PRESET_CLOSE_REASONS = [
-  "Hisob-kitob va amallar to'liq yakunlandi",
-  "To'lov qabul qilindi, qarz to'liq yopildi",
-  "Tovarlar muvaffaqiyatli topshirildi",
-  "Do'kon yopiq / Mijoz joyida yo'q",
-  "Keyingi kunga qoldirildi",
-];
 
 const PRESET_REOPEN_REASONS = [
   "Qo'shimcha to'lov qabul qilish uchun",
@@ -205,11 +208,11 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
     };
   }, [activeFilterModal]);
 
-  // State for confirming closing of plan item (Oxirgi marta yopish)
+  // State for confirming closing of plan item without financial/product actions
   const [confirmCloseItem, setConfirmCloseItem] = useState<DailyPlanItem | null>(null);
   const [closeReason, setCloseReason] = useState<string>('');
-  const [selectedPresetReason, setSelectedPresetReason] = useState<string>('');
-  const [closeWithoutActionFlag, setCloseWithoutActionFlag] = useState<boolean>(false);
+  const [closeSelectedParts, setCloseSelectedParts] = useState<PlanActionPart[]>([]);
+  const [closeModalError, setCloseModalError] = useState<string | null>(null);
 
   const formatLocalDateKey = (d: Date): string => {
     const y = d.getFullYear();
@@ -219,8 +222,6 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
   };
   const getTodayDateStr = (): string => formatLocalDateKey(new Date());
   const getYesterdayDateStr = (): string => formatLocalDateKey(new Date(Date.now() - 86400000));
-  const getDayBeforeYesterdayDateStr = (): string =>
-    formatLocalDateKey(new Date(Date.now() - 172800000));
   const [confirmCloseDate, setConfirmCloseDate] = useState<string>(() => getTodayDateStr());
 
   // General selection of plan items (can be active or closed)
@@ -489,19 +490,11 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
     setClosureTypeFilter('all');
   };
 
-  // Remove plan items single / bulk handlers (mandatory reason)
-  const handleOpenRemoveSingle = (item: DailyPlanItem, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (guardOfflineMutation('Rejadan olib tashlash')) return;
-    setRemoveModalTargetIds([item.id]);
-    setRemoveReason('');
-    setSelectedRemovePreset('');
-  };
-
+  // Remove plan items bulk handler (only open/unclosed plans, mandatory reason)
   const handleOpenRemoveBulk = () => {
     if (guardOfflineMutation('Rejadan olib tashlash')) return;
     const validSelected = selectedPlanIds.filter((id) =>
-      displayedPlans.some((p) => p.id === id)
+      displayedPlans.some((p) => p.id === id && !(p.isClosed || p.status === 'yopildi'))
     );
     if (validSelected.length === 0) return;
     setRemoveModalTargetIds(validSelected);
@@ -554,28 +547,40 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
       (item as any).lastClosedDateKey ||
       getPlanDateKey(item) ||
       getTodayDateStr();
-    const hasActions =
-      Boolean(item.actionDone) || Boolean(item.actionsHistory && item.actionsHistory.length > 0);
-    const defaultReason = hasActions
-      ? "Hisob-kitob va amallar to'liq yakunlandi"
-      : "Do'kon yopiq / Mijoz joyida yo'q";
-    onClosePlanItem(item.id, defaultReason, !hasActions, closeDate);
-    setSelectedPlanIds((prev) => prev.filter((id) => id !== item.id));
+
+    if (hasRealFinancialOrProductActions(item)) {
+      onClosePlanItem(item.id, "Hisob-kitob va amallar to'liq yakunlandi", false, closeDate);
+      setSelectedPlanIds((prev) => prev.filter((id) => id !== item.id));
+      return;
+    }
+
+    const plannedParts = getPlannedActionParts(item.plannedAction);
+    const options: PlanActionPart[] = plannedParts.length > 0 ? plannedParts : ['telefon', 'joy'];
+    const alreadyDoneParts = getPlanDoneParts(item).filter((p) => options.includes(p));
+
+    setConfirmCloseItem(item);
+    setConfirmCloseDate(closeDate);
+    setCloseSelectedParts(alreadyDoneParts);
+    setCloseReason(getPlanRealNote(item));
+    setCloseModalError(null);
   };
 
   const handleExecuteClose = () => {
     if (guardOfflineMutation('Rejani yopish')) return;
-    if (confirmCloseItem && onClosePlanItem) {
-      const finalReason =
-        closeReason.trim() ||
-        selectedPresetReason ||
-        (closeWithoutActionFlag ? 'Bajarilmasdan yopildi' : 'Amallar yakunlandi');
-      onClosePlanItem(confirmCloseItem.id, finalReason, closeWithoutActionFlag, confirmCloseDate);
-      setConfirmCloseItem(null);
-      setCloseReason('');
-      setSelectedPresetReason('');
-      setCloseWithoutActionFlag(false);
+    if (!confirmCloseItem || !onClosePlanItem) return;
+    const cleanNote = closeReason.trim();
+    if (!cleanNote) {
+      setCloseModalError('Iltimos, izoh yozing — bu maydon majburiy!');
+      return;
     }
+    const doneOverride: PlanActionType | null =
+      combinePlanActionParts(closeSelectedParts) || null;
+    onClosePlanItem(confirmCloseItem.id, cleanNote, true, confirmCloseDate, doneOverride);
+    setSelectedPlanIds((prev) => prev.filter((id) => id !== confirmCloseItem.id));
+    setConfirmCloseItem(null);
+    setCloseReason('');
+    setCloseSelectedParts([]);
+    setCloseModalError(null);
   };
 
   const reopenModalClients = useMemo(() => {
@@ -843,21 +848,25 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
               </button>
             )}
 
-            {/* Remove from plan button if any items are selected */}
-            {selectedPlanIds.filter((id) => displayedPlans.some((p) => p.id === id)).length > 0 && (
-              <button
-                type="button"
-                onClick={handleOpenRemoveBulk}
-                disabled={!isOnline}
-                title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>
-                  Rejadan olib tashlash ({selectedPlanIds.filter((id) => displayedPlans.some((p) => p.id === id)).length} ta)
-                </span>
-              </button>
-            )}
+            {/* Remove from plan button only if any open (unclosed) items are selected */}
+            {(() => {
+              const removableCount = selectedPlanIds.filter((id) =>
+                displayedPlans.some((p) => p.id === id && !(p.isClosed || p.status === 'yopildi'))
+              ).length;
+              if (removableCount === 0) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={handleOpenRemoveBulk}
+                  disabled={!isOnline}
+                  title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : undefined}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Rejadan olib tashlash ({removableCount} ta)</span>
+                </button>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -1352,11 +1361,11 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                   );
                                 })()}
                               </div>
-                            ) : (
+                            ) : !isClosed ? (
                               <span className="text-neutral-400 italic text-[11px] block">
                                 Bajarilishi kutilmoqda
                               </span>
-                            )}
+                            ) : null}
                           </div>
                         </td>
 
@@ -1394,10 +1403,25 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                               </div>
                             ) : item.plannedAmount && item.plannedAmount > 0 ? (
                               <div
-                                className="font-mono font-semibold text-neutral-600 text-[10px]"
-                                title="Rejadagi undirish summasi"
+                                className={`font-mono font-semibold text-[10px] text-right ${
+                                  isClosed ? 'text-rose-700' : 'text-neutral-600'
+                                }`}
+                                title={
+                                  isClosed
+                                    ? 'Rejadagi undirish summasi bajarilmadi'
+                                    : 'Rejadagi undirish summasi'
+                                }
                               >
-                                Reja: {formatMoney(item.plannedAmount)}
+                                {isClosed ? (
+                                  <span className="inline-flex items-center justify-end gap-1 flex-wrap">
+                                    <span className="font-sans font-bold text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
+                                      Bajarilmadi
+                                    </span>
+                                    <span>Reja: {formatMoney(item.plannedAmount)}</span>
+                                  </span>
+                                ) : (
+                                  `Reja: ${formatMoney(item.plannedAmount)}`
+                                )}
                               </div>
                             ) : (
                               <span className="text-neutral-400 text-xs">-</span>
@@ -1462,16 +1486,6 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                                     >
                                       <Unlock className="w-3 h-3" />
                                       <span>Qayta ochish</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={!isOnline}
-                                      onClick={(e) => handleOpenRemoveSingle(item, e)}
-                                      className="px-1.5 py-1 rounded-lg border border-neutral-300 hover:border-rose-300 hover:bg-rose-50 text-neutral-600 hover:text-rose-700 text-[10px] font-bold transition flex items-center gap-0.5 cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
-                                      title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Rejadan olib tashlash'}
-                                    >
-                                      <Trash2 className="w-3 h-3 text-rose-600" />
-                                      <span>Olib tashlash</span>
                                     </button>
                                   </div>
                                 </div>
@@ -1587,15 +1601,6 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
                               title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Qayta ochish'}
                             >
                               <Unlock className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!isOnline}
-                              onClick={(e) => handleOpenRemoveSingle(item, e)}
-                              className="px-2 py-1 rounded-lg border border-neutral-300 hover:border-rose-300 text-neutral-600 hover:text-rose-700 hover:bg-rose-50 text-[10px] font-bold cursor-pointer flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed"
-                              title={!isOnline ? OFFLINE_READ_ONLY_MESSAGE : 'Rejadan olib tashlash'}
-                            >
-                              <Trash2 className="w-3 h-3 text-rose-600" />
                             </button>
                           </>
                         )}
@@ -1884,189 +1889,148 @@ export const AgentDailyPlanTable: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Confirmation Modal: Oxirgi marta yopish & Sabab kiritish (Compact, mobile-safe with sticky footer) */}
-      {confirmCloseItem && isOnline && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 animate-in fade-in duration-150"
-        >
-          <div className="bg-white rounded-2xl sm:rounded-3xl max-w-md w-full max-h-[86dvh] flex flex-col overflow-hidden shadow-2xl border border-rose-100">
-            {/* Compact Header */}
-            <div className="px-4 py-3 border-b border-rose-100 bg-rose-50/40 flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2.5 text-rose-700 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-rose-100 flex items-center justify-center shrink-0">
-                  <Lock className="w-4 h-4 text-rose-700" />
-                </div>
+      {/* Close Without Financial/Product Action Modal (matches ExecutePlanModal) */}
+      {confirmCloseItem &&
+        isOnline &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[9999] bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setConfirmCloseItem(null)}
+          >
+            <div
+              className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-rose-100 overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3.5 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <h3 className="text-sm sm:text-base font-bold font-display text-neutral-900 truncate">
-                    Rejani yopish
-                  </h3>
-                  <p className="text-[11px] text-neutral-500 truncate">
+                  <div className="text-[11px] font-bold text-rose-800">
+                    Rejani yopish (amalsiz)
+                  </div>
+                  <div className="text-sm font-extrabold text-neutral-900 truncate">
                     {confirmCloseItem.clientName}
-                  </p>
+                  </div>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setConfirmCloseItem(null)}
-                className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 cursor-pointer shrink-0"
-                aria-label="Yopish"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Scrollable Compact Body */}
-            <div className="p-3.5 sm:p-4 overflow-y-auto flex-1 space-y-2.5 text-xs">
-              {/* Client & Plan Date compact summary */}
-              <div className="p-2.5 rounded-xl bg-rose-50/70 border border-rose-200 flex items-center justify-between flex-wrap gap-1.5 text-[11px]">
-                <span className="font-semibold text-rose-950 truncate">
-                  Mijoz: <strong className="font-bold">{confirmCloseItem.clientName}</strong>
-                </span>
-                <span className="inline-flex items-center gap-1 text-neutral-700 bg-white px-2 py-0.5 rounded-md border border-neutral-200 font-mono">
-                  <Calendar className="w-3 h-3 text-rose-700 shrink-0" />
-                  <span>{formatDateDMY(confirmCloseItem.planDate || confirmCloseItem.createdAt)}</span>
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmCloseItem(null)}
+                  className="w-8 h-8 rounded-xl bg-white hover:bg-rose-100 border border-rose-200 flex items-center justify-center text-neutral-600 cursor-pointer shrink-0"
+                  aria-label="Yopish"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              {/* Compact Closure Date Picker */}
-              <div className="p-2.5 rounded-xl border bg-white border-neutral-200 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="font-bold text-neutral-800 flex items-center gap-1 text-[11px]">
-                    <Calendar className="w-3.5 h-3.5 text-rose-700" />
-                    <span>Yopish sanasi:</span>
-                  </span>
-                  <span className="text-[11px] text-neutral-500 font-mono font-semibold">
-                    {formatDateDMY(confirmCloseDate)}
-                  </span>
-                </div>
+              <div className="p-5 space-y-4">
+                <p className="text-xs text-neutral-600 leading-relaxed">
+                  Hech qanday moliyaviy yoki mahsulot amaliyoti bajarilmadi. Rejadagi qaysi amal(lar) bajarilganini belgilang va majburiy izoh yozing.
+                </p>
 
-                <div className="flex items-center gap-1 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmCloseDate(getTodayDateStr())}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                      confirmCloseDate === getTodayDateStr()
-                        ? 'bg-rose-700 text-white shadow-2xs'
-                        : 'bg-neutral-50 text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
-                    }`}
-                  >
-                    Bugun
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmCloseDate(getYesterdayDateStr())}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                      confirmCloseDate === getYesterdayDateStr()
-                        ? 'bg-rose-700 text-white shadow-2xs'
-                        : 'bg-neutral-50 text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
-                    }`}
-                  >
-                    Kecha
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmCloseDate(getDayBeforeYesterdayDateStr())}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                      confirmCloseDate === getDayBeforeYesterdayDateStr()
-                        ? 'bg-rose-700 text-white shadow-2xs'
-                        : 'bg-neutral-50 text-neutral-700 border border-neutral-200 hover:bg-neutral-100'
-                    }`}
-                  >
-                    Kechadan oldin
-                  </button>
-                  <input
-                    type="date"
-                    value={confirmCloseDate}
+                {(() => {
+                  const plannedParts = getPlannedActionParts(confirmCloseItem.plannedAction);
+                  const options: PlanActionPart[] =
+                    plannedParts.length > 0 ? plannedParts : ['telefon', 'joy'];
+                  return (
+                    <div className="space-y-2">
+                      <label className="block text-xs font-bold text-neutral-800">
+                        Qaysi amal bajarildi?
+                      </label>
+                      {options.map((part) => {
+                        const checked = closeSelectedParts.includes(part);
+                        return (
+                          <button
+                            key={part}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={checked}
+                            onClick={() =>
+                              setCloseSelectedParts((prev) =>
+                                prev.includes(part)
+                                  ? prev.filter((p) => p !== part)
+                                  : [...prev, part]
+                              )
+                            }
+                            className={`w-full px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-between gap-3 cursor-pointer transition ${
+                              checked
+                                ? 'bg-emerald-50 text-emerald-950 border-emerald-500 ring-1 ring-emerald-500/30'
+                                : 'bg-white text-neutral-800 border-neutral-300 hover:bg-neutral-50'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition ${
+                                  checked
+                                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                                    : 'bg-white border-neutral-300 text-transparent'
+                                }`}
+                              >
+                                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                              </span>
+                              <span className="truncate">{getPlanActionPartLabel(part)}</span>
+                            </span>
+                            <span
+                              className={`text-[11px] font-bold px-2 py-0.5 rounded-md shrink-0 ${
+                                checked
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-neutral-100 text-neutral-500'
+                              }`}
+                            >
+                              {checked ? 'Bajarildi' : 'Bajarilmadi'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-neutral-800">
+                    Izoh <span className="text-rose-600">* (majburiy)</span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={closeReason}
                     onChange={(e) => {
-                      if (e.target.value) setConfirmCloseDate(e.target.value);
+                      setCloseReason(e.target.value);
+                      if (closeModalError) setCloseModalError(null);
                     }}
-                    className="px-2 py-0.5 rounded-lg border border-neutral-200 bg-neutral-50 text-[11px] font-bold font-mono text-neutral-900 focus:outline-none cursor-pointer"
+                    placeholder="Masalan: Mijoz keyingi hafta to'lashini aytdi / Do'konda yo'q edi..."
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none resize-none ${
+                      closeModalError
+                        ? 'border-rose-500 bg-rose-50/40'
+                        : 'border-neutral-300 focus:border-rose-500'
+                    }`}
                   />
+                  {closeModalError && (
+                    <div className="text-xs font-bold text-rose-600">{closeModalError}</div>
+                  )}
                 </div>
               </div>
 
-              {/* Status badge */}
-              <div className="px-2.5 py-1.5 rounded-xl border bg-neutral-50 border-neutral-200 flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-bold text-neutral-700">Yopilish holati:</span>
-                {closeWithoutActionFlag ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 font-bold">
-                    <Lock className="w-3 h-3 text-amber-700" />
-                    <span>Bajarilmasdan yopildi</span>
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold">
-                    <CheckCircle2 className="w-3 h-3 text-emerald-700" />
-                    <span>Bajarib yopilgan</span>
-                  </span>
-                )}
-              </div>
-
-              {/* Reason selector & input */}
-              <div className="space-y-1.5">
-                <label className="block text-[11px] font-bold text-neutral-700">
-                  Yopilish sababi: <span className="text-rose-600">*</span>
-                </label>
-
-                <div className="flex flex-wrap gap-1">
-                  {PRESET_CLOSE_REASONS.map((reason) => {
-                    const isSelected = selectedPresetReason === reason && closeReason === reason;
-                    return (
-                      <button
-                        key={reason}
-                        type="button"
-                        onClick={() => {
-                          setSelectedPresetReason(reason);
-                          setCloseReason(reason);
-                        }}
-                        className={`text-[11px] px-2 py-1 rounded-lg border transition-all text-left font-medium cursor-pointer ${
-                          isSelected
-                            ? 'bg-rose-700 border-rose-700 text-white shadow-2xs font-semibold'
-                            : 'bg-neutral-50 border-neutral-200 text-neutral-700 hover:bg-neutral-100'
-                        }`}
-                      >
-                        {reason}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <input
-                  type="text"
-                  value={closeReason}
-                  onChange={(e) => {
-                    setCloseReason(e.target.value);
-                    setSelectedPresetReason(e.target.value);
-                  }}
-                  placeholder="Yopilish sababini kiriting..."
-                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-rose-500"
-                />
+              <div className="px-5 py-3.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmCloseItem(null)}
+                  className="px-4 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-bold text-neutral-700 cursor-pointer"
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExecuteClose}
+                  className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Saqlash va yopish</span>
+                </button>
               </div>
             </div>
-
-            {/* Sticky Footer always visible on mobile */}
-            <div className="px-4 py-2.5 border-t border-neutral-100 bg-neutral-50/80 flex items-center justify-end gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setConfirmCloseItem(null)}
-                className="px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-700 hover:bg-neutral-50 min-h-[36px] cursor-pointer"
-              >
-                Bekor qilish
-              </button>
-              <button
-                type="button"
-                disabled={!closeReason.trim()}
-                onClick={handleExecuteClose}
-                className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-xs min-h-[36px] flex items-center gap-1.5 cursor-pointer"
-              >
-                <Lock className="w-3.5 h-3.5" />
-                <span>Yopish</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Dedicated Small Popup Modals for Date, Closure Status & Payment Filters */}
       {activeFilterModal && (

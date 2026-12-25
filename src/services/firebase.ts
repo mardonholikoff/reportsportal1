@@ -1435,9 +1435,14 @@ function mergeTwoCloudPayloads(
       winner.secondaryName !== undefined
         ? winner.secondaryName
         : loser.secondaryName;
+    const resolvedGroup =
+      winner.productGroup !== undefined
+        ? winner.productGroup
+        : loser.productGroup;
     whMap.set(w.id, {
       ...winner,
       ...(resolvedSecondary ? { secondaryName: resolvedSecondary } : { secondaryName: undefined }),
+      ...(resolvedGroup ? { productGroup: resolvedGroup } : { productGroup: undefined }),
       initialIntakeDate: winner.initialIntakeDate || loser.initialIntakeDate,
       initialIntakeUnitType: winner.initialIntakeUnitType || loser.initialIntakeUnitType,
       initialIntakeQuantity: winner.initialIntakeQuantity ?? loser.initialIntakeQuantity,
@@ -1617,7 +1622,7 @@ function computeStateSignature(state: CloudStatePayload): string {
   const wSig = (state.warehouseProducts || [])
     .map(
       (w) =>
-        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}:${w.secondaryName || ''}`
+        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}:${w.secondaryName || ''}:${w.productGroup || ''}:${w.brand || ''}`
     )
     .sort()
     .join('|');
@@ -2763,7 +2768,7 @@ function computeWarehouseSliceSig(items: WarehouseProduct[]): string {
   return items
     .map(
       (w) =>
-        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}:${w.secondaryName || ''}`
+        `${w.id}:${(w as any).updatedAt || ''}:${w.totalPieces}:${w.initialTotalPieces ?? ''}:${w.initialEditCount ?? 0}:${(w.stockHistory || []).length}:${w.secondaryName || ''}:${w.productGroup || ''}:${w.brand || ''}`
     )
     .sort()
     .join('|');
@@ -3495,9 +3500,14 @@ async function syncBidirectionalCloudAndRelay(
           winner.secondaryName !== undefined
             ? winner.secondaryName
             : loser.secondaryName;
+        const resolvedGroup =
+          winner.productGroup !== undefined
+            ? winner.productGroup
+            : loser.productGroup;
         whMap.set(w.id, {
           ...winner,
           ...(resolvedSecondary ? { secondaryName: resolvedSecondary } : { secondaryName: undefined }),
+          ...(resolvedGroup ? { productGroup: resolvedGroup } : { productGroup: undefined }),
           initialIntakeDate: winner.initialIntakeDate || loser.initialIntakeDate,
           initialIntakeUnitType: winner.initialIntakeUnitType || loser.initialIntakeUnitType,
           initialIntakeQuantity: winner.initialIntakeQuantity ?? loser.initialIntakeQuantity,

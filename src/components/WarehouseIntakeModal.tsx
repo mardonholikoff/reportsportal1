@@ -57,9 +57,19 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
   // 1-BLOK: Mahsulot
   const [brand, setBrand] = useState('');
   const [name, setName] = useState('');
+  const [productGroup, setProductGroup] = useState('');
   const [mark1, setMark1] = useState('');
   const [mark2, setMark2] = useState('');
   const [extraMarks, setExtraMarks] = useState<string[]>([]);
+
+  const existingGroups = useMemo(() => {
+    const set = new Set<string>();
+    (storageService.getWarehouseProducts() || []).forEach((p) => {
+      const g = (p.productGroup || '').trim();
+      if (g) set.add(g);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'uz'));
+  }, [isOpen]);
 
   // 2-BLOK: O'lcham
   // 2.1:
@@ -103,6 +113,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
     if (editingProduct) {
       setBrand(editingProduct.brand || '');
       setName(editingProduct.name || '');
+      setProductGroup(editingProduct.productGroup || '');
       setMark1(editingProduct.mark1 || '');
       setMark2(editingProduct.mark2 || '');
       setExtraMarks(editingProduct.extraMarks ? [...editingProduct.extraMarks] : []);
@@ -152,6 +163,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
     } else {
       setBrand('');
       setName('');
+      setProductGroup('');
       setMark1('');
       setMark2('');
       setExtraMarks([]);
@@ -458,6 +470,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
     const payload: Omit<WarehouseProduct, 'id' | 'createdAt'> = {
       brand: brand.trim(),
       name: name.trim(),
+      productGroup: productGroup.trim() || undefined,
       mark1: mark1.trim(),
       mark2: mark2.trim(),
       extraMarks: extraMarks.map((m) => m.trim()).filter(Boolean),
@@ -531,6 +544,7 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
 
       addDiff('Brend', editingProduct.brand || '', payload.brand);
       addDiff('Mahsulot nomi', editingProduct.name || '', payload.name);
+      addDiff('Mahsulot guruhi', editingProduct.productGroup || '', payload.productGroup || '');
       addDiff('Marka 1', editingProduct.mark1 || '', payload.mark1 || '');
       addDiff('Marka 2', editingProduct.mark2 || '', payload.mark2 || '');
       addDiff(
@@ -720,10 +734,42 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                 />
               </div>
 
-              {/* 3-qator: Mahsulot markasi 1 (majburiy emas) */}
+              {/* 3-qator: Mahsulot guruhi (eski guruhlardan tanlash yoki yangi kiritish) */}
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-neutral-800 mb-1">
+                  3-qator: Mahsulot guruhi
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {existingGroups.length > 0 && (
+                    <select
+                      value={existingGroups.includes(productGroup) ? productGroup : ''}
+                      onChange={(e) => setProductGroup(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-xl border border-neutral-300 text-neutral-900 text-xs sm:text-sm focus:outline-rose-600 focus:border-rose-600 bg-neutral-50"
+                    >
+                      <option value="">Oldingi guruhlardan tanlash...</option>
+                      {existingGroups.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type="text"
+                    value={productGroup}
+                    onChange={(e) => setProductGroup(e.target.value)}
+                    placeholder="Masalan: Moylash materiallari, Qurilish, Ichimliklar"
+                    className={`w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-neutral-900 text-xs sm:text-sm focus:outline-rose-600 focus:border-rose-600 bg-white ${
+                      existingGroups.length === 0 ? 'sm:col-span-2' : ''
+                    }`}
+                  />
+                </div>
+              </div>
+
+              {/* 4-qator: Mahsulot markasi 1 (majburiy emas) */}
               <div>
                 <label className="block text-xs font-bold text-neutral-800 mb-1">
-                  3-qator: Mahsulot markasi 1
+                  4-qator: Mahsulot markasi 1
                 </label>
                 <input
                   type="text"
@@ -734,10 +780,10 @@ export const WarehouseIntakeModal: React.FC<Props> = ({
                 />
               </div>
 
-              {/* 4-qator: Mahsulot markasi 2 */}
+              {/* 5-qator: Mahsulot markasi 2 */}
               <div>
                 <label className="block text-xs font-bold text-neutral-800 mb-1">
-                  4-qator: Mahsulot markasi 2
+                  5-qator: Mahsulot markasi 2
                 </label>
                 <input
                   type="text"

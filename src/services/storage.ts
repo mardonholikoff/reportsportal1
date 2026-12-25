@@ -2202,6 +2202,84 @@ class StorageService {
     return true;
   }
 
+  // Rejadagi mijoz uchun rejalashtirilgan amal, summa va izohni tahrirlash
+  public updateDailyPlanDetails(
+    planItemId: string,
+    updates: {
+      plannedAction: PlanActionType;
+      plannedAmount?: number;
+      planNote?: string;
+    },
+    author = 'adminc',
+    deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
+  ): DailyPlanItem | null {
+    if (guardOfflineMutation('Reja amalini tahrirlash')) return null;
+    const plans = this.getDailyPlans();
+    const index = plans.findIndex((p) => p.id === planItemId);
+    if (index === -1) return null;
+    const plan = plans[index];
+    const oldAction = plan.plannedAction || '';
+    const oldAmount = plan.plannedAmount || 0;
+    const oldNote = (plan.planNote || '').trim();
+    const nextAmount =
+      updates.plannedAmount !== undefined && updates.plannedAmount > 0
+        ? Math.round(updates.plannedAmount * 100) / 100
+        : undefined;
+    const nextNote = (updates.planNote || '').trim();
+
+    const changes: DailyPlanChangeDetail[] = [];
+    if (oldAction !== updates.plannedAction) {
+      changes.push({
+        field: 'Rejadagi amal',
+        before: oldAction || "Belgilanmagan",
+        after: updates.plannedAction,
+      });
+    }
+    if (oldAmount !== (nextAmount || 0)) {
+      changes.push({
+        field: 'Undirish rejasi',
+        before: oldAmount > 0 ? `$${oldAmount}` : "Yo'q",
+        after: nextAmount ? `$${nextAmount}` : "Yo'q",
+      });
+    }
+    if (oldNote !== nextNote) {
+      changes.push({
+        field: 'Reja izohi',
+        before: oldNote || "Izoh yo'q",
+        after: nextNote || "Izoh olib tashlandi",
+      });
+    }
+
+    if (changes.length > 0) {
+      const originalAuthor = plan.createdBy || plan.agentUsername;
+      const { wasClosed, editContext } = resolvePlanEditContext(plan);
+      const history = [...(plan.changeHistory || [])];
+      history.unshift({
+        id: 'chg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        timestamp: new Date().toISOString(),
+        planDate: getPlanDateKey(plan),
+        actionKind: 'note_updated',
+        changedBy: author,
+        originalAuthor,
+        summary: `Rejadagi amal tahrirlandi`,
+        changes,
+        ipAddress: deviceMeta?.ipAddress,
+        macAddress: deviceMeta?.macAddress,
+        deviceInfo: deviceMeta?.deviceInfo,
+        wasClosed,
+        editContext,
+      });
+      plan.changeHistory = history;
+    }
+
+    plan.plannedAction = updates.plannedAction;
+    plan.plannedAmount = nextAmount;
+    plan.planNote = nextNote || undefined;
+    (plan as any).updatedAt = new Date().toISOString();
+    this.saveDailyPlans(plans);
+    return { ...plan };
+  }
+
   private validatePlanDeliveryAndDate(
     plan: DailyPlanItem,
     allPlans: DailyPlanItem[],
@@ -4326,7 +4404,8 @@ class StorageService {
     closeReason?: string,
     closedWithoutActionOverride?: boolean,
     customCloseDate?: string,
-    deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string }
+    deviceMeta?: { ipAddress?: string; macAddress?: string; deviceInfo?: string },
+    actionDoneOverride?: PlanActionType | null
   ): boolean {
     if (guardOfflineMutation('Rejani yopish')) return false;
     const plans = this.getDailyPlans();
@@ -4496,6 +4575,16 @@ class StorageService {
         }
         p.closedBy = author;
         p.closeReason = finalReason;
+        if (actionDoneOverride !== undefined) {
+          if (actionDoneOverride === null) {
+            delete p.actionDone;
+          } else {
+            p.actionDone = actionDoneOverride;
+          }
+          if (isUnperformedClose && finalReason && !p.reportNote) {
+            p.reportNote = finalReason;
+          }
+        }
         if (snapDebt !== undefined && snapAdvance !== undefined) {
           p.closedClientDebt = snapDebt;
           p.closedClientAdvance = snapAdvance;
@@ -5318,6 +5407,10 @@ class StorageService {
       id: existing.id,
       createdAt: existing.createdAt,
       currency: 'USD',
+      productGroup:
+        productData.productGroup !== undefined
+          ? productData.productGroup.trim() || undefined
+          : existing.productGroup,
       secondaryName:
         productData.secondaryName !== undefined
           ? productData.secondaryName.trim() || undefined
@@ -5369,6 +5462,94 @@ class StorageService {
       this.saveWarehouseProducts(nextProducts);
     }
     return changedProducts;
+  }
+
+  public bulkUpdateWarehouseProducts(
+    ids: string[],
+    patch: { productGroup?: string; brand?: string }
+  ): WarehouseProduct[] {
+    if (guardOfflineMutation('Mahsulotlarni guruhlab tahrirlash')) return [];
+    if (!Array.isArray(ids) || ids.length === 0) return [];
+    const hasGroup = patch.productGroup !== undefined;
+    const hasBrand = patch.brand !== undefined;
+    if (!hasGroup && !hasBrand) return [];
+
+    const idSet = new Set(ids);
+    const products = [...this.getWarehouseProducts()];
+    const nowIso = new Date().toISOString();
+    const changedProducts: WarehouseProduct[] = [];
+
+    const nextProducts = products.map((p) => {
+      if (!idSet.has(p.id)) return p;
+      const nextGroup = hasGroup ? (patch.productGroup || '').replace(/\s+/g, ' ').trim() : p.productGroup;
+      const nextBrand = hasBrand ? (patch.brand || '').replace(/\s+/g, ' ').trim() : p.brand;
+      const groupChanged = hasGroup && (nextGroup || '') !== (p.productGroup || '').trim();
+      const brandChanged = hasBrand && Boolean(nextBrand) && nextBrand !== (p.brand || '').trim();
+      if (!groupChanged && !brandChanged) return p;
+
+      const updated: WarehouseProduct = {
+        ...p,
+        ...(hasGroup ? { productGroup: nextGroup || undefined } : {}),
+        ...(brandChanged && nextBrand ? { brand: nextBrand } : {}),
+      };
+      (updated as any).updatedAt = nowIso;
+      changedProducts.push(updated);
+      return updated;
+    });
+
+    if (changedProducts.length > 0) {
+      this.saveWarehouseProducts(nextProducts);
+    }
+    return changedProducts;
+  }
+
+  public bulkUpdateClients(
+    ids: string[],
+    patch: {
+      assignedAgent?: string;
+      businessType?: string;
+      region?: string;
+      district?: string;
+    },
+    author: string = 'adminc'
+  ): Client[] {
+    if (guardOfflineMutation('Mijozlarni guruhlab tahrirlash')) return [];
+    if (!Array.isArray(ids) || ids.length === 0) return [];
+    const changedClients: Client[] = [];
+    const nowIso = new Date().toISOString();
+
+    for (const id of ids) {
+      const existing = this.getClientById(id);
+      if (!existing) continue;
+      const updates: Partial<Omit<Client, 'id'>> = {};
+      if (patch.assignedAgent !== undefined && patch.assignedAgent.trim()) {
+        updates.assignedAgent = patch.assignedAgent.trim();
+      }
+      if (patch.businessType !== undefined) {
+        updates.businessType = patch.businessType.trim();
+      }
+      if (patch.region !== undefined) {
+        updates.region = patch.region.trim();
+      }
+      if (patch.district !== undefined) {
+        updates.district = patch.district.trim();
+      }
+      if (Object.keys(updates).length === 0) continue;
+
+      if (updates.region !== undefined || updates.district !== undefined) {
+        const nextReg = updates.region !== undefined ? updates.region : existing.region || '';
+        const nextDist = updates.district !== undefined ? updates.district : existing.district || '';
+        const nextLandmark = existing.landmark || '';
+        updates.address = [nextReg, nextDist, nextLandmark].filter(Boolean).join(', ') || existing.address;
+      }
+      updates.updatedAt = nowIso;
+      const updated = this.updateClient(id, updates);
+      if (updated) {
+        changedClients.push(updated);
+      }
+    }
+    void author;
+    return changedClients;
   }
 
   public updateWarehouseInitialStock(

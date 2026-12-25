@@ -14,6 +14,18 @@ import {
   EMPTY_CLIENT_LAST_OPERATIONS,
 } from '../utils/clientActivityDates';
 import { RejaPrintModal } from './RejaPrintModal';
+import { NakladnayaSheet } from './NakladnayaSheet';
+import { extractYukXatiData } from '../utils/yukXatiPdf';
+import {
+  PlanActionPart,
+  formatPlannedActionText,
+  getPlanActionPartDoneLabel,
+  getPlanActionPartLabel,
+  getPlanDoneParts,
+  getPlanRealNote,
+  getPlannedActionParts,
+  hasRealFinancialOrProductActions,
+} from '../utils/planActionHelpers';
 import { StickyTableWrapper } from './StickyTableWrapper';
 import {
   Users,
@@ -43,6 +55,7 @@ import {
   Trash2,
   FileSpreadsheet,
   Edit3,
+  XCircle,
 } from 'lucide-react';
 import { exportPlansDetailedToExcel } from '../utils/exportPlansDetailedExcel';
 import { requestExportVariant } from '../utils/exportVariantPrompt';
@@ -87,12 +100,12 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
   const isOnline = useOnlineStatus();
   const [searchTerm, setSearchTerm] = useState('');
   const [highlightedPlanId, setHighlightedPlanId] = useState<string | null>(null);
-  // Admin kirganda birinchi bo'lib hali bajarilib yopilmaganlar ('jarayonda') ko'rinadi, yopilganlar faqat 'bajarildi'da turadi
-  const [statusFilter, setStatusFilter] = useState<'jarayonda' | 'bajarildi' | 'all'>('jarayonda');
+  // Admin kirganda default bugungi barcha ochiq va yopiq rejadagi mijozlar ko'rinadi
+  const [statusFilter, setStatusFilter] = useState<'jarayonda' | 'bajarildi' | 'all'>('all');
   const [selectedAgent, setSelectedAgent] = useState<string>('all');
 
   // Date filter state: 'all' | 'today' | 'yesterday' | 'custom'
-  const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'yesterday' | 'custom'>('all');
+  const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'yesterday' | 'custom'>('today');
   const [customDate, setCustomDate] = useState<string>('');
 
   // Payment filter & sort: 'all' | 'paid_only' | 'last_paid' | 'most_paid'
@@ -1732,203 +1745,253 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
                       </div>
                     </td>
 
-                    {/* Reja izohi va Undirish maqsadi */}
+                    {/* Reja izohi (faqat oddiy izoh bo'lsa ko'rinadi) */}
                     <td className="py-3 px-3 max-w-[190px] text-[11px] border-b border-black" title={item.planNote}>
-                      <div className="space-y-1">
-                        {item.plannedAmount !== undefined && item.plannedAmount > 0 && (
-                          <span className="font-mono font-bold text-emerald-900 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 block truncate">
-                            Undirish rejasi: {formatMoney(item.plannedAmount)}
-                          </span>
-                        )}
-                        {item.planNote ? (
-                          <span className="font-medium text-neutral-800 bg-neutral-100 px-2 py-0.5 rounded border border-neutral-200 block whitespace-normal break-words">
-                            Izoh: {item.planNote}
-                          </span>
-                        ) : (
-                          !(item.plannedAmount && item.plannedAmount > 0) && (
-                            <span className="text-neutral-400 italic">-</span>
-                          )
-                        )}
-                      </div>
+                      {item.planNote && item.planNote.trim() ? (
+                        <span className="font-medium text-neutral-800 bg-neutral-100 px-2 py-0.5 rounded border border-neutral-200 block whitespace-normal break-words">
+                          {item.planNote}
+                        </span>
+                      ) : (
+                        <span className="text-neutral-400 italic">-</span>
+                      )}
                     </td>
 
                     {/* HOLATI + QAYTA OCHISH IZOHI (Faqat admin panelda ko'rinadi) */}
-                    <td className="py-3 px-3.5 min-w-[210px] max-w-[280px] align-top border-b border-black">
-                      {isCompleted ? (
-                        <div className="space-y-1">
-                          {isPlanClosedWithoutAction(item) ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 whitespace-nowrap">
-                              <Lock className="w-3.5 h-3.5 text-amber-700" />
-                              <span>Bajarilmasdan yopilgan</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
-                              <span>Bajarib yopilgan</span>
-                            </span>
-                          )}
-                          <span className="text-[10px] text-emerald-800 block font-semibold">
-                            {isClosed
-                              ? isPlanClosedWithoutAction(item)
-                                ? 'Amal bajarilmasdan yopilgan'
-                                : `Amal bajarilib yopilgan (${actions.length} ta amal)`
-                              : item.actionDone
-                              ? `Amal: ${formatActionLabel(item.actionDone)}`
-                              : `${actions.length} ta amal bajarilgan`}
-                          </span>
-                          {isClosed && item.closeReason && (
-                            <span
-                              className="text-[10.5px] text-rose-800 font-bold block bg-rose-50 px-2 py-1 rounded border border-rose-200 whitespace-normal break-words leading-snug"
-                              title={`Yopilish sababi: ${item.closeReason}`}
-                            >
-                              Sabab: {item.closeReason}
-                            </span>
-                          )}
-                          {isClosed && item.closedBy && (
-                            <span className="text-[9px] text-neutral-400 block font-mono">
-                              {getAgentDisplayName(item.closedBy)} tomonidan
-                            </span>
-                          )}
-                          {item.reopenReason && (
-                            <div
-                              className="mt-1 p-1.5 rounded-lg bg-purple-50 border border-purple-200 text-[10px] text-purple-950 max-w-[210px] whitespace-normal"
-                              title={`Qayta ochish izohi: ${item.reopenReason}`}
-                            >
-                              <div className="font-bold flex items-center gap-1 text-purple-900">
-                                <Unlock className="w-2.5 h-2.5 shrink-0" />
-                                <span>Qayta ochilgan ({formatDateDMY(item.reopenedAt)})</span>
-                              </div>
-                              <div className="font-medium mt-0.5">
-                                Izoh: "{item.reopenReason}"
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="space-y-1">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
-                            <Clock className="w-3.5 h-3.5 text-amber-700" />
-                            <span>Jarayonda</span>
-                          </span>
-                          {item.reopenReason && (
-                            <div
-                              className="p-1.5 rounded-lg bg-purple-50 border border-purple-200 text-[10px] text-purple-950 max-w-[210px] whitespace-normal"
-                              title={`Qayta ochish izohi: ${item.reopenReason}`}
-                            >
-                              <div className="font-bold flex items-center gap-1 text-purple-900">
-                                <Unlock className="w-2.5 h-2.5 shrink-0" />
-                                <span>
-                                  Qayta ochildi ({getAgentDisplayName(item.reopenedBy || item.agentUsername)})
+                    <td className="py-3 px-3.5 min-w-[215px] max-w-[290px] align-top border-b border-black">
+                      {(() => {
+                        const plannedParts = getPlannedActionParts(item.plannedAction);
+                        const doneParts = getPlanDoneParts(item);
+                        const notDoneParts = plannedParts.filter((p) => !doneParts.includes(p));
+                        const realNote = getPlanRealNote(item);
+                        const isWithoutFinOrProd = isPlanClosedWithoutAction(item);
+
+                        if (isCompleted) {
+                          if (!isWithoutFinOrProd) {
+                            const doneText =
+                              doneParts.length > 0
+                                ? doneParts.map(getPlanActionPartDoneLabel).join(' + ')
+                                : item.plannedAction
+                                ? formatPlannedActionText(item.plannedAction)
+                                : 'Amal';
+                            return (
+                              <div className="space-y-1">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                  <span>
+                                    {doneParts.length > 0
+                                      ? `${doneText} (bajarildi)`
+                                      : `${doneText} bajarildi`}
+                                  </span>
                                 </span>
+                                {realNote && (
+                                  <span
+                                    className="text-[10.5px] text-neutral-800 font-semibold block bg-neutral-50 px-2 py-1 rounded border border-neutral-200 whitespace-normal break-words leading-snug"
+                                    title={`Izoh: ${realNote}`}
+                                  >
+                                    Izoh: {realNote}
+                                  </span>
+                                )}
+                                {item.reopenReason && (
+                                  <div
+                                    className="mt-1 p-1.5 rounded-lg bg-purple-50 border border-purple-200 text-[10px] text-purple-950 max-w-[210px] whitespace-normal"
+                                    title={`Qayta ochish izohi: ${item.reopenReason}`}
+                                  >
+                                    <div className="font-bold flex items-center gap-1 text-purple-900">
+                                      <Unlock className="w-2.5 h-2.5 shrink-0" />
+                                      <span>Qayta ochilgan ({formatDateDMY(item.reopenedAt)})</span>
+                                    </div>
+                                    <div className="font-medium mt-0.5">
+                                      Izoh: &quot;{item.reopenReason}&quot;
+                                    </div>
+                                  </div>
+                                )}
                               </div>
-                              <div className="font-semibold mt-0.5">
-                                Izoh: "{item.reopenReason}"
-                              </div>
-                              {item.reopenedAt && (
-                                <div className="text-[9px] font-mono text-purple-700 mt-0.5">
-                                  Sana: {formatDateDMY(item.reopenedAt)}
+                            );
+                          }
+
+                          // Closed without financial/product action
+                          return (
+                            <div className="space-y-1">
+                              {doneParts.length > 0 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  <CheckCircle2 className="w-3 h-3 text-emerald-700 shrink-0" />
+                                  <span>
+                                    {doneParts.map(getPlanActionPartDoneLabel).join(' + ')}
+                                  </span>
+                                </span>
+                              )}
+                              {notDoneParts.length > 0 ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-rose-100 text-rose-900 border border-rose-200">
+                                  <XCircle className="w-3 h-3 text-rose-700 shrink-0" />
+                                  <span>
+                                    Bajarilmadi: {notDoneParts.map(getPlanActionPartLabel).join(' + ')}
+                                  </span>
+                                </span>
+                              ) : doneParts.length === 0 ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-rose-100 text-rose-900 border border-rose-200">
+                                  <XCircle className="w-3 h-3 text-rose-700 shrink-0" />
+                                  <span>
+                                    Bajarilmadi{item.plannedAction ? `: ${formatPlannedActionText(item.plannedAction)}` : ''}
+                                  </span>
+                                </span>
+                              ) : null}
+                              {realNote && (
+                                <span
+                                  className="text-[10.5px] text-rose-900 font-semibold block bg-rose-50 px-2 py-1 rounded border border-rose-200 whitespace-normal break-words leading-snug"
+                                  title={`Izoh: ${realNote}`}
+                                >
+                                  Izoh: {realNote}
+                                </span>
+                              )}
+                              {item.reopenReason && (
+                                <div
+                                  className="mt-1 p-1.5 rounded-lg bg-purple-50 border border-purple-200 text-[10px] text-purple-950 max-w-[210px] whitespace-normal"
+                                  title={`Qayta ochish izohi: ${item.reopenReason}`}
+                                >
+                                  <div className="font-bold flex items-center gap-1 text-purple-900">
+                                    <Unlock className="w-2.5 h-2.5 shrink-0" />
+                                    <span>Qayta ochilgan ({formatDateDMY(item.reopenedAt)})</span>
+                                  </div>
+                                  <div className="font-medium mt-0.5">
+                                    Izoh: &quot;{item.reopenReason}&quot;
+                                  </div>
                                 </div>
                               )}
                             </div>
-                          )}
-                          <span className="text-[10px] text-neutral-500 block mt-0.5 font-medium">
-                            {item.plannedAction
-                              ? `Rejada: ${formatActionLabel(item.plannedAction)}`
-                              : 'Amal kutilmoqda'}
-                          </span>
-                          <span className="text-[9px] text-neutral-400 font-mono block">
-                            {getRemainingTimeStr(item.createdAt)}
-                          </span>
-                        </div>
-                      )}
+                          );
+                        }
+
+                        // Still open (Jarayonda)
+                        return (
+                          <div className="space-y-1">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+                              <Clock className="w-3.5 h-3.5 text-amber-700" />
+                              <span>Jarayonda</span>
+                            </span>
+                            {item.reopenReason && (
+                              <div
+                                className="p-1.5 rounded-lg bg-purple-50 border border-purple-200 text-[10px] text-purple-950 max-w-[210px] whitespace-normal"
+                                title={`Qayta ochish izohi: ${item.reopenReason}`}
+                              >
+                                <div className="font-bold flex items-center gap-1 text-purple-900">
+                                  <Unlock className="w-2.5 h-2.5 shrink-0" />
+                                  <span>
+                                    Qayta ochildi ({getAgentDisplayName(item.reopenedBy || item.agentUsername)})
+                                  </span>
+                                </div>
+                                <div className="font-semibold mt-0.5">
+                                  Izoh: &quot;{item.reopenReason}&quot;
+                                </div>
+                                {item.reopenedAt && (
+                                  <div className="text-[9px] font-mono text-purple-700 mt-0.5">
+                                    Sana: {formatDateDMY(item.reopenedAt)}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            <span className="text-[10px] text-neutral-500 block mt-0.5 font-medium">
+                              {item.plannedAction
+                                ? `Rejada: ${formatPlannedActionText(item.plannedAction)}`
+                                : 'Amal kutilmoqda'}
+                            </span>
+                            <span className="text-[9px] text-neutral-400 font-mono block">
+                              {getRemainingTimeStr(item.createdAt)}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </td>
 
                     {/* QILINGAN AMALLAR */}
                     <td className="py-3 px-3.5 max-w-[240px] border-b border-black">
-                      {!hasActions ? (
-                        <div className="space-y-1">
-                          {item.plannedAction ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200">
-                              Rejadagi amal: {formatActionLabel(item.plannedAction)}
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-neutral-100 text-neutral-500 border border-neutral-200">
-                              <MinusCircle className="w-3 h-3 text-neutral-400" />
-                              <span>Amal yo'q</span>
-                            </span>
-                          )}
-                          <span className="text-[10px] text-neutral-400 block italic">
-                            Hali bajarilmagan (Rejada)
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="space-y-1">
-                          {/* Tashrif turi */}
-                          {visitActionLabels.length > 0 && (
-                            <div className="flex flex-wrap gap-1">
-                              {visitActionLabels.map((vLabel, i) => (
-                                <span
-                                  key={i}
-                                  className="px-2 py-0.5 rounded bg-rose-100 text-rose-900 border border-rose-200 font-bold text-[10px]"
-                                >
-                                  Bajardi: {formatActionLabel(vLabel)}
+                      {(() => {
+                        const doneParts = getPlanDoneParts(item);
+                        return (
+                          <div className="space-y-1">
+                            {/* Top: Rejadagi amal (telefon qilish / joyiga borish) */}
+                            {item.plannedAction ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200">
+                                Rejada: {formatPlannedActionText(item.plannedAction)}
+                              </span>
+                            ) : !hasActions && doneParts.length === 0 ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-neutral-100 text-neutral-500 border border-neutral-200">
+                                <MinusCircle className="w-3 h-3 text-neutral-400" />
+                                <span>Amal yo&apos;q</span>
+                              </span>
+                            ) : null}
+
+                            {/* Bottom: Qaysi biri bajarilgani */}
+                            {doneParts.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200 font-bold text-[10px]">
+                                  Bajarildi: {doneParts.map(getPlanActionPartDoneLabel).join(' + ')}
                                 </span>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* To'lov amali */}
-                          {planReceipts > 0 && (
-                            <div className="flex items-center gap-1 text-[11px] text-emerald-800 font-semibold">
-                              <Receipt className="w-3 h-3 text-emerald-600 shrink-0" />
-                              <span>To'lov: +{formatMoney(planReceipts)}</span>
-                            </div>
-                          )}
-
-                          {/* Mahsulot berish */}
-                          {planDeliveredSum > 0 && (
-                            <div className="flex items-center gap-1 text-[11px] text-rose-800 font-semibold">
-                              <PackageCheck className="w-3 h-3 text-rose-600 shrink-0" />
-                              <span>
-                                Berildi: {formatMoney(planDeliveredSum)} ({planDeliveredCount} dona)
+                              </div>
+                            ) : isClosed ? (
+                              <span className="text-[10px] text-rose-700 block font-semibold">
+                                Bajarilmadi
                               </span>
-                            </div>
-                          )}
-
-                          {/* Mahsulot qaytarish */}
-                          {planReturnedSum > 0 && (
-                            <div className="flex items-center gap-1 text-[11px] text-amber-800 font-semibold">
-                              <PackageMinus className="w-3 h-3 text-amber-600 shrink-0" />
-                              <span>
-                                Qaytarildi: {formatMoney(planReturnedSum)} ({planReturnedCount} dona)
+                            ) : !hasActions ? (
+                              <span className="text-[10px] text-neutral-400 block italic">
+                                Hali bajarilmagan
                               </span>
-                            </div>
-                          )}
+                            ) : null}
 
-                          {/* Rejadagi amallar soni */}
-                          {actions.length > 1 && (
-                            <span className="text-[10px] text-neutral-400 block italic">
-                              (Jami {actions.length} marta amal bajarildi)
-                            </span>
-                          )}
-                        </div>
-                      )}
+                            {/* To'lov amali */}
+                            {planReceipts > 0 && (
+                              <div className="flex items-center gap-1 text-[11px] text-emerald-800 font-semibold">
+                                <Receipt className="w-3 h-3 text-emerald-600 shrink-0" />
+                                <span>To&apos;lov: +{formatMoney(planReceipts)}</span>
+                              </div>
+                            )}
+
+                            {/* Mahsulot berish */}
+                            {planDeliveredSum > 0 && (
+                              <div className="flex items-center gap-1 text-[11px] text-rose-800 font-semibold">
+                                <PackageCheck className="w-3 h-3 text-rose-600 shrink-0" />
+                                <span>
+                                  Berildi: {formatMoney(planDeliveredSum)} ({planDeliveredCount} dona)
+                                </span>
+                              </div>
+                            )}
+
+                            {/* Mahsulot qaytarish */}
+                            {planReturnedSum > 0 && (
+                              <div className="flex items-center gap-1 text-[11px] text-amber-800 font-semibold">
+                                <PackageMinus className="w-3 h-3 text-amber-600 shrink-0" />
+                                <span>
+                                  Qaytarildi: {formatMoney(planReturnedSum)} ({planReturnedCount} dona)
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
 
                     {/* TUSHUMLAR */}
                     <td className="py-3 px-3.5 text-right whitespace-nowrap border-b border-black">
-                      {planReceipts > 0 ? (
-                        <div>
-                          <span className="font-mono font-extrabold text-sm text-emerald-800">
-                            +{formatMoney(planReceipts)}
-                          </span>
-                          <div className="text-[10px] text-neutral-500 font-medium truncate max-w-[140px]">
-                            {planReceiptMethods.join(', ')}
+                      <div className="space-y-0.5">
+                        {item.plannedAmount !== undefined && item.plannedAmount > 0 && (
+                          <div className="text-[10.5px] font-mono font-bold text-amber-800">
+                            Reja: {formatMoney(item.plannedAmount)}
                           </div>
-                        </div>
-                      ) : (
-                        <span className="text-neutral-400 italic">0 USD</span>
-                      )}
+                        )}
+                        {planReceipts > 0 ? (
+                          <div>
+                            <span className="font-mono font-extrabold text-sm text-emerald-800">
+                              +{formatMoney(planReceipts)}
+                            </span>
+                            {planReceiptMethods.length > 0 && (
+                              <div className="text-[10px] text-neutral-500 font-medium truncate max-w-[140px] ml-auto">
+                                {planReceiptMethods.join(', ')}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-neutral-400 italic text-xs">Tushgan: 0 $</span>
+                        )}
+                      </div>
                     </td>
 
                     {/* TOVAR BERILISHI / QAYTISHI */}
@@ -1995,260 +2058,220 @@ export const AdminAgentPlansTable: React.FC<Props> = ({
       {/* ========================================================= */}
       {/* BATAFSIL MODAL: PLAN ITEM BO'YICHA TO'LIQ AMALLAR TARIXI */}
       {/* ========================================================= */}
-      {inspectedPlan && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-          <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-rose-100 my-8 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            {/* Header */}
-            <div className="px-5 sm:px-6 py-4 bg-gradient-to-r from-rose-50/80 via-white to-rose-50/40 border-b border-rose-100 flex items-center justify-between">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded-md">
-                    Agent rejasi tafsilotlari
-                  </span>
-                  <span className="text-xs font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded-md border border-amber-200">
-                    Agent: {getAgentDisplayName(inspectedPlan.agentUsername)}
-                  </span>
-                </div>
-                <h3 className="text-lg font-bold font-display text-neutral-900 mt-1">
-                  {inspectedPlan.clientName}
-                </h3>
-                <div className="text-xs text-neutral-500 font-mono">{inspectedPlan.clientPhone}</div>
-              </div>
+      {inspectedPlan && (() => {
+        const hasSavedActions = hasRealFinancialOrProductActions(inspectedPlan);
+        const plannedParts = getPlannedActionParts(inspectedPlan.plannedAction);
+        const doneParts = getPlanDoneParts(inspectedPlan);
+        const allRelevantParts: PlanActionPart[] = Array.from(
+          new Set<PlanActionPart>([...plannedParts, ...doneParts])
+        );
+        const realNote = getPlanRealNote(inspectedPlan);
+        const resolvedClient = resolvedClients.find((c) => c.id === inspectedPlan.clientId);
+        const planDateKey = getPlanDateKey(inspectedPlan);
+        const whProducts = storageService.getWarehouseProducts();
+        const yukXatiData = hasSavedActions
+          ? extractYukXatiData([inspectedPlan], resolvedClient, planDateKey, whProducts)
+          : null;
 
-              <button
-                type="button"
-                onClick={() => setInspectedPlan(null)}
-                className="w-9 h-9 rounded-xl bg-white hover:bg-rose-50 text-neutral-600 hover:text-neutral-900 border border-neutral-200 flex items-center justify-center transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-5 sm:p-6 space-y-4 max-h-[75vh] overflow-y-auto">
-              {/* Status Banner */}
-              <div
-                className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
-                  isPlanCompleted(inspectedPlan)
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
-                    : 'bg-amber-50 border-amber-200 text-amber-950'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  {isPlanCompleted(inspectedPlan) ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
-                  ) : (
-                    <Clock className="w-5 h-5 text-amber-700 shrink-0" />
-                  )}
-                  <div>
-                    <span className="font-bold text-xs block">
-                      Holat:{' '}
-                      {inspectedPlan.isClosed || inspectedPlan.status === 'yopildi'
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto"
+            onClick={() => setInspectedPlan(null)}
+          >
+            <div
+              className={`relative w-full ${
+                hasSavedActions ? 'max-w-3xl' : 'max-w-xl'
+              } bg-white rounded-3xl shadow-2xl border border-rose-100 my-4 sm:my-8 overflow-hidden animate-in fade-in zoom-in-95 duration-150`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="px-4 sm:px-6 py-3.5 bg-gradient-to-r from-rose-50/80 via-white to-rose-50/40 border-b border-rose-100 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded-md">
+                      {hasSavedActions ? 'Yuk xati (Nakladnaya)' : 'Reja tafsiloti'}
+                    </span>
+                    <span className="text-[11px] font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded-md border border-amber-200">
+                      Agent: {getAgentDisplayName(inspectedPlan.agentUsername)}
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${
+                        isPlanCompleted(inspectedPlan)
+                          ? isPlanClosedWithoutAction(inspectedPlan)
+                            ? 'bg-neutral-100 text-neutral-800 border-neutral-300'
+                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-amber-50 text-amber-900 border-amber-200'
+                      }`}
+                    >
+                      {isPlanCompleted(inspectedPlan)
                         ? isPlanClosedWithoutAction(inspectedPlan)
-                          ? 'Bajarilmasdan yopilgan'
-                          : "Bajarib yopilgan (To'liq yakunlangan)"
-                        : isPlanCompleted(inspectedPlan)
-                        ? 'Bajarildi (Amal bajarilgan)'
-                        : 'Jarayonda (Hali bajarilmagan)'}
-                    </span>
-                    <span className="text-[11px] opacity-80">
-                      Tuzilgan sana: {formatDateDMY(inspectedPlan.createdAt)} · {getRemainingTimeStr(inspectedPlan.createdAt)}
+                          ? 'Amalsiz yopilgan'
+                          : 'Bajarib yopilgan'
+                        : 'Jarayonda'}
                     </span>
                   </div>
+                  <h3 className="text-base sm:text-lg font-bold font-display text-neutral-900 mt-1 truncate">
+                    {inspectedPlan.clientName}
+                  </h3>
+                  {inspectedPlan.clientPhone && (
+                    <div className="text-xs text-neutral-500 font-mono">
+                      {inspectedPlan.clientPhone}
+                    </div>
+                  )}
                 </div>
 
-                {inspectedPlan.closedAt && (
-                  <span className="text-[10px] font-mono text-emerald-800 bg-white/70 px-2 py-1 rounded border border-emerald-200">
-                    Yopildi: {formatDateDMY(inspectedPlan.closedAt)}
-                  </span>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setInspectedPlan(null)}
+                  className="w-9 h-9 rounded-xl bg-white hover:bg-rose-50 text-neutral-600 hover:text-neutral-900 border border-neutral-200 flex items-center justify-center transition cursor-pointer shrink-0"
+                  aria-label="Yopish"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
 
-              {/* Qayta ochilganlik izohi (Faqat admin uchun ko'rinadi) */}
-              {inspectedPlan.reopenReason && (
-                <div className="p-3.5 bg-purple-50/90 rounded-2xl border border-purple-200 text-xs space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-bold text-purple-900">
-                    <Unlock className="w-4 h-4 text-purple-700 shrink-0" />
-                    <span>Qayta ochilganlik izohi (Faqat admin uchun):</span>
-                  </div>
-                  <div className="text-neutral-900 font-semibold pl-5 text-[13px]">
-                    "{inspectedPlan.reopenReason}"
-                  </div>
-                  <div className="text-[10px] text-purple-800 font-mono pl-5">
-                    Qayta ochgan agent: {getAgentDisplayName(inspectedPlan.reopenedBy || inspectedPlan.agentUsername)}{' '}
-                    {inspectedPlan.reopenedAt ? `(${formatDateDMY(inspectedPlan.reopenedAt)})` : ''}
-                  </div>
-                </div>
-              )}
+              {/* Modal Body */}
+              <div className="p-3 sm:p-5 space-y-3.5 max-h-[78vh] overflow-y-auto bg-neutral-50/40">
+                {hasSavedActions && yukXatiData ? (
+                  <>
+                    <NakladnayaSheet data={yukXatiData} variant="standard" />
 
-              {/* Yopilish sababi */}
-              {inspectedPlan.closeReason && (
-                <div className="p-3.5 bg-rose-50/80 rounded-2xl border border-rose-200 text-xs space-y-1">
-                  <div className="flex items-center gap-1.5 font-bold text-rose-900">
-                    <Lock className="w-4 h-4 text-rose-700 shrink-0" />
-                    <span>Reja yopilish sababi:</span>
-                  </div>
-                  <div className="text-neutral-900 font-semibold pl-5 text-[13px]">
-                    "{inspectedPlan.closeReason}"
-                  </div>
-                  {inspectedPlan.closedBy && (
-                    <div className="text-[10px] text-neutral-500 font-mono pl-5 pt-0.5">
-                      Yopgan mas'ul: {getAgentDisplayName(inspectedPlan.closedBy)} {inspectedPlan.closedAt ? `(${formatDateDMY(inspectedPlan.closedAt)})` : ''}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Planned Action, Planned Amount & Plan Note */}
-              {(inspectedPlan.plannedAction ||
-                (inspectedPlan.plannedAmount && inspectedPlan.plannedAmount > 0) ||
-                inspectedPlan.planNote) && (
-                <div className="p-3.5 bg-neutral-50 rounded-2xl border border-neutral-200 text-xs space-y-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {inspectedPlan.plannedAction && (
-                      <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 border border-amber-200 font-bold">
-                        Tanlangan reja amali: {formatActionLabel(inspectedPlan.plannedAction)}
-                      </span>
-                    )}
-                    {inspectedPlan.plannedAmount !== undefined &&
-                      inspectedPlan.plannedAmount > 0 && (
-                        <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-950 border border-emerald-200 font-mono font-bold">
-                          Undirish rejadagi summa: {formatMoney(inspectedPlan.plannedAmount)}
-                        </span>
-                      )}
-                  </div>
-                  {inspectedPlan.planNote && (
-                    <div>
-                      <span className="font-bold text-neutral-700 block mb-0.5">Rejadagi izoh:</span>
-                      <span className="text-neutral-900">{inspectedPlan.planNote}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Actions History List */}
-              <div className="space-y-3">
-                <span className="text-xs font-bold text-neutral-800 uppercase tracking-wide block">
-                  Bajarilgan amallar xronologiyasi ({getPlanActions(inspectedPlan).length} ta)
-                </span>
-
-                {getPlanActions(inspectedPlan).length === 0 ? (
-                  <div className="p-4 bg-neutral-50 rounded-xl border border-neutral-200 text-neutral-500 text-xs text-center">
-                    Ushbu mijoz ustida hali hech qanday amal bajarilmagan (Amal yo'q).
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {getPlanActions(inspectedPlan).map((act, actIdx) => (
-                      <div
-                        key={actIdx}
-                        className="p-3.5 bg-white rounded-xl border border-rose-100 shadow-2xs space-y-2"
-                      >
-                        <div className="flex items-center justify-between text-xs pb-1.5 border-b border-neutral-100">
-                          <span className="font-bold text-rose-800">
-                            Amal #{actIdx + 1}: {act.actionDone}
-                          </span>
-                          <span className="text-[10px] text-neutral-500 font-mono">
-                            {formatDateDMY(act.timestamp)} ({getAgentDisplayName(act.author)})
-                          </span>
-                        </div>
-
-                        {/* Financial operation */}
-                        {act.financialAction && act.financialAction.amount > 0 && (
-                          <div className="p-2 bg-emerald-50 rounded-lg text-xs text-emerald-900 space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span>To'lov qabul qilindi:</span>
-                              <span className="font-mono font-bold">
-                                +{formatMoney(act.financialAction.amount)} ({act.financialAction.methodLabel})
-                              </span>
+                    {(realNote || inspectedPlan.reopenReason) && (
+                      <div className="space-y-2 pt-1">
+                        {realNote && (
+                          <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200 text-xs space-y-0.5">
+                            <div className="font-bold text-neutral-800 flex items-center gap-1.5">
+                              <FileText className="w-3.5 h-3.5 text-neutral-600" />
+                              <span>Izoh:</span>
                             </div>
-                            {act.financialAction.note && (
-                              <div className="text-[11px] text-emerald-800 font-mono">
-                                {act.financialAction.note}
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* Delivery payment */}
-                        {act.deliveryPayment && (
-                          <div className="p-2 bg-rose-50 rounded-lg text-xs text-rose-950 flex items-center justify-between">
-                            <span>Tovar to'lov shakli:</span>
-                            <span className="font-bold">
-                              {act.deliveryPayment.paymentLabel} ({formatMoney(act.deliveryPayment.paidAmount)})
-                            </span>
-                          </div>
-                        )}
-
-                        {/* Delivered products */}
-                        {act.productsDelivered && act.productsDelivered.length > 0 && (
-                          <div className="space-y-1">
-                            <span className="text-[11px] font-semibold text-neutral-600 block">
-                              Topshirilgan tovarlar:
-                            </span>
-                            <div className="space-y-1">
-                              {act.productsDelivered.map((p, pIdx) => (
-                                <div
-                                  key={pIdx}
-                                  className="px-2 py-1 bg-neutral-100 rounded text-[11px] text-neutral-800 leading-snug whitespace-normal break-words flex items-start justify-between gap-2"
-                                >
-                                  <strong className="flex-1 min-w-0 break-words">{p.name}</strong>
-                                  <span className="font-mono font-semibold shrink-0 whitespace-nowrap">
-                                    {p.quantity} {p.unit} ({formatMoney(p.totalPrice || p.quantity * p.unitPrice)})
-                                  </span>
-                                </div>
-                              ))}
+                            <div className="text-neutral-900 font-semibold pl-5">
+                              &quot;{realNote}&quot;
                             </div>
                           </div>
                         )}
-
-                        {/* Returned products */}
-                        {act.productsReturned && act.productsReturned.length > 0 && (
-                          <div className="space-y-1 pt-1 border-t border-neutral-100">
-                            <span className="text-[11px] font-semibold text-amber-800 block">
-                              Omborga qaytarilgan tovarlar:
-                            </span>
-                            <div className="space-y-1">
-                              {act.productsReturned.map((r, rIdx) => (
-                                <div
-                                  key={rIdx}
-                                  className="px-2 py-1 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-900 leading-snug whitespace-normal break-words flex items-start justify-between gap-2"
-                                >
-                                  <strong className="flex-1 min-w-0 break-words">{r.name}</strong>
-                                  <span className="font-mono font-semibold shrink-0 whitespace-nowrap">
-                                    {r.quantity} {r.unit} ({formatMoney((r.quantity || 0) * (r.unitPrice || 0))})
-                                  </span>
-                                </div>
-                              ))}
+                        {inspectedPlan.reopenReason && (
+                          <div className="p-3 bg-purple-50/90 rounded-xl border border-purple-200 text-xs space-y-0.5">
+                            <div className="font-bold text-purple-900 flex items-center gap-1.5">
+                              <Unlock className="w-3.5 h-3.5 text-purple-700" />
+                              <span>Qayta ochilish izohi:</span>
                             </div>
-                          </div>
-                        )}
-
-                        {/* Report note */}
-                        {act.reportNote && (
-                          <div className="text-[11px] text-neutral-600 italic bg-neutral-50 p-2 rounded">
-                            "{act.reportNote}"
+                            <div className="text-neutral-900 font-semibold pl-5">
+                              &quot;{inspectedPlan.reopenReason}&quot;
+                            </div>
                           </div>
                         )}
                       </div>
-                    ))}
+                    )}
+                  </>
+                ) : (
+                  <div className="space-y-3">
+                    {/* Planned actions done / not done status */}
+                    <div className="space-y-2">
+                      <div className="text-xs font-bold text-neutral-700 uppercase tracking-wide">
+                        Rejadagi amallar holati
+                      </div>
+                      {allRelevantParts.length > 0 ? (
+                        <div className="space-y-2">
+                          {allRelevantParts.map((part) => {
+                            const wasDone = doneParts.includes(part);
+                            return (
+                              <div
+                                key={part}
+                                className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs sm:text-sm font-bold ${
+                                  wasDone
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                    : 'bg-rose-50 border-rose-200 text-rose-900'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2">
+                                  {wasDone ? (
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                                  ) : (
+                                    <XCircle className="w-4 h-4 text-rose-700 shrink-0" />
+                                  )}
+                                  <span>
+                                    {wasDone
+                                      ? getPlanActionPartDoneLabel(part)
+                                      : getPlanActionPartLabel(part)}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${
+                                    wasDone
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-rose-100 text-rose-800'
+                                  }`}
+                                >
+                                  {wasDone ? 'Bajarildi' : 'Bajarilmadi'}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="px-3.5 py-2.5 rounded-xl bg-white border border-neutral-200 text-xs text-neutral-600">
+                          Rejada amal belgilanmagan.
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Izoh */}
+                    <div className="p-4 bg-white rounded-2xl border border-neutral-200 text-xs space-y-1.5">
+                      <div className="flex items-center gap-1.5 font-bold text-neutral-800">
+                        <FileText className="w-4 h-4 text-neutral-600 shrink-0" />
+                        <span>Izoh:</span>
+                      </div>
+                      <div className="text-neutral-900 font-semibold text-sm leading-relaxed pl-5">
+                        {realNote || 'Izoh qoldirilmagan.'}
+                      </div>
+                      {inspectedPlan.closedBy && (
+                        <div className="text-[11px] text-neutral-500 font-mono pl-5 pt-0.5">
+                          Yopgan mas&apos;ul: {getAgentDisplayName(inspectedPlan.closedBy)}
+                          {inspectedPlan.closedAt
+                            ? ` (${formatDateDMY(inspectedPlan.closedAt)})`
+                            : ''}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Rejadagi izoh (agar mavjud bo'lsa) */}
+                    {inspectedPlan.planNote && (
+                      <div className="p-3.5 bg-neutral-50 rounded-2xl border border-neutral-200 text-xs space-y-1">
+                        <span className="font-bold text-neutral-700 block">Rejadagi izoh:</span>
+                        <span className="text-neutral-900">{inspectedPlan.planNote}</span>
+                      </div>
+                    )}
+
+                    {/* Qayta ochilganlik izohi */}
+                    {inspectedPlan.reopenReason && (
+                      <div className="p-3.5 bg-purple-50/90 rounded-2xl border border-purple-200 text-xs space-y-1">
+                        <div className="flex items-center gap-1.5 font-bold text-purple-900">
+                          <Unlock className="w-4 h-4 text-purple-700 shrink-0" />
+                          <span>Qayta ochilganlik izohi:</span>
+                        </div>
+                        <div className="text-neutral-900 font-semibold pl-5">
+                          &quot;{inspectedPlan.reopenReason}&quot;
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            </div>
 
-            {/* Footer (view only for admin) */}
-            <div className="p-4 bg-neutral-50 border-t border-neutral-200 flex items-center justify-end gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setInspectedPlan(null)}
-                className="px-5 py-2 rounded-xl bg-neutral-900 text-white text-xs font-bold hover:bg-neutral-800 transition cursor-pointer"
-              >
-                Yopish
-              </button>
+              {/* Footer (view only for admin) */}
+              <div className="p-3.5 sm:p-4 bg-neutral-50 border-t border-neutral-200 flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => setInspectedPlan(null)}
+                  className="px-5 py-2 rounded-xl bg-neutral-900 text-white text-xs font-bold hover:bg-neutral-800 transition cursor-pointer"
+                >
+                  Yopish
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================= */}
       {/* REJADAN OLIB TASHLASH MODALI (Aniqmi + Majburiy izoh bilan) */}

@@ -55,7 +55,20 @@ import {
   DollarSign,
   CheckCircle2,
   Save,
+  Phone,
+  Check,
+  XCircle,
 } from 'lucide-react';
+import {
+  PlanActionPart,
+  combinePlanActionParts,
+  formatPlannedActionText,
+  getPlanActionPartDoneLabel,
+  getPlanActionPartLabel,
+  getPlanDoneParts,
+  getPlanRealNote,
+  getPlannedActionParts,
+} from '../utils/planActionHelpers';
 import { YukXatiData, extractYukXatiData } from '../utils/yukXatiPdf';
 import {
   FIVE_PAYMENT_METHODS,
@@ -102,7 +115,20 @@ interface Props {
     closeAfterSave?: boolean,
     closeDate?: string
   ) => void;
-  onCloseWithoutAction?: (planItemId: string, reason: string, closeDate?: string) => void;
+  onCloseWithoutAction?: (
+    planItemId: string,
+    reason: string,
+    closeDate?: string,
+    actionDoneOverride?: PlanActionType | null
+  ) => void;
+  onUpdatePlannedDetails?: (
+    planItemId: string,
+    updates: {
+      plannedAction: PlanActionType;
+      plannedAmount?: number;
+      planNote?: string;
+    }
+  ) => void;
   onSaveReminder?: (data: {
     clientId: string;
     planId?: string;
@@ -438,6 +464,7 @@ export const ExecutePlanModal: React.FC<Props> = ({
   onClose,
   onSaveReport,
   onCloseWithoutAction,
+  onUpdatePlannedDetails,
   onSaveReminder,
   initialEditSoldProducts = false,
   initialEditFinancialAction = false,
@@ -575,6 +602,18 @@ export const ExecutePlanModal: React.FC<Props> = ({
   const getTodayDateStr = (): string => formatLocalYmd(new Date());
   const [closeDate, setCloseDate] = useState<string>(() => getTodayDateStr());
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  // Edit planned action modal (opened from Nakladnoy tab above "Hozirgi qarz holati")
+  const [isEditPlannedModalOpen, setIsEditPlannedModalOpen] = useState(false);
+  const [draftPlannedAction, setDraftPlannedAction] = useState<PlanActionType>('joyiga borildi');
+  const [draftPlannedAmount, setDraftPlannedAmount] = useState<string>('');
+  const [draftPlanNote, setDraftPlanNote] = useState<string>('');
+
+  // Close without financial/product action modal (pick done planned actions + mandatory note)
+  const [isCloseWithoutActionModalOpen, setIsCloseWithoutActionModalOpen] = useState(false);
+  const [closeSelectedParts, setCloseSelectedParts] = useState<PlanActionPart[]>([]);
+  const [closeNoteDraft, setCloseNoteDraft] = useState<string>('');
+  const [closeModalError, setCloseModalError] = useState<string | null>(null);
   const [nakladnoyPreview, setNakladnoyPreview] = useState<YukXatiData | null>(null);
   const [confirmDeleteAction, setConfirmDeleteAction] = useState<{
     title: string;
@@ -2105,17 +2144,20 @@ export const ExecutePlanModal: React.FC<Props> = ({
       }
     }
 
-    if (!hasAnyActionOrData) {
-      if (closeAfterSave && onCloseWithoutAction) {
-        const reason =
-          reportNote.trim() ||
+    if (!hasFinancialOrProducts && !isClearingExistingOps && closeAfterSave && onCloseWithoutAction) {
+      setCloseSelectedParts([]);
+      setCloseNoteDraft(
+        reportNote.trim() ||
           (hasReminder && reminderNote.trim()
             ? `Eslatma (${reminderDate}): ${reminderNote.trim()}`
-            : 'Bajarilmasdan yopildi');
-        onCloseWithoutAction(planItem.id, reason, closeDate);
-        onClose();
-        return;
-      }
+            : '')
+      );
+      setCloseModalError(null);
+      setIsCloseWithoutActionModalOpen(true);
+      return;
+    }
+
+    if (!hasAnyActionOrData) {
       onClose();
       return;
     }
@@ -2202,21 +2244,95 @@ export const ExecutePlanModal: React.FC<Props> = ({
             </button>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 sm:p-6 bg-[#F4FAFF]">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-6 bg-[#F4FAFF]">
             {hasSavedPlanActions ? (
               <NakladnayaSheet data={closedYukXatiData} variant="standard" />
-            ) : (
-              <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center p-6 space-y-2">
-                <Lock className="w-8 h-8 text-amber-600" />
-                <div className="text-base font-extrabold text-neutral-900">
-                  {planItem.clientName}
+            ) : (() => {
+              const plannedParts = getPlannedActionParts(planItem.plannedAction);
+              const doneParts = getPlanDoneParts(planItem);
+              const realNote = getPlanRealNote(planItem);
+              const allRelevantParts: PlanActionPart[] = Array.from(
+                new Set<PlanActionPart>([...plannedParts, ...doneParts])
+              );
+
+              return (
+                <div className="max-w-lg mx-auto my-4 sm:my-8 bg-white rounded-3xl border border-neutral-200 shadow-sm p-5 sm:p-6 space-y-4">
+                  <div className="flex items-center gap-3 pb-3 border-b border-neutral-100">
+                    <div className="w-11 h-11 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+                      <Lock className="w-5 h-5 text-amber-700" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-base font-extrabold text-neutral-900 truncate">
+                        {planItem.clientName}
+                      </div>
+                      <div className="text-xs font-semibold text-amber-800">
+                        Moliyaviy va mahsulot amalisiz yopilgan
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Planned actions done / not done status */}
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-neutral-700 uppercase tracking-wide">
+                      Rejadagi amallar holati
+                    </div>
+                    {allRelevantParts.length > 0 ? (
+                      <div className="space-y-2">
+                        {allRelevantParts.map((part) => {
+                          const wasDone = doneParts.includes(part);
+                          return (
+                            <div
+                              key={part}
+                              className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs sm:text-sm font-bold ${
+                                wasDone
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                  : 'bg-rose-50 border-rose-200 text-rose-900'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                {wasDone ? (
+                                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                                ) : (
+                                  <XCircle className="w-4 h-4 text-rose-700 shrink-0" />
+                                )}
+                                <span>
+                                  {wasDone
+                                    ? getPlanActionPartDoneLabel(part)
+                                    : getPlanActionPartLabel(part)}
+                                </span>
+                              </div>
+                              <span
+                                className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${
+                                  wasDone
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {wasDone ? 'Bajarildi' : 'Bajarilmadi'}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="px-3.5 py-2.5 rounded-xl bg-neutral-50 border border-neutral-200 text-xs text-neutral-600">
+                        Rejada amal belgilanmagan.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Note / Close reason */}
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold text-neutral-700 uppercase tracking-wide">
+                      Izoh
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 text-sm font-semibold text-neutral-900 leading-relaxed whitespace-pre-wrap break-words">
+                      {realNote || 'Izoh kiritilmagan'}
+                    </div>
+                  </div>
                 </div>
-                <p className="text-xs text-neutral-600 max-w-sm">
-                  Ushbu reja amal bajarilmasdan yopilgan.
-                  {planItem.reportNote ? ` Izoh: ${planItem.reportNote}` : ''}
-                </p>
-              </div>
-            )}
+              );
+            })()}
           </div>
 
           {onQuickReopen && (
@@ -2880,6 +2996,54 @@ export const ExecutePlanModal: React.FC<Props> = ({
             {/* TAB 3: NAKLADNOY */}
             {activeTab === 'nakladnoy' && (
               <div className="space-y-4">
+                {/* Planned Action Card (above Hozirgi qarz holati) with Edit button */}
+                <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-3.5 flex items-start justify-between gap-2.5 shadow-2xs">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-900 uppercase tracking-wide">
+                      <Phone className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                      <span>Rejadagi amal</span>
+                    </div>
+                    <div className="text-sm font-extrabold text-neutral-900">
+                      {planItem.plannedAction
+                        ? formatPlannedActionText(planItem.plannedAction)
+                        : 'Belgilanmagan'}
+                    </div>
+                    {((planItem.plannedAmount && planItem.plannedAmount > 0) || planItem.planNote) && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                        {planItem.plannedAmount !== undefined && planItem.plannedAmount > 0 && (
+                          <span className="font-mono font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                            Undirish: {formatMoney(planItem.plannedAmount)}
+                          </span>
+                        )}
+                        {planItem.planNote && (
+                          <span className="font-medium text-neutral-800 bg-white border border-amber-200/80 px-2 py-0.5 rounded-md break-words">
+                            {planItem.planNote}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {!isAgentClosedReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftPlannedAction(planItem.plannedAction || 'joyiga borildi');
+                        setDraftPlannedAmount(
+                          planItem.plannedAmount && planItem.plannedAmount > 0
+                            ? String(planItem.plannedAmount)
+                            : ''
+                        );
+                        setDraftPlanNote(planItem.planNote || '');
+                        setIsEditPlannedModalOpen(true);
+                      }}
+                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-xs font-bold text-amber-900 transition cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Tahrirlash</span>
+                    </button>
+                  )}
+                </div>
+
                 {/* Current Debt State Card */}
                 <div className="rounded-2xl bg-white border border-neutral-200 p-4 space-y-3 shadow-2xs">
                   <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-neutral-100">
@@ -3345,6 +3509,291 @@ export const ExecutePlanModal: React.FC<Props> = ({
               </div>
               <div className="flex-1 min-h-0 p-1.5 sm:p-6 overflow-y-auto overscroll-contain bg-[#F4FAFF]">
                 <NakladnayaSheet data={nakladnoyPreview} variant="standard" />
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+      {/* Edit Planned Action Modal */}
+      {isEditPlannedModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[9999] bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setIsEditPlannedModalOpen(false)}
+          >
+            <div
+              className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-amber-100 overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-amber-800">Rejadagi amalni tahrirlash</div>
+                  <div className="text-sm font-extrabold text-neutral-900 truncate">
+                    {planItem.clientName}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsEditPlannedModalOpen(false)}
+                  className="w-8 h-8 rounded-xl bg-white hover:bg-amber-100 border border-amber-200 flex items-center justify-center text-neutral-600 cursor-pointer shrink-0"
+                  aria-label="Yopish"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-neutral-800">
+                    Rejadagi amal turi:
+                  </label>
+                  {(
+                    [
+                      { id: 'joyiga borildi', label: 'Joyiga borish' },
+                      { id: 'telefon qilindi', label: 'Telefon qilish' },
+                      {
+                        id: 'telefon qilindi + joyiga borildi',
+                        label: 'Telefon qilish + Joyiga borish',
+                      },
+                    ] as Array<{ id: PlanActionType; label: string }>
+                  ).map((opt) => {
+                    const active = draftPlannedAction === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setDraftPlannedAction(opt.id)}
+                        className={`w-full px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-between cursor-pointer transition ${
+                          active
+                            ? 'bg-amber-600 text-white border-amber-600'
+                            : 'bg-white text-neutral-800 border-neutral-200 hover:bg-amber-50'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {active && <Check className="w-4 h-4 stroke-[2.5]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-800 mb-1">
+                    Undirish rejadagi summa (USD):
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={draftPlannedAmount}
+                    onChange={(e) => setDraftPlannedAmount(e.target.value)}
+                    placeholder="Masalan: 500"
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-300 text-sm font-mono font-bold outline-none focus:border-amber-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-800 mb-1">
+                    Reja izohi:
+                  </label>
+                  <input
+                    type="text"
+                    value={draftPlanNote}
+                    onChange={(e) => setDraftPlanNote(e.target.value)}
+                    placeholder="Ixtiyoriy izoh..."
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-300 text-sm outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditPlannedModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-bold text-neutral-700 cursor-pointer"
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const numAmt = Number(draftPlannedAmount);
+                    const updates = {
+                      plannedAction: draftPlannedAction,
+                      plannedAmount:
+                        draftPlannedAmount.trim() && Number.isFinite(numAmt) && numAmt > 0
+                          ? numAmt
+                          : undefined,
+                      planNote: draftPlanNote.trim() || undefined,
+                    };
+                    if (onUpdatePlannedDetails) {
+                      onUpdatePlannedDetails(planItem.id, updates);
+                    } else {
+                      storageService.updateDailyPlanDetails(planItem.id, updates);
+                    }
+                    setActionDone(draftPlannedAction);
+                    setIsEditPlannedModalOpen(false);
+                  }}
+                  className="px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-4 h-4 stroke-[2.5]" />
+                  <span>Tayyor</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Close Without Financial/Product Action Modal */}
+      {isCloseWithoutActionModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[9999] bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setIsCloseWithoutActionModalOpen(false)}
+          >
+            <div
+              className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-rose-100 overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3.5 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-rose-800">
+                    Rejani yopish (amalsiz)
+                  </div>
+                  <div className="text-sm font-extrabold text-neutral-900 truncate">
+                    {planItem.clientName}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsCloseWithoutActionModalOpen(false)}
+                  className="w-8 h-8 rounded-xl bg-white hover:bg-rose-100 border border-rose-200 flex items-center justify-center text-neutral-600 cursor-pointer shrink-0"
+                  aria-label="Yopish"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <p className="text-xs text-neutral-600 leading-relaxed">
+                  Hech qanday moliyaviy yoki mahsulot amaliyoti bajarilmadi. Rejadagi qaysi amal(lar) bajarilganini tanlang va majburiy izoh yozing.
+                </p>
+
+                {(() => {
+                  const plannedParts = getPlannedActionParts(planItem.plannedAction);
+                  const options: PlanActionPart[] =
+                    plannedParts.length > 0 ? plannedParts : ['telefon', 'joy'];
+                  return (
+                    <div className="space-y-2">
+                      <label className="block text-xs font-bold text-neutral-800">
+                        Qaysi amal bajarildi?
+                      </label>
+                      {options.map((part) => {
+                        const checked = closeSelectedParts.includes(part);
+                        return (
+                          <button
+                            key={part}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={checked}
+                            onClick={() =>
+                              setCloseSelectedParts((prev) =>
+                                prev.includes(part)
+                                  ? prev.filter((p) => p !== part)
+                                  : [...prev, part]
+                              )
+                            }
+                            className={`w-full px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-between gap-3 cursor-pointer transition ${
+                              checked
+                                ? 'bg-emerald-50 text-emerald-950 border-emerald-500 ring-1 ring-emerald-500/30'
+                                : 'bg-white text-neutral-800 border-neutral-300 hover:bg-neutral-50'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition ${
+                                  checked
+                                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                                    : 'bg-white border-neutral-300 text-transparent'
+                                }`}
+                              >
+                                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                              </span>
+                              <span className="truncate">{getPlanActionPartLabel(part)}</span>
+                            </span>
+                            <span
+                              className={`text-[11px] font-bold px-2 py-0.5 rounded-md shrink-0 ${
+                                checked
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-neutral-100 text-neutral-500'
+                              }`}
+                            >
+                              {checked ? 'Bajarildi' : 'Bajarilmadi'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-neutral-800">
+                    Izoh <span className="text-rose-600">* (majburiy)</span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={closeNoteDraft}
+                    onChange={(e) => {
+                      setCloseNoteDraft(e.target.value);
+                      if (closeModalError) setCloseModalError(null);
+                    }}
+                    placeholder="Masalan: Mijoz keyingi hafta to'lashini aytdi / Do'konda yo'q edi..."
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none resize-none ${
+                      closeModalError
+                        ? 'border-rose-500 bg-rose-50/40'
+                        : 'border-neutral-300 focus:border-rose-500'
+                    }`}
+                  />
+                  {closeModalError && (
+                    <div className="text-xs font-bold text-rose-600">{closeModalError}</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsCloseWithoutActionModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-bold text-neutral-700 cursor-pointer"
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cleanNote = closeNoteDraft.trim();
+                    if (!cleanNote) {
+                      setCloseModalError('Iltimos, izoh yozing — bu maydon majburiy!');
+                      return;
+                    }
+                    const doneOverride: PlanActionType | null =
+                      combinePlanActionParts(closeSelectedParts) || null;
+                    setIsCloseWithoutActionModalOpen(false);
+                    onCloseWithoutAction?.(planItem.id, cleanNote, closeDate, doneOverride);
+                    onClose();
+                  }}
+                  className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileCheck className="w-4 h-4" />
+                  <span>Saqlash va yopish</span>
+                </button>
               </div>
             </div>
           </div>,

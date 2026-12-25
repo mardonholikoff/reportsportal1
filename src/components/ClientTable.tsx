@@ -221,6 +221,7 @@ export const ClientTable: React.FC<Props> = ({
   const [block2Search, setBlock2Search] = useState('');
   const deferredBlock2Search = useDeferredValue(block2Search);
   const [block2AssignedAgent, setBlock2AssignedAgent] = useState<string>('all');
+  const [block2ProductGroup, setBlock2ProductGroup] = useState<string>('all');
   const [block2StartDate, setBlock2StartDate] = useState<string>('');
   const [block2EndDate, setBlock2EndDate] = useState<string>('');
   const [selectedProducts, setSelectedProducts] = useState<string[]>([]);
@@ -253,6 +254,20 @@ export const ClientTable: React.FC<Props> = ({
   }, [propDailyPlans, clients]);
 
   const warehouseProducts = storageService.getWarehouseProducts();
+
+  const { uniqueProductGroups, productGroupByCanonicalKey } = useMemo(() => {
+    const groups = new Set<string>();
+    const map = new Map<string, string>();
+    warehouseProducts.forEach((wh) => {
+      const g = (wh.productGroup || '').trim();
+      if (g) groups.add(g);
+      map.set(`wh:${wh.id}`, g);
+    });
+    return {
+      uniqueProductGroups: Array.from(groups).sort((a, b) => a.localeCompare(b, 'uz')),
+      productGroupByCanonicalKey: map,
+    };
+  }, [warehouseProducts]);
 
   const resolveCanonicalProduct = useMemo(() => {
     const whById = new Map<string, WarehouseProduct>();
@@ -1403,6 +1418,14 @@ export const ClientTable: React.FC<Props> = ({
       occurrences.forEach((occ) => {
         if (effectiveBlock2Start && occ.date < effectiveBlock2Start) return;
         if (effectiveBlock2End && occ.date > effectiveBlock2End) return;
+        if (block2ProductGroup !== 'all') {
+          const g = (productGroupByCanonicalKey.get(occ.productKey) || '').trim();
+          if (block2ProductGroup === '__empty__') {
+            if (g) return;
+          } else if (g !== block2ProductGroup) {
+            return;
+          }
+        }
 
         const existing = map.get(occ.productKey) || {
           key: occ.productKey,
@@ -1432,7 +1455,7 @@ export const ClientTable: React.FC<Props> = ({
         totalTimes: item.totalTimes,
       }))
       .sort((a, b) => b.clientsCount - a.clientsCount || a.name.localeCompare(b.name, 'uz'));
-  }, [allDeliveryOccurrencesByClient, effectiveBlock2Start, effectiveBlock2End]);
+  }, [allDeliveryOccurrencesByClient, effectiveBlock2Start, effectiveBlock2End, block2ProductGroup, productGroupByCanonicalKey]);
 
   const toggleProductSelection = (prodKey: string) => {
     setSelectedProducts((prev) => {
@@ -1477,6 +1500,14 @@ export const ClientTable: React.FC<Props> = ({
         if (block2AssignedAgent !== 'all') {
           const assignedAtOcc = getClientAssignedAgentAtTime(client, occ.date);
           if (assignedAtOcc !== block2AssignedAgent) continue;
+        }
+        if (block2ProductGroup !== 'all') {
+          const g = (productGroupByCanonicalKey.get(occ.productKey) || '').trim();
+          if (block2ProductGroup === '__empty__') {
+            if (g) continue;
+          } else if (g !== block2ProductGroup) {
+            continue;
+          }
         }
 
         let existing = prodAggMap.get(occ.productKey);
@@ -1574,6 +1605,8 @@ export const ClientTable: React.FC<Props> = ({
     effectiveBlock2Start,
     effectiveBlock2End,
     block2AssignedAgent,
+    block2ProductGroup,
+    productGroupByCanonicalKey,
   ]);
 
   // Compute filtered & sorted Block 2 rows
@@ -1785,6 +1818,7 @@ export const ClientTable: React.FC<Props> = ({
   const isBlock2FilterActive =
     block2Search.trim() !== '' ||
     block2AssignedAgent !== 'all' ||
+    block2ProductGroup !== 'all' ||
     block2StartDate !== '' ||
     block2EndDate !== '' ||
     selectedProducts.length > 0 ||
@@ -1795,6 +1829,7 @@ export const ClientTable: React.FC<Props> = ({
   const resetBlock2Filters = () => {
     setBlock2Search('');
     setBlock2AssignedAgent('all');
+    setBlock2ProductGroup('all');
     setBlock2StartDate('');
     setBlock2EndDate('');
     setSelectedProducts([]);
@@ -3315,6 +3350,25 @@ export const ClientTable: React.FC<Props> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
+                {/* Mahsulot guruhi bo'yicha filtr */}
+                <select
+                  value={block2ProductGroup}
+                  onChange={(e) => {
+                    setBlock2ProductGroup(e.target.value);
+                    setSelectedProducts([]);
+                  }}
+                  className="px-3 py-2 rounded-xl border border-indigo-300 bg-white text-xs font-bold text-indigo-950 outline-none focus:border-indigo-600 cursor-pointer"
+                  title="Mahsulot guruhi bo'yicha filtrlash"
+                >
+                  <option value="all">Barcha guruhlar ({uniqueProductGroups.length})</option>
+                  <option value="__empty__">Guruhsizlar</option>
+                  {uniqueProductGroups.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+
                 {/* Qidirish orqali bir yoki bir nechta mahsulotlarni tanlash */}
                 <div className="relative">
                   <button
